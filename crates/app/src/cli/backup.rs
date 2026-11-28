@@ -392,7 +392,7 @@ fn db_reason(source: &db::Error) -> String {
 /// messages do (SLI-82).
 fn restore_failed(file: &Path, error: &backup::Error) -> String {
     use backup::{Error, SchemaProblem};
-    use orre_core::inert::{MESSAGE_CAP, printable, shown};
+    use orre_core::inert::{MESSAGE_CAP, NAME_CAP, printable, shown};
 
     const NOTHING: &str = "Nothing was restored.";
     let reason = match error {
@@ -428,7 +428,8 @@ fn restore_failed(file: &Path, error: &backup::Error) -> String {
             };
             format!(
                 "its schema doesn't match Orre's (version {version}): \
-                 {kind} {object_type} {name:?}. {NOTHING}"
+                 {kind} {object_type} {name:?}. {NOTHING}",
+                object_type = printable(object_type, NAME_CAP)
             )
         }
         Error::PreRestoreBackup { path, source } => format!(
@@ -685,6 +686,33 @@ mod tests {
                     .unwrap()
                     .0;
                 assert_eq!(path.chars().count(), PATH_CAP, "{message}");
+            }
+        }
+
+        /// A schema object's type comes from the file: a NUL, a terminal
+        /// escape, a C1 control, a bidi override or a line break in it is
+        /// printed as text (SLI-82, David round 2).
+        #[test]
+        fn schema_object_type_from_a_crafted_file() {
+            let error = Error::Schema {
+                path: file(),
+                version: 20,
+                problem: SchemaProblem::Extra,
+                object_type: "table\u{0}\u{1b}[2A\u{7}\u{9b}[2J\u{202E}\nerror: forged".to_owned(),
+                name: "extra_evil".to_owned(),
+            };
+            for message in [
+                super::super::restore_failed(&file(), &error),
+                error.to_string(),
+            ] {
+                assert!(!message.chars().any(char::is_control), "{message:?}");
+                assert!(!message.contains('\u{202E}'), "{message:?}");
+                assert!(
+                    message.contains(
+                        "table\\u{0}\\u{1b}[2A\\u{7}\\u{9b}[2J\\u{202e} error: forged \"extra_evil\""
+                    ),
+                    "{message}"
+                );
             }
         }
 

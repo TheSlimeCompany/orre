@@ -10,6 +10,9 @@ use std::path::Path;
 /// The longest SQLite message shown, in characters of escaped output,
 /// before a cut one's "…".
 pub const MESSAGE_CAP: usize = 160;
+/// The longest object name or type shown, in characters of escaped
+/// output, before a cut one's "…".
+pub const NAME_CAP: usize = 64;
 /// The longest path an error shows, in characters of escaped output,
 /// before a cut one's "…": a real path fits (Windows' classic limit is
 /// 260), one a crafted directory tree makes can't flood a terminal.

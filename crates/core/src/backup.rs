@@ -95,7 +95,7 @@ use rusqlite::Connection;
 
 use crate::access_log;
 use crate::db::{self, Database, SchemaVersion};
-use crate::inert::{MESSAGE_CAP, printable, shown};
+use crate::inert::{MESSAGE_CAP, NAME_CAP, printable, shown};
 use crate::setting;
 
 /// The backups directory's name, next to the database file.
@@ -170,7 +170,8 @@ pub enum Error {
         "{} can't be restored: its schema {problem} {object_type} {name:?} (compared with \
          Orre's migrations at version {version}); nothing was restored and the current \
          database is unchanged",
-        shown(path)
+        shown(path),
+        object_type = printable(object_type, NAME_CAP)
     )]
     Schema {
         path: PathBuf,

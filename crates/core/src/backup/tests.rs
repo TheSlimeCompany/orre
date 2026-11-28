@@ -1739,3 +1739,42 @@ fn a_sqlite_error_shows_the_file_escaped() {
     assert!(!message.chars().any(char::is_control), "{message:?}");
     assert!(message.contains("x\\u{1b}[2Ay"), "{message}");
 }
+
+/// An object's type comes from the file too: SQLite reads `type` up to a
+/// NUL, so `table` then a NUL and a terminal escape is still a table, and
+/// the integrity check passes; the message escapes what follows (SLI-82,
+/// David round 2). The typed field keeps it as it is.
+#[test]
+fn a_schema_error_shows_the_object_type_escaped() {
+    let setup = Setup::new();
+    let crafted = setup.copy_of_backup("object-type.db");
+    {
+        let conn = Connection::open(&crafted).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE extra_evil(x); INSERT INTO extra_evil VALUES (1); \
+             PRAGMA writable_schema = ON; \
+             UPDATE sqlite_master SET type = 'table' || char(0) || char(27) || '[2A' || \
+             char(7) || 'pwned' WHERE name = 'extra_evil';",
+        )
+        .unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA schema_version", [], |row| row.get(0))
+            .unwrap();
+        conn.execute_batch(&format!("PRAGMA schema_version = {}", version + 1))
+            .unwrap();
+    }
+
+    let err = check(&setup.path, &crafted).unwrap_err();
+
+    let Error::Schema { object_type, .. } = &err else {
+        panic!("{err:?}");
+    };
+    assert_eq!(object_type, "table\u{0}\u{1b}[2A\u{7}pwned");
+    let message = err.to_string();
+    assert!(!message.chars().any(char::is_control), "{message:?}");
+    assert!(!message.contains('\u{202E}'), "{message:?}");
+    assert!(
+        message.contains("extra table\\u{0}\\u{1b}[2A\\u{7}pwned \"extra_evil\""),
+        "{message}"
+    );
+}
