@@ -33,6 +33,7 @@ use gpui_kit::{
 use orre_core::backup::detail::Assessment;
 use orre_core::backup::{self, Current};
 use orre_core::db;
+use orre_core::inert::{MESSAGE_CAP, inert};
 
 use crate::accounts::store::StoreError;
 use crate::theme::tokens::{color, motion, radius, shadow, size, spacing, typography};
@@ -98,9 +99,6 @@ const AI_BODY: &str = "Orre only restores a backup if it can switch AI clients o
 /// before the "…" a cut one ends with (so 65 at most; core caps a schema
 /// name at 64 input characters; this doesn't rely on that).
 const NAME_CAP: usize = 64;
-/// The longest SQLite message the Details block shows, in characters of
-/// escaped output, before a cut one's "…".
-const MESSAGE_CAP: usize = 160;
 /// The longest error the dialog's `danger` caption shows, in characters of
 /// escaped output, before a cut one's "…" and the full stop [`sentence`]
 /// adds.
@@ -232,56 +230,6 @@ pub fn failure(error: StoreError) -> Failure {
 /// can quote a name from the file).
 pub fn error_text(error: &dyn std::error::Error) -> SharedString {
     sentence(&inert(&error.to_string(), ERROR_CAP, false))
-}
-
-/// `text` safe to show, as every window path that shows text from a file
-/// (or an error about one) does, and as the copy button copies it:
-///
-/// - a character Rust's `char::escape_debug` would escape (controls,
-///   format characters such as bidirectional overrides, zero-width and tag
-///   characters, variation selectors, private use, combining marks, which
-///   are Grapheme_Extend, so a decomposed accent escapes, a precomposed
-///   "é" doesn't), and the two blanks it counts as printable (U+2800,
-///   U+FFFC), is written `\u{…}`; without `quoted` (a message) a line
-///   break or tab is a space instead;
-/// - `$` and `` ` `` get a backslash, so a copy pasted into a shell can't
-///   expand or run them; with `quoted` (a name between `"…"`) so do `"`
-///   and `\`;
-/// - the output stops before it would pass `cap` characters, never inside
-///   an escape, and then ends with "…": a cut result is at most `cap + 1`
-///   characters, the "…" included.
-pub fn inert(text: &str, cap: usize, quoted: bool) -> String {
-    let mut out = String::new();
-    let mut length = 0;
-    for c in text.chars() {
-        let piece = if !quoted && (c == '\n' || c == '\t') {
-            // A line break in SQLite's own message reads as a space.
-            " ".to_owned()
-        } else if hidden(c) {
-            format!("\\u{{{:x}}}", u32::from(c))
-        } else if c == '$' || c == '`' || (quoted && (c == '"' || c == '\\')) {
-            format!("\\{c}")
-        } else {
-            c.to_string()
-        };
-        let added = piece.chars().count();
-        if length + added > cap {
-            out.push('…');
-            break;
-        }
-        out.push_str(&piece);
-        length += added;
-    }
-    out
-}
-
-/// Whether `c` would be invisible, or isn't a character in its own right:
-/// what `char::escape_debug` escapes (bar the quotes and backslash it
-/// escapes as syntax), and the blanks it lets through.
-fn hidden(c: char) -> bool {
-    const PRINTABLE_BLANKS: [char; 2] = ['\u{2800}', '\u{FFFC}'];
-    let syntax = matches!(c, '"' | '\'' | '\\');
-    (!syntax && c.escape_debug().next() == Some('\\')) || PRINTABLE_BLANKS.contains(&c)
 }
 
 /// `text` as the copy button puts it on the clipboard: in single quotes,

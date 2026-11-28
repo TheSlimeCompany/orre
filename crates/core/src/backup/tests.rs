@@ -1637,3 +1637,144 @@ fn restore_over_an_unreadable_kill_switch_writes_it_off() {
     let value = restored_switch_after("DROP TABLE setting;");
     assert_eq!(value.as_deref(), Some("off"));
 }
+
+/// A crafted backup can't drive the terminal that shows its error
+/// (SLI-82): an index named with terminal escapes (cursor up, erase line,
+/// an OSC 52 clipboard write, an OSC 0 title, a line break), in a file
+/// whose name has an ESC, deep enough to pass [`crate::inert::PATH_CAP`].
+/// The typed field keeps SQLite's message as it is.
+#[test]
+fn an_integrity_error_shows_the_file_escaped_and_capped() {
+    use crate::inert::{MESSAGE_CAP, PATH_CAP};
+
+    let setup = Setup::new();
+    let index = format!(
+        "z\u{1b}[2A\u{1b}[2KRestored 1 backup OK.\u{1b}]52;c;ZXZpbA==\u{7}\u{1b}]0;ok\u{7}\n\
+         error: fake{}",
+        "!".repeat(200)
+    );
+    let crafted = setup.copy_of_backup("crafted.db");
+    {
+        let conn = Connection::open(&crafted).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE t(a); CREATE INDEX i ON t(a); INSERT INTO t VALUES (1), (2), (3); \
+             PRAGMA writable_schema = ON;",
+        )
+        .unwrap();
+        let sql = format!(
+            "CREATE INDEX \"{}\" ON t(a + 1)",
+            index.replace('"', "\"\"")
+        );
+        conn.execute(
+            "UPDATE sqlite_master SET name = ?1, sql = ?2 WHERE name = 'i'",
+            (&index, &sql),
+        )
+        .unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA schema_version", [], |row| row.get(0))
+            .unwrap();
+        conn.execute_batch(&format!("PRAGMA schema_version = {}", version + 1))
+            .unwrap();
+    }
+    let mut dir = setup._dir.path().to_path_buf();
+    for _ in 0..12 {
+        dir.push("d".repeat(48));
+    }
+    fs::create_dir_all(&dir).unwrap();
+    let backup = dir.join("long\u{1b}[2Aname.db");
+    fs::rename(&crafted, &backup).unwrap();
+
+    let err = check(&setup.path, &backup).unwrap_err();
+
+    let Error::Integrity { first, .. } = &err else {
+        panic!("{err:?}");
+    };
+    assert!(first.contains(&index), "{first:?}");
+    let message = err.to_string();
+    assert!(!message.chars().any(char::is_control), "{message:?}");
+    assert!(
+        message.contains(
+            "z\\u{1b}[2A\\u{1b}[2KRestored 1 backup OK.\\u{1b}]52;c;ZXZpbA==\\u{7}\
+             \\u{1b}]0;ok\\u{7} error: fake!"
+        ),
+        "{message}"
+    );
+    let (path, rest) = message
+        .split_once(" failed SQLite's integrity check (")
+        .unwrap();
+    assert_eq!(path.chars().count(), PATH_CAP + 1, "{path}");
+    assert!(path.ends_with('…'), "{path}");
+    let shown = rest.split_once("the first: ").unwrap().1;
+    let shown = shown.strip_suffix(')').unwrap();
+    assert_eq!(shown.chars().count(), MESSAGE_CAP + 1, "{shown}");
+    assert!(shown.ends_with('…'), "{shown}");
+}
+
+/// SQLite's other errors can quote the file too: an index with a
+/// collation it doesn't know, named with a terminal escape (SLI-82).
+#[test]
+fn a_sqlite_error_shows_the_file_escaped() {
+    let setup = Setup::new();
+    let crafted = setup.copy_of_backup("collation.db");
+    {
+        let conn = Connection::open(&crafted).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE t(a); CREATE INDEX i ON t(a); INSERT INTO t VALUES (1); \
+             PRAGMA writable_schema = ON; \
+             UPDATE sqlite_master SET sql = 'CREATE INDEX i ON t(a COLLATE \"x' || \
+             char(27) || '[2Ay\")' WHERE name = 'i';",
+        )
+        .unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA schema_version", [], |row| row.get(0))
+            .unwrap();
+        conn.execute_batch(&format!("PRAGMA schema_version = {}", version + 1))
+            .unwrap();
+    }
+
+    let err = check(&setup.path, &crafted).unwrap_err();
+
+    assert!(matches!(err, Error::Sqlite(_)), "{err:?}");
+    let message = err.to_string();
+    assert!(!message.chars().any(char::is_control), "{message:?}");
+    assert!(message.contains("x\\u{1b}[2Ay"), "{message}");
+}
+
+/// An object's type comes from the file too: SQLite reads `type` up to a
+/// NUL, so `table` then a NUL and a terminal escape is still a table, and
+/// the integrity check passes; the message escapes what follows (SLI-82,
+/// David round 2). The typed field keeps it as it is.
+#[test]
+fn a_schema_error_shows_the_object_type_escaped() {
+    let setup = Setup::new();
+    let crafted = setup.copy_of_backup("object-type.db");
+    {
+        let conn = Connection::open(&crafted).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE extra_evil(x); INSERT INTO extra_evil VALUES (1); \
+             PRAGMA writable_schema = ON; \
+             UPDATE sqlite_master SET type = 'table' || char(0) || char(27) || '[2A' || \
+             char(7) || 'pwned' WHERE name = 'extra_evil';",
+        )
+        .unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA schema_version", [], |row| row.get(0))
+            .unwrap();
+        conn.execute_batch(&format!("PRAGMA schema_version = {}", version + 1))
+            .unwrap();
+    }
+
+    let err = check(&setup.path, &crafted).unwrap_err();
+
+    let Error::Schema { object_type, .. } = &err else {
+        panic!("{err:?}");
+    };
+    assert_eq!(object_type, "table\u{0}\u{1b}[2A\u{7}pwned");
+    let message = err.to_string();
+    assert!(!message.chars().any(char::is_control), "{message:?}");
+    assert!(!message.contains('\u{202E}'), "{message:?}");
+    assert!(
+        message.contains("extra table\\u{0}\\u{1b}[2A\\u{7}pwned \"extra_evil\""),
+        "{message}"
+    );
+}

@@ -95,6 +95,7 @@ use rusqlite::Connection;
 
 use crate::access_log;
 use crate::db::{self, Database, SchemaVersion};
+use crate::inert::{MESSAGE_CAP, NAME_CAP, printable, shown};
 use crate::setting;
 
 /// The backups directory's name, next to the database file.
@@ -116,9 +117,10 @@ const STAMP_FORMAT: &str = "%Y%m%dT%H%M%S%.3fZ";
 
 /// Why a backup couldn't be taken, listed or restored. Messages name files
 /// and schema versions, never anything stored in the database.
+/// Paths and SQLite's message are shown through [`crate::inert`] (SLI-82).
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("couldn't {action} {}: {source}", path.display())]
+    #[error("couldn't {action} {}: {source}", shown(path))]
     Io {
         action: &'static str,
         path: PathBuf,
@@ -126,22 +128,23 @@ pub enum Error {
         source: io::Error,
     },
 
-    #[error("database error: {0}")]
+    #[error("database error: {}", printable(&.0.to_string(), MESSAGE_CAP))]
     Sqlite(#[from] rusqlite::Error),
 
     #[error(transparent)]
     Database(#[from] db::Error),
 
-    #[error("{} isn't a SQLite database", path.display())]
+    #[error("{} isn't a SQLite database", shown(path))]
     NotADatabase { path: PathBuf },
 
-    #[error("{} isn't an Orre database: it has no migration history", path.display())]
+    #[error("{} isn't an Orre database: it has no migration history", shown(path))]
     NotOrre { path: PathBuf },
 
     #[error(
-        "{} failed SQLite's integrity check ({count} {}; the first: {first})",
-        path.display(),
-        if *count == 1 { "problem" } else { "problems" }
+        "{} failed SQLite's integrity check ({count} {}; the first: {})",
+        shown(path),
+        if *count == 1 { "problem" } else { "problems" },
+        printable(first, MESSAGE_CAP)
     )]
     Integrity {
         path: PathBuf,
@@ -151,7 +154,7 @@ pub enum Error {
 
     /// From a newer Orre ([`db::Error::SchemaTooNew`]), or with a migration
     /// history that differs from this build's ([`db::Error::MigrationHistory`]).
-    #[error("{} can't be restored: {source}", path.display())]
+    #[error("{} can't be restored: {source}", shown(path))]
     Incompatible {
         path: PathBuf,
         #[source]
@@ -167,7 +170,8 @@ pub enum Error {
         "{} can't be restored: its schema {problem} {object_type} {name:?} (compared with \
          Orre's migrations at version {version}); nothing was restored and the current \
          database is unchanged",
-        path.display()
+        shown(path),
+        object_type = printable(object_type, NAME_CAP)
     )]
     Schema {
         path: PathBuf,
@@ -180,7 +184,7 @@ pub enum Error {
     #[error(
         "the current database {} couldn't be backed up, so nothing was restored ({source}); \
          if it is damaged, move it and its -wal and -shm files aside first",
-        path.display()
+        shown(path)
     )]
     PreRestoreBackup {
         path: PathBuf,
@@ -191,7 +195,7 @@ pub enum Error {
     #[error(
         "{} is still open in another program (its -wal file remains); \
          close Orre and anything else using it, then restore again",
-        path.display()
+        shown(path)
     )]
     InUse { path: PathBuf },
 
@@ -199,9 +203,9 @@ pub enum Error {
     /// at its old version: migrations run in one transaction.
     #[error(
         "the backup was restored to {}, but it couldn't be opened ({source}){}",
-        path.display(),
+        shown(path),
         match pre_restore {
-            Some(backup) => format!("; the database it replaced is in {}", backup.display()),
+            Some(backup) => format!("; the database it replaced is in {}", shown(backup)),
             None => String::new(),
         }
     )]
@@ -215,8 +219,8 @@ pub enum Error {
     #[error(
         "{} exists without its database {}; it may hold changes, so move it aside \
          before restoring",
-        sidecar.display(),
-        database.display()
+        shown(sidecar),
+        shown(database)
     )]
     OrphanSidecar { sidecar: PathBuf, database: PathBuf },
 
@@ -225,7 +229,7 @@ pub enum Error {
     #[error(
         "another restore is running (it holds the lock on {}); wait for it to finish, \
          then restore again",
-        lock.display()
+        shown(lock)
     )]
     RestoreLocked { lock: PathBuf },
 
@@ -235,7 +239,7 @@ pub enum Error {
     #[error(
         "{} wasn't restored: AI access in it couldn't be switched off{}; \
          the current database is unchanged",
-        path.display(),
+        shown(path),
         match source {
             Some(source) => format!(" ({source})"),
             None => String::new(),
@@ -249,7 +253,7 @@ pub enum Error {
 
     /// [`delete`] was given something that isn't a backup in the backups
     /// directory.
-    #[error("{} isn't a backup in {}", name.display(), dir.display())]
+    #[error("{} isn't a backup in {}", shown(name), shown(dir))]
     NotABackup { name: PathBuf, dir: PathBuf },
 }
 

@@ -24,6 +24,7 @@ pub mod export;
 pub mod id;
 pub mod import;
 pub mod inbox;
+pub mod inert;
 pub mod link;
 pub mod manual;
 pub mod mcp_client;
