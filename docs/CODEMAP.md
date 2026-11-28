@@ -149,6 +149,8 @@ M1.20–M1.27 have no CLI commands yet.
   is `inbox::preview` (`describe`, `preview`, `covered_by`).
 - `envelope`: the untrusted-text envelope, `sanitize`, `strip_invisible`,
   `reads_like_instructions`, merchant pseudonyms (M2.13); `envelope::shown`.
+- `inert`: text from a file made safe to show, escaped and capped: `inert` (the Restore
+  dialog), `printable` and `shown` (`backup::Error`'s messages and the CLI; SLI-82).
 - `setting`: the kill switch, the pseudonym key, the import's account key (R.13), the
   window state (`setting::WindowState`), and the month start
   (`setting::month_start`, M4.11).

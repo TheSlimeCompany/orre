@@ -388,8 +388,11 @@ fn db_reason(source: &db::Error) -> String {
 /// with core's message, which names the file and says it can't be
 /// restored too. "Nothing was restored" ends only the reasons that come
 /// before the backup replaces the database.
+/// Paths and SQLite's message go through [`orre_core::inert`], as core's
+/// messages do (SLI-82).
 fn restore_failed(file: &Path, error: &backup::Error) -> String {
     use backup::{Error, SchemaProblem};
+    use orre_core::inert::{MESSAGE_CAP, printable, shown};
 
     const NOTHING: &str = "Nothing was restored.";
     let reason = match error {
@@ -397,14 +400,18 @@ fn restore_failed(file: &Path, error: &backup::Error) -> String {
             action,
             path,
             source,
-        } => format!("couldn't {action} {}: {source}", path.display()),
-        Error::Sqlite(source) => format!("database error: {source}"),
+        } => format!("couldn't {action} {}: {source}", shown(path)),
+        Error::Sqlite(source) => format!(
+            "database error: {}",
+            printable(&source.to_string(), MESSAGE_CAP)
+        ),
         Error::Database(source) => db_reason(source),
         Error::NotADatabase { .. } => "it isn't a SQLite database".to_owned(),
         Error::NotOrre { .. } => "it isn't an Orre database (no migration history)".to_owned(),
         Error::Integrity { count, first, .. } => format!(
-            "it failed SQLite's integrity check ({count} {}; the first: {first}). {NOTHING}",
-            if *count == 1 { "problem" } else { "problems" }
+            "it failed SQLite's integrity check ({count} {}; the first: {}). {NOTHING}",
+            if *count == 1 { "problem" } else { "problems" },
+            printable(first, MESSAGE_CAP)
         ),
         Error::Incompatible { source, .. } => format!("{}. {NOTHING}", db_reason(source)),
         Error::Schema {
@@ -427,12 +434,12 @@ fn restore_failed(file: &Path, error: &backup::Error) -> String {
         Error::PreRestoreBackup { path, source } => format!(
             "the current database {} couldn't be backed up ({source}), so nothing was \
              restored; if it is damaged, move it and its -wal and -shm files aside first",
-            path.display()
+            shown(path)
         ),
         Error::InUse { path } => format!(
             "{} is still open in another program (its -wal file remains); close Orre and \
              anything else using it, then restore again. {NOTHING}",
-            path.display()
+            shown(path)
         ),
         Error::RestoredButNotOpened {
             path,
@@ -440,23 +447,23 @@ fn restore_failed(file: &Path, error: &backup::Error) -> String {
             source,
         } => format!(
             "it was restored to {}, but it couldn't be opened ({}){}",
-            path.display(),
+            shown(path),
             db_reason(source),
             match pre_restore {
-                Some(backup) => format!("; the database it replaced is in {}", backup.display()),
+                Some(backup) => format!("; the database it replaced is in {}", shown(backup)),
                 None => String::new(),
             }
         ),
         Error::OrphanSidecar { sidecar, database } => format!(
             "{} exists without its database {}; it may hold changes, so move it aside \
              before restoring. {NOTHING}",
-            sidecar.display(),
-            database.display()
+            shown(sidecar),
+            shown(database)
         ),
         Error::RestoreLocked { lock } => format!(
             "another restore is running (it holds the lock on {}); wait for it to finish, \
              then restore again. {NOTHING}",
-            lock.display()
+            shown(lock)
         ),
         Error::AiAccessNotOff { source, .. } => format!(
             "AI access in it couldn't be switched off{}. Nothing was restored; the current \
@@ -467,10 +474,10 @@ fn restore_failed(file: &Path, error: &backup::Error) -> String {
             }
         ),
         Error::NotABackup { name, dir } => {
-            format!("{} isn't a backup in {}", name.display(), dir.display())
+            format!("{} isn't a backup in {}", shown(name), shown(dir))
         }
     };
-    format!("can't restore {}: {reason}", file.display())
+    format!("can't restore {}: {reason}", shown(file))
 }
 
 #[cfg(test)]
@@ -625,6 +632,60 @@ mod tests {
                     at(&file())
                 ),
             );
+        }
+
+        /// SQLite's message and the file's name come from the file: a
+        /// terminal escape in either is printed as text, and both are
+        /// capped, in this message and in core's (SLI-82).
+        #[test]
+        fn integrity_from_a_crafted_file() {
+            use orre_core::inert::{MESSAGE_CAP, PATH_CAP};
+
+            let payload = "row 1 missing from index z\u{1b}[2A\u{1b}[2KRestored 1 backup OK.\
+                           \u{1b}]52;c;ZXZpbA==\u{7}\nerror: fake";
+            let named = PathBuf::from("/scratch/x\u{1b}]0;pwned\u{7}.db");
+            let error = Error::Integrity {
+                path: named.clone(),
+                count: 3,
+                first: format!("{payload}{}", "!".repeat(200)),
+            };
+            let messages = [
+                super::super::restore_failed(&named, &error),
+                error.to_string(),
+            ];
+            for message in &messages {
+                assert!(!message.chars().any(char::is_control), "{message:?}");
+                assert!(!message.contains('\u{202E}'), "{message:?}");
+                assert!(
+                    message.contains("/scratch/x\\u{1b}]0;pwned\\u{7}.db"),
+                    "{message}"
+                );
+                assert!(
+                    message.contains(
+                        "the first: row 1 missing from index z\\u{1b}[2A\\u{1b}[2KRestored 1 \
+                         backup OK.\\u{1b}]52;c;ZXZpbA==\\u{7} error: fake!"
+                    ),
+                    "{message}"
+                );
+                let first = message.split_once("the first: ").unwrap().1;
+                let first = &first[..first.find('…').unwrap()];
+                assert_eq!(first.chars().count(), MESSAGE_CAP, "{first}");
+            }
+
+            let long = PathBuf::from(format!("/{}/x\u{1b}.db", "d".repeat(PATH_CAP)));
+            let error = Error::NotADatabase { path: long.clone() };
+            for message in [
+                super::super::restore_failed(&long, &error),
+                error.to_string(),
+            ] {
+                assert!(!message.chars().any(char::is_control), "{message:?}");
+                let path = message
+                    .trim_start_matches("can't restore ")
+                    .split_once('…')
+                    .unwrap()
+                    .0;
+                assert_eq!(path.chars().count(), PATH_CAP, "{message}");
+            }
         }
 
         #[test]
