@@ -113,12 +113,21 @@ impl AccountStore {
                 .filter(|batch| batch.status == BatchStatus::Committed)
                 .collect();
             imports.reverse();
+            let mut skipped = BTreeMap::new();
+            for batch in &imports {
+                let head =
+                    import::batch_flags_head(&db, batch.id, super::inspector::SKIPPED_LISTED)?;
+                if head.total() > 0 {
+                    skipped.insert(batch.id, head);
+                }
+            }
             details.insert(
                 id,
                 AccountDetail {
                     usage: account::usage(&db, id)?,
                     balances: account::entered_balances(&db, id)?,
                     imports,
+                    skipped,
                     // One closing on a later day is listed too, and can't
                     // close again.
                     close_from: match node.closes_on() {

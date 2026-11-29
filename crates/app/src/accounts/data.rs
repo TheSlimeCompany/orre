@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::NaiveDate;
 use orre_core::account::{Account, Deletion, StoredBalance, Usage};
-use orre_core::id::AccountId;
-use orre_core::import::BatchInfo;
+use orre_core::id::{AccountId, BatchId};
+use orre_core::import::{BatchInfo, FlagHead};
 use orre_core::money::Money;
 use orre_core::reporting::account_tree::{AccountNode, AccountTree};
 
@@ -30,6 +30,11 @@ pub struct AccountDetail {
     pub balances: Vec<StoredBalance>,
     /// Its committed imports, newest first.
     pub imports: Vec<BatchInfo>,
+    /// The rows each of `imports` left out, with why: the first
+    /// `SKIPPED_LISTED` (in `inspector`) of its flags other than running
+    /// balances (those rows were imported), in file order, and how many
+    /// there are. An import that left none out isn't here.
+    pub skipped: BTreeMap<BatchId, FlagHead>,
     /// The earliest day it can close on, its pots included; `None` when
     /// any day will do ([`orre_core::account::close::closing`]).
     pub close_from: Option<NaiveDate>,

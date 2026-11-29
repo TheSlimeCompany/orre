@@ -43,9 +43,9 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div,
+    AnyElement, App, AppContext as _, Context, Entity, Font, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, TextRun, Window, div, px,
 };
 use orre_core::account::{AccountEdit, AccountKind, Deletion, StoredBalance, Usage};
 use orre_core::id::{AccountId, BalanceId};
@@ -54,6 +54,7 @@ use orre_core::reconciliation::BalanceSource;
 use orre_core::reporting::account_tree::AccountNode;
 
 use crate::format::{Sign, list_date, money};
+use crate::theme::tokens::typography::TextRole;
 use crate::theme::tokens::{color, radius, size, spacing, typography};
 use crate::ui::button::{Button, ButtonVariant};
 use crate::ui::field::{FieldRow, LockedValue, SelectField, date_lane, error_caption, text_input};
@@ -356,6 +357,105 @@ pub(super) fn import_text(
         batch.source_file.clone(),
         format!("{} · {day}", batch.transactions),
     )
+}
+
+/// How many of an import's left-out rows the Imports section lists, and
+/// so how many the store reads ([`super::data::AccountDetail::skipped`]).
+pub(super) const SKIPPED_LISTED: usize = 5;
+
+/// What the Imports section lists under an import for the rows it left
+/// out: drawn by [`AccountInspector::render_imports`] and described by
+/// `describe`, from this one source.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Skipped {
+    /// The first [`SKIPPED_LISTED`] rows: the label, numbered as the file
+    /// and the import's notification number it (`Row 3`, `Entry 3`), and
+    /// core's reason, never the row's text (`The date can't be read…`),
+    /// made inert and capped as any stored text the window shows.
+    pub rows: Vec<(String, String)>,
+    /// How many more weren't imported: `2 more rows not imported.`
+    pub more: Option<String>,
+}
+
+/// The rows an import left out (`head`, as
+/// [`super::data::AccountDetail::skipped`] holds it), as the Imports
+/// section lists them.
+pub(super) fn skipped_lines(head: &orre_core::import::FlagHead) -> Skipped {
+    use orre_core::inert::{MESSAGE_CAP, inert};
+    use orre_core::statement::SourceLocation;
+
+    let shown = head.shown();
+    let rows = shown
+        .iter()
+        .take(SKIPPED_LISTED)
+        .map(|flag| {
+            let noun = match flag.location {
+                SourceLocation::Line(_) => "Row",
+                SourceLocation::Entry(_) => "Entry",
+            };
+            (
+                format!("{noun} {}", crate::import::text::file_number(flag.location)),
+                // A sentence first, then inert: a cut reason ends in "…",
+                // not "….".
+                inert(
+                    &crate::import::session::sentence(&flag.detail),
+                    MESSAGE_CAP,
+                    false,
+                ),
+            )
+        })
+        .collect();
+    let rest = head.total() - shown.len().min(SKIPPED_LISTED);
+    let more = (rest > 0).then(|| {
+        // One file per import, so its rows are all lines or all entries:
+        // the shown ones say which.
+        let entries = !shown.is_empty()
+            && shown
+                .iter()
+                .all(|flag| matches!(flag.location, SourceLocation::Entry(_)));
+        let noun = match (entries, rest == 1) {
+            (true, true) => "entry",
+            (true, false) => "entries",
+            (false, true) => "row",
+            (false, false) => "rows",
+        };
+        format!(
+            "{} more {noun} not imported.",
+            crate::settings::table::count(rest as u64)
+        )
+    });
+    Skipped { rows, more }
+}
+
+/// The width of a lane that fits each of `labels` in `role`: the widest
+/// one as the text system shapes it (as [`crate::ui::tracked::Tracked`]
+/// sizes itself), so the text after the lane starts at one x.
+fn label_lane(role: TextRole, labels: &[&str], window: &Window) -> Pixels {
+    let Some(widest) = labels.iter().max_by_key(|label| label.chars().count()) else {
+        return px(0.);
+    };
+    let font = Font {
+        family: role.family.into(),
+        weight: role.weight,
+        ..window.text_style().font()
+    };
+    let run = TextRun {
+        len: widest.len(),
+        font,
+        color: color::TEXT_MUTED.into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    window
+        .text_system()
+        .shape_line(
+            SharedString::from(widest.to_string()),
+            role.size,
+            &[run],
+            None,
+        )
+        .width
 }
 
 /// Which of the inspector's selects.
@@ -999,15 +1099,17 @@ impl AccountInspector {
 
     fn render_imports(
         &self,
-        imports: &[orre_core::import::BatchInfo],
+        detail: &super::data::AccountDetail,
         data: &AccountsData,
+        window: &Window,
     ) -> Option<AnyElement> {
+        let imports = &detail.imports;
         if imports.is_empty() {
             return None;
         }
-        let rows = imports.iter().map(|batch| {
+        let rows = imports.iter().flat_map(|batch| {
             let (file, line) = import_text(batch, data);
-            div()
+            let row = div()
                 .flex()
                 .flex_none()
                 .items_center()
@@ -1030,6 +1132,54 @@ impl AccountInspector {
                         .text_color(color::TEXT_MUTED)
                         .child(line),
                 )
+                .into_any_element();
+            let skipped = detail
+                .skipped
+                .get(&batch.id)
+                .map(skipped_lines)
+                .unwrap_or_default();
+            let labels: Vec<&str> = skipped
+                .rows
+                .iter()
+                .map(|(label, _)| label.as_str())
+                .collect();
+            let lane = label_lane(typography::MONO_VALUE, &labels, window);
+            // A hanging indent: each reason wraps in its own column, after
+            // a lane as wide as the widest label.
+            let entries: Vec<AnyElement> = skipped
+                .rows
+                .into_iter()
+                .map(|(label, reason)| {
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(spacing::S2)
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(lane)
+                                .whitespace_nowrap()
+                                .text_role(typography::MONO_VALUE)
+                                .text_color(color::TEXT_MUTED)
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_role(typography::CAPTION)
+                                .text_color(color::TEXT_MUTED)
+                                .child(reason),
+                        )
+                        .into_any_element()
+                })
+                .chain(
+                    skipped
+                        .more
+                        .map(|more| crate::ui::field::caption(more).into_any_element()),
+                )
+                .collect();
+            std::iter::once(row).chain(entries)
         });
         Some(
             section(true)
@@ -1042,7 +1192,7 @@ impl AccountInspector {
 }
 
 impl Render for AccountInspector {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let accounts = self.accounts.read(cx);
         let Some(node) = accounts.selected_node().cloned() else {
             return div().into_any_element();
@@ -1055,7 +1205,7 @@ impl Render for AccountInspector {
             self.render_balances(&node, &detail.balances, &data),
         ];
         sections.extend(self.render_pots(&node));
-        sections.extend(self.render_imports(&detail.imports, &data));
+        sections.extend(self.render_imports(&detail, &data, window));
         sections.push(self.render_footer(&node, detail.deletion));
         div()
             .flex()
@@ -1147,5 +1297,40 @@ mod tests {
         assert!(rest.iter().all(|o| !first.contains(&o.key.to_string())));
         assert!(rest.windows(2).all(|pair| pair[0].key < pair[1].key));
         assert_eq!(rest.len() + 3, Currency::all().len());
+    }
+
+    /// SLI-60: a stored reason is shown inert and capped: no bidi
+    /// override or control character reaches the window, and a long one
+    /// is cut with "…".
+    #[test]
+    fn a_left_out_rows_reason_is_inert_and_capped() {
+        use orre_core::import::{FlagHead, FlagKind, RecordedFlag};
+        use orre_core::inert::MESSAGE_CAP;
+        use orre_core::statement::SourceLocation;
+
+        let detail = format!(
+            "the date \u{202e}evil\u{1b}[2J\u{7} can't be read {}",
+            "x".repeat(MESSAGE_CAP * 2)
+        );
+        let head = FlagHead::new(
+            vec![RecordedFlag {
+                location: SourceLocation::Line(3),
+                kind: FlagKind::Unreadable,
+                detail,
+            }],
+            1,
+        );
+        let shown = skipped_lines(&head);
+        assert_eq!(shown.more, None);
+        let [(label, reason)] = shown.rows.as_slice() else {
+            panic!("one row: {shown:?}");
+        };
+        assert_eq!(label, "Row 3");
+        for raw in ['\u{202e}', '\u{1b}', '\u{7}'] {
+            assert!(!reason.contains(raw), "{raw:?} in {reason:?}");
+        }
+        assert!(reason.starts_with("The date \\u{202e}evil"), "{reason}");
+        assert!(reason.ends_with('…'), "{reason}");
+        assert!(reason.chars().count() <= MESSAGE_CAP + 1, "{reason}");
     }
 }

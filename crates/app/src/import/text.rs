@@ -13,12 +13,12 @@ use orre_core::import::{
     BalanceCheck, CheckedBalance, Flag, ImportPreview, ReconciliationStatus, RowOutcome,
 };
 use orre_core::money::{DecimalMark, Money, ParseAmountError};
-use orre_core::statement::{RowProblem, SourceLocation, StatementLine};
+use orre_core::statement::{RowProblem, SourceLocation, Statement, StatementLine};
 use orre_import::csv::{Delimiter, TextEncoding};
 
 use crate::format::{Sign, list_date, money};
 
-use super::session::Chosen;
+use super::session::{Chosen, FlaggedRow, SampleRow};
 
 /// A piece of a sentence: plain, or in Geist Mono (a date, an amount, a
 /// count, the file's own text).
@@ -193,13 +193,17 @@ pub fn row_date(line: &StatementLine, today: NaiveDate) -> String {
 /// amount with a decimal point. It will not be imported; it is recorded
 /// with the import.`
 pub fn flag_note(
-    number: usize,
+    number: u64,
     problem: &RowProblem,
     text: Option<&str>,
     decimal: DecimalMark,
     more: usize,
 ) -> Vec<Seg> {
-    let mut segs = vec![plain("Row "), mono(count(number)), plain(": ")];
+    let mut segs = vec![
+        plain("Row "),
+        mono(crate::settings::table::count(number)),
+        plain(": "),
+    ];
     match (problem, text) {
         (
             RowProblem::Amount {
@@ -239,6 +243,48 @@ pub fn flag_note(
         )));
     }
     segs
+}
+
+/// The Map step's note for the first flagged row of `sample`, counting
+/// the rest of `statement`'s flagged rows; `None` when none is flagged.
+pub fn map_flag_note(
+    sample: &[SampleRow],
+    statement: &Statement,
+    decimal: DecimalMark,
+) -> Option<Vec<Seg>> {
+    let (first, flagged) = sample
+        .iter()
+        .find_map(|row| row.read.as_ref().err().map(|flagged| (row, flagged)))?;
+    let total = statement
+        .rows()
+        .iter()
+        .filter(|row| row.outcome.is_err())
+        .count();
+    Some(flag_note(
+        file_number(first.location),
+        &flagged.problem,
+        flagged.text.as_deref(),
+        decimal,
+        total - 1,
+    ))
+}
+
+/// What the Map step's preview names a flagged row by: its merchant or
+/// details, or else its row (`Row 5`).
+pub fn flagged_label(row: &SampleRow, flagged: &FlaggedRow) -> String {
+    flagged
+        .label
+        .clone()
+        .unwrap_or_else(|| format!("Row {}", file_number(row.location)))
+}
+
+/// A row's number as the file has it, which the toast and `orre import`
+/// give too: its line in a CSV (the header is line 1), its entry in an
+/// OFX file. Not its place among the rows read.
+pub fn file_number(location: SourceLocation) -> u64 {
+    match location {
+        SourceLocation::Line(number) | SourceLocation::Entry(number) => number,
+    }
 }
 
 /// `Pot transfers are paired with your Holiday and Rainy day pots
@@ -462,13 +508,9 @@ fn mismatch_body(preview: &ImportPreview) -> Vec<Seg> {
     if let Some(running) = &preview.reconciliation().running
         && let Some(first) = running.mismatches.first()
     {
-        let number = preview
-            .rows()
-            .position(|row| row.location == first.location)
-            .map_or(0, |index| index + 1);
         return vec![
             plain("Row "),
-            mono(count(number)),
+            mono(crate::settings::table::count(file_number(first.location))),
             plain(" says the balance is "),
             amount(first.stated),
             plain("; the rows before it give "),
@@ -858,6 +900,66 @@ mod tests {
         assert_eq!(row_text(&line), ("PRET 1".to_owned(), false));
         line.merchant = Some("Pret A Manger".to_owned());
         assert_eq!(row_text(&line).0, "Pret A Manger");
+    }
+
+    /// A Monzo export (header on line 1) with one good row on line 2, then
+    /// a bad date (line 3), an amount that isn't one (line 4), a short row
+    /// (line 5) and an unclosed quote (line 6). Synthetic.
+    const MALFORMED: &str = "Transaction ID,Date,Time,Type,Name,Emoji,Category,Amount,Currency,\
+Local amount,Local currency,Notes and #tags,Address,Receipt,Description,Category split,Money Out,Money In
+tx_FAKE01,01/11/2026,09:00:00,Card payment,Example Shop,,Groceries,-5.00,GBP,-5.00,GBP,,,,EXAMPLE SHOP,,-5.00,
+tx_FAKE02,32/13/2026,09:00:00,Card payment,Example Cafe,,Eating out,-3.00,GBP,-3.00,GBP,,,,EXAMPLE CAFE,,-3.00,
+tx_FAKE03,02/11/2026,09:00:00,Card payment,Example Bar,,Eating out,abc,GBP,abc,GBP,,,,EXAMPLE BAR,,abc,
+tx_FAKE04,03/11/2026
+tx_FAKE05,04/11/2026,09:00:00,Card payment,\"Example Unclosed,,Shopping,-1.00,GBP
+";
+
+    /// SLI-60: the Map step numbers a flagged row as the file does (its
+    /// line), as the toast and `orre import` do: the bad date on line 3 is
+    /// "Row 3", not the second row read.
+    #[test]
+    fn the_map_numbers_flagged_rows_by_their_file_line() {
+        let presets = orre_import::preset::Presets::bundled().unwrap();
+        let file = orre_import::SourceFile::from_bytes("malformed.csv", MALFORMED);
+        let session = super::super::session::Session::open(file, &presets, &[], None).unwrap();
+        assert_eq!(session.preset_id(), Some("uk-monzo"));
+        let statement = session.statement(&presets, Currency::GBP).unwrap();
+        let sample = session.sample(&statement, &presets, Currency::GBP, 10);
+
+        let note = joined(&map_flag_note(&sample, &statement, DecimalMark::Point).unwrap());
+        assert!(note.starts_with("Row 3: "), "the bad date's note: {note}");
+        assert!(note.ends_with(" 3 more rows are flagged too."), "{note}");
+
+        // The short row has no merchant or details: its label is its row.
+        let labels: Vec<String> = sample
+            .iter()
+            .filter_map(|row| {
+                row.read
+                    .as_ref()
+                    .err()
+                    .map(|flagged| flagged_label(row, flagged))
+            })
+            .collect();
+        assert!(labels.contains(&"Row 5".to_owned()), "{labels:?}");
+        assert!(!labels.contains(&"Row 4".to_owned()), "{labels:?}");
+    }
+
+    /// SLI-60: a running balance that doesn't follow is named by its file
+    /// line too: the second row read, on line 3, is "Row 3".
+    #[test]
+    fn a_running_balance_mismatch_is_named_by_its_file_line() {
+        let mut ledger = Ledger::new();
+        let account = ledger.account("Current");
+        let mut first = gbp_line(2, -500, "Coffee");
+        first.balance_after = Some(Money::new(9_500, Currency::GBP));
+        let mut second = gbp_line(3, -250, "Lunch");
+        second.balance_after = Some(Money::new(1_000, Currency::GBP));
+        let preview = ledger.preview(account, rows(vec![first, second]));
+        let body = body(&preview);
+        assert!(
+            body.starts_with("Row 3 says the balance is £10.00"),
+            "{body}"
+        );
     }
 
     #[test]
