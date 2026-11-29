@@ -99,7 +99,8 @@ pub struct Session {
 /// What the Map step's preview shows of one row of the file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SampleRow {
-    /// Its place among the file's rows, from 1 ("Row 8").
+    /// Its place among the rows read, from 1: which of them the preview
+    /// shows. Not the number the file gives it ([`super::text::file_number`]).
     pub number: usize,
     pub location: SourceLocation,
     /// The row as read, or why it can't be.

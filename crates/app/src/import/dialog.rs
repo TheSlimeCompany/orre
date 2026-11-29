@@ -2014,11 +2014,7 @@ impl ImportDialog {
         column = column.child(table);
 
         // The notes: the first flagged row, and the pots.
-        let flagged: Vec<&SampleRow> = mapped
-            .sample
-            .iter()
-            .filter(|row| row.read.is_err())
-            .collect();
+        let flag_note = text::map_flag_note(&mapped.sample, statement, decimal);
         let mut pots: Vec<String> = Vec::new();
         for row in statement.rows() {
             if let Ok(line) = &row.outcome
@@ -2032,7 +2028,7 @@ impl ImportDialog {
         }
         pots.sort();
         let pots = text::pots_note(&pots);
-        if flagged.is_empty() && pots.is_none() {
+        if flag_note.is_none() && pots.is_none() {
             return column;
         }
         let mut notes = div()
@@ -2044,14 +2040,7 @@ impl ImportDialog {
             .px(spacing::S2)
             .border_t(size::HAIRLINE)
             .border_color(color::HAIRLINE);
-        if let Some(first) = flagged.first()
-            && let Err(row) = &first.read
-        {
-            let total = statement
-                .rows()
-                .iter()
-                .filter(|row| row.outcome.is_err())
-                .count();
+        if let Some(flag_note) = flag_note {
             notes = notes.child(
                 div()
                     .flex()
@@ -2066,19 +2055,9 @@ impl ImportDialog {
                             .child(dot(color::DANGER)),
                     )
                     .child(
-                        rich_segs(
-                            typography::CAPTION,
-                            color::TEXT_SECONDARY,
-                            &text::flag_note(
-                                first.number,
-                                &row.problem,
-                                row.text.as_deref(),
-                                decimal,
-                                total - 1,
-                            ),
-                        )
-                        .flex_1()
-                        .min_w_0(),
+                        rich_segs(typography::CAPTION, color::TEXT_SECONDARY, &flag_note)
+                            .flex_1()
+                            .min_w_0(),
                     ),
             );
         }
@@ -2411,14 +2390,7 @@ fn preview_row(row: &SampleRow, today: chrono::NaiveDate) -> Div {
                     .map(|date| crate::format::list_date(date, today))
                     .unwrap_or_default(),
             ))
-            .child(text_cell(
-                flagged
-                    .label
-                    .clone()
-                    .unwrap_or_else(|| format!("Row {}", row.number)),
-                false,
-                false,
-            ))
+            .child(text_cell(text::flagged_label(row, flagged), false, false))
             .child(
                 amount_cell.child(dot(color::DANGER)).child(
                     div()

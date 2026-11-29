@@ -1521,3 +1521,41 @@ fn rehearse_refuses_a_stale_preview() {
     fixture.import_batch(account, lines(vec![line(3, -340, "Coffee")]));
     assert!(matches!(rehearse(&fixture.db, &preview), Err(Error::Stale)));
 }
+
+/// SLI-60: the head of a batch's left-out rows is the first `limit` in
+/// file order and the true count, running balances (imported rows) not
+/// among them.
+#[test]
+fn the_flag_head_is_the_first_left_out_rows_and_their_count() {
+    let mut fixture = Fixture::new();
+    let account = fixture.account("Current");
+    // Line 3's running balance doesn't follow; lines 4 to 7 can't be read.
+    let mut rows = vec![
+        Ok(with_balance(line(1, -500, "Coffee"), 9_500)),
+        Ok(with_balance(line(2, -250, "Tea"), 9_000)),
+    ];
+    rows.extend((0..4).map(|_| Err(RowProblem::Missing(Field::Amount))));
+    let preview = fixture.preview(account, csv(rows));
+    let Committed::Batch(summary) =
+        commit(&mut fixture.db, &preview, preview.needs_confirmation()).unwrap()
+    else {
+        panic!("expected a batch");
+    };
+    assert_eq!(summary.flags, 5, "four unreadable, one running balance");
+
+    let head = batch_flags_head(&fixture.db, summary.batch, 2).unwrap();
+    assert_eq!(
+        head.shown()
+            .iter()
+            .map(|flag| (flag.location, flag.kind))
+            .collect::<Vec<_>>(),
+        [
+            (SourceLocation::Line(4), FlagKind::Unreadable),
+            (SourceLocation::Line(5), FlagKind::Unreadable),
+        ]
+    );
+    assert_eq!((head.total(), head.rest()), (4, 2));
+
+    let all = batch_flags_head(&fixture.db, summary.batch, 10).unwrap();
+    assert_eq!((all.shown().len(), all.total(), all.rest()), (4, 4, 0));
+}

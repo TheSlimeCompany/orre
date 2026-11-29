@@ -38,6 +38,7 @@ use super::delete::DeleteAccountDialog;
 use super::inspector::{
     self, AccountInspector, BalanceText, HeaderCaption, balance_rows, balances_words,
     header_caption, header_figure, import_text, kind_label, pot_balance, pots_total, preset_value,
+    skipped_lines,
 };
 use super::new_account::NewAccountDialog;
 use super::valuations::{self, RowText, Words};
@@ -232,7 +233,21 @@ fn describe_inspector(
                 .iter()
                 .fold(Section::titled("Imports"), |section, batch| {
                     let (file, line) = import_text(batch, data);
-                    section.row(file, line)
+                    let skipped = detail
+                        .skipped
+                        .get(&batch.id)
+                        .map(skipped_lines)
+                        .unwrap_or_default();
+                    let section = skipped
+                        .rows
+                        .into_iter()
+                        .fold(section.row(file, line), |section, (label, reason)| {
+                            section.row(label, reason)
+                        });
+                    match skipped.more {
+                        Some(more) => section.row("", more),
+                        None => section,
+                    }
                 }),
         );
     }

@@ -1377,24 +1377,80 @@ pub fn batch_flags(db: &Database, batch: BatchId) -> Result<Vec<RecordedFlag>, E
          WHERE batch_id = ?1 ORDER BY location_kind, location, id",
     )?;
     let flags: Vec<RecordedFlag> = statement
-        .query_map([batch], |row| {
-            let location_kind: String = row.get("location_kind")?;
-            let number = u64::try_from(row.get::<_, i64>("location")?)
-                .map_err(|_| account::invalid(row, "location"))?;
-            let location = match location_kind.as_str() {
-                "line" => SourceLocation::Line(number),
-                "entry" => SourceLocation::Entry(number),
-                _ => return Err(account::invalid(row, "location_kind")),
-            };
-            let kind: String = row.get("kind")?;
-            Ok(RecordedFlag {
-                location,
-                kind: FlagKind::from_key(&kind).ok_or_else(|| account::invalid(row, "kind"))?,
-                detail: row.get("detail")?,
-            })
-        })?
+        .query_map([batch], recorded_flag)?
         .collect::<Result<_, _>>()?;
     Ok(flags)
+}
+
+/// The first of a batch's left-out rows and how many it has in all:
+/// [`batch_flags_head`]. `shown` is never longer than `total`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FlagHead {
+    shown: Vec<RecordedFlag>,
+    total: usize,
+}
+
+impl FlagHead {
+    /// `shown` of `total` flags; `total` is at least `shown`'s length.
+    pub fn new(shown: Vec<RecordedFlag>, total: usize) -> FlagHead {
+        let total = total.max(shown.len());
+        FlagHead { shown, total }
+    }
+
+    /// The first flags, in file order.
+    pub fn shown(&self) -> &[RecordedFlag] {
+        &self.shown
+    }
+
+    /// How many the batch has, `shown` included.
+    pub fn total(&self) -> usize {
+        self.total
+    }
+
+    /// How many aren't in `shown`.
+    pub fn rest(&self) -> usize {
+        self.total - self.shown.len()
+    }
+}
+
+/// The first `limit` flags of the rows a batch left out (every flag but a
+/// running balance's, whose row was imported), in file order as
+/// [`batch_flags`] lists them, and how many there are: what a list that
+/// shows a few and counts the rest reads, without loading them all.
+pub fn batch_flags_head(db: &Database, batch: BatchId, limit: usize) -> Result<FlagHead, Error> {
+    let running = FlagKind::RunningBalance.as_str();
+    let total: i64 = db.conn().query_row(
+        "SELECT COUNT(*) FROM import_flag WHERE batch_id = ?1 AND kind != ?2",
+        rusqlite::params![batch, running],
+        |row| row.get(0),
+    )?;
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let mut statement = db.conn().prepare(
+        "SELECT location_kind, location, kind, detail FROM import_flag \
+         WHERE batch_id = ?1 AND kind != ?2 ORDER BY location_kind, location, id LIMIT ?3",
+    )?;
+    let shown: Vec<RecordedFlag> = statement
+        .query_map(rusqlite::params![batch, running, limit], recorded_flag)?
+        .collect::<Result<_, _>>()?;
+    Ok(FlagHead::new(shown, usize::try_from(total).unwrap_or(0)))
+}
+
+/// An `import_flag` row as [`batch_flags`] reads it.
+fn recorded_flag(row: &rusqlite::Row<'_>) -> rusqlite::Result<RecordedFlag> {
+    let location_kind: String = row.get("location_kind")?;
+    let number = u64::try_from(row.get::<_, i64>("location")?)
+        .map_err(|_| account::invalid(row, "location"))?;
+    let location = match location_kind.as_str() {
+        "line" => SourceLocation::Line(number),
+        "entry" => SourceLocation::Entry(number),
+        _ => return Err(account::invalid(row, "location_kind")),
+    };
+    let kind: String = row.get("kind")?;
+    Ok(RecordedFlag {
+        location,
+        kind: FlagKind::from_key(&kind).ok_or_else(|| account::invalid(row, "kind"))?,
+        detail: row.get("detail")?,
+    })
 }
 
 fn load_batch(conn: &Connection, batch: BatchId) -> Result<BatchInfo, Error> {

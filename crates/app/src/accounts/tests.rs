@@ -2309,3 +2309,123 @@ fn the_close_bar_always_says_the_year() {
     );
     assert_eq!(swapped.account, id);
 }
+
+/// A Monzo export's header and one row (synthetic): `date` and `amount`
+/// as the file writes them.
+const MONZO_HEADER: &str = "Transaction ID,Date,Time,Type,Name,Emoji,Category,Amount,Currency,\
+Local amount,Local currency,Notes and #tags,Address,Receipt,Description,Category split,Money Out,Money In";
+
+fn monzo_row(id: usize, date: &str, amount: &str) -> String {
+    format!(
+        "tx_FAKE{id:04},{date},09:00:00,Card payment,Example Shop {id},,Groceries,{amount},GBP,\
+         {amount},GBP,,,,EXAMPLE SHOP {id},,{amount},"
+    )
+}
+
+/// Imports `csv` into Current account as the Import dialog would, its
+/// flagged rows confirmed; the batch's flags.
+fn import_csv(scratch: &Scratch, name: &str, csv: &str) -> Vec<orre_core::import::RecordedFlag> {
+    use orre_core::import as core_import;
+
+    let presets = orre_import::preset::Presets::bundled().unwrap();
+    let file = orre_import::SourceFile::from_bytes(name, csv);
+    let session = crate::import::session::Session::open(file, &presets, &[], None).unwrap();
+    assert_eq!(session.preset_id(), Some("uk-monzo"));
+    let statement = session.statement(&presets, Currency::GBP).unwrap();
+    let mut db = scratch.db();
+    let preview = core_import::preview(&db, scratch.current, name, statement).unwrap();
+    let core_import::Committed::Batch(committed) =
+        core_import::commit(&mut db, &preview, preview.needs_confirmation()).unwrap()
+    else {
+        panic!("a batch");
+    };
+    core_import::batch_flags(&db, committed.batch).unwrap()
+}
+
+/// The Imports section's rows for Current account.
+fn imports_rows(cx: &mut TestAppContext, scratch: &Scratch) -> Vec<(String, String)> {
+    let (shell, accounts, cx) = open(cx, scratch);
+    click(&row(scratch.current), cx);
+    let shown = describe(&shell, &accounts, cx);
+    section(&shown, Some("Imports")).rows.clone()
+}
+
+/// SLI-60: after an import, the account's Imports section lists the rows
+/// it left out under it, each by the file's row number with core's
+/// reason; an import with nothing left out lists none.
+#[gpui_kit::test]
+fn an_import_lists_the_rows_it_left_out_and_why(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let clean = [MONZO_HEADER.to_owned(), monzo_row(1, "01/11/2026", "-2.00")].join("\n");
+    assert!(import_csv(&scratch, "clean.csv", &clean).is_empty());
+    // Line 3: a bad date; 4: an amount that isn't one; 5: a short row; 6:
+    // an unclosed quote.
+    let malformed = [
+        MONZO_HEADER.to_owned(),
+        monzo_row(2, "02/11/2026", "-5.00"),
+        monzo_row(3, "32/13/2026", "-3.00"),
+        monzo_row(4, "03/11/2026", "abc"),
+        "tx_FAKE0005,04/11/2026".to_owned(),
+        "tx_FAKE0006,05/11/2026,09:00:00,Card payment,\"Example Unclosed,,Shopping,-1.00,GBP"
+            .to_owned(),
+    ]
+    .join("\n");
+    let flags = import_csv(&scratch, "malformed.csv", &malformed);
+    assert_eq!(
+        flags.iter().map(|flag| flag.location).collect::<Vec<_>>(),
+        (3..=6)
+            .map(orre_core::statement::SourceLocation::Line)
+            .collect::<Vec<_>>()
+    );
+
+    let rows = imports_rows(cx, &scratch);
+    let labels: Vec<&str> = rows.iter().map(|(label, _)| label.as_str()).collect();
+    // Newest first; the clean import has no lines under it.
+    assert_eq!(
+        labels,
+        [
+            "malformed.csv",
+            "Row 3",
+            "Row 4",
+            "Row 5",
+            "Row 6",
+            "clean.csv"
+        ]
+    );
+    let reasons: Vec<&str> = rows[1..5]
+        .iter()
+        .map(|(_, reason)| reason.as_str())
+        .collect();
+    let expected: Vec<String> = flags
+        .iter()
+        .map(|flag| crate::import::session::sentence(&flag.detail))
+        .collect();
+    assert_eq!(reasons, expected);
+    assert!(
+        reasons.iter().all(|reason| !reason.starts_with("Row ")),
+        "the label isn't repeated in the reason: {reasons:?}"
+    );
+}
+
+/// SLI-60: a file with many bad rows lists the first five and how many
+/// more weren't imported, not every one.
+#[gpui_kit::test]
+fn many_left_out_rows_are_capped_with_how_many_more(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let mut lines = vec![MONZO_HEADER.to_owned(), monzo_row(1, "01/11/2026", "-5.00")];
+    // Lines 3 to 14: twelve bad dates.
+    lines.extend((2..=13).map(|id| monzo_row(id, "32/13/2026", "-1.00")));
+    let flags = import_csv(&scratch, "many.csv", &lines.join("\n"));
+    assert_eq!(flags.len(), 12);
+
+    let rows = imports_rows(cx, &scratch);
+    assert_eq!(rows[0].0, "many.csv");
+    let under: Vec<(&str, &str)> = rows[1..]
+        .iter()
+        .map(|(label, reason)| (label.as_str(), reason.as_str()))
+        .collect();
+    assert_eq!(under.len(), 6, "five rows and the rest: {under:?}");
+    let labels: Vec<&str> = under[..5].iter().map(|(label, _)| *label).collect();
+    assert_eq!(labels, ["Row 3", "Row 4", "Row 5", "Row 6", "Row 7"]);
+    assert_eq!(under[5], ("", "7 more rows not imported."));
+}
