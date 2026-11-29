@@ -51,8 +51,12 @@ impl Scratch {
     }
 
     fn import(&mut self, file: &str, dry_run: bool, yes: bool) -> Result<String, String> {
+        self.import_path(fixture(file), dry_run, yes)
+    }
+
+    fn import_path(&mut self, file: PathBuf, dry_run: bool, yes: bool) -> Result<String, String> {
         let args = ImportArgs {
-            file: fixture(file),
+            file,
             account: None,
             preset: None,
             statement: None,
@@ -67,6 +71,41 @@ impl Scratch {
 }
 
 const NEXT: &str = "corrections-next.ofx";
+
+/// `corrections-first.ofx` with every row moved two months on: the same
+/// bank IDs on dates too far from the stored rows' to be the bank's
+/// corrections, so each row is flagged as an ID conflict (SLI-68).
+fn moved_on(dir: &Path) -> PathBuf {
+    let first = std::fs::read_to_string(fixture("corrections-first.ofx")).unwrap();
+    let moved = first.replace("<DTPOSTED>202611", "<DTPOSTED>202701");
+    assert_ne!(moved, first);
+    let path = dir.join("corrections-moved.ofx");
+    std::fs::write(&path, moved).unwrap();
+    path
+}
+
+#[test]
+fn id_conflicts_are_not_called_already_imported() {
+    let mut scratch = Scratch::new();
+    let moved = moved_on(scratch._dir.path());
+
+    let out = scratch.import_path(moved.clone(), true, false).unwrap();
+    assert!(
+        out.contains("Rows:      0 new, 0 already imported, 4 flagged\n"),
+        "{out}"
+    );
+    assert!(!out.contains("already has every row"), "{out}");
+
+    let out = scratch.import_path(moved, false, false).unwrap();
+    assert!(!out.contains("already has every row"), "{out}");
+    assert!(
+        out.ends_with(
+            "Nothing new to import: 4 rows have the same ID as existing transactions but a \
+             different date or amount.\n"
+        ),
+        "{out}"
+    );
+}
 
 #[test]
 fn corrections_are_listed_and_need_yes() {

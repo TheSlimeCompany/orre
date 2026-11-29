@@ -2835,11 +2835,14 @@ impl Render for ImportDialog {
                 } else {
                     label
                 };
-                let lead = if nothing {
-                    "Every row and balance in this file is already in the account."
-                } else {
-                    "A backup is taken first. You can undo the whole import later."
-                };
+                let lead =
+                    match &self.review {
+                        Some(review) if nothing => text::nothing_new_lead(&review.preview),
+                        None => "Every row and balance in this file is already in the account."
+                            .to_owned(),
+                        Some(_) => "A backup is taken first. You can undo the whole import later."
+                            .to_owned(),
+                    };
                 dialog = dialog
                     .footer_lead(caption(lead))
                     .action(

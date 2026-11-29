@@ -610,6 +610,80 @@ pub fn corrections(preview: &ImportPreview) -> Option<Block> {
     })
 }
 
+/// Why a preview that [`ImportPreview::is_nothing_new`] has nothing to
+/// import, as a clause: `orre import` writes it after "Nothing new to
+/// import: ". Only when no row is flagged does the account have every row;
+/// otherwise it counts the rows already in, the rows flagged, and the rows
+/// whose bank ID belongs to a stored transaction with another date or
+/// amount (SLI-68).
+pub fn nothing_new(preview: &ImportPreview) -> String {
+    let (mut already, mut conflicts, mut other) = (0, 0, 0);
+    for row in preview.rows() {
+        match row.outcome {
+            RowOutcome::AlreadyImported { .. } | RowOutcome::RepeatedInFile { .. } => {
+                already += 1;
+            }
+            RowOutcome::Flagged(Flag::SourceIdConflict { .. }) => conflicts += 1,
+            RowOutcome::Flagged(_) => other += 1,
+            RowOutcome::New { .. } | RowOutcome::Corrects(_) => {}
+        }
+    }
+    if conflicts + other == 0 {
+        return "the account already has every row and balance in this file".to_owned();
+    }
+    let rows = |n: usize| format!("{} {}", count(n), plural(n, "row"));
+    let one = |n: usize, single: &'static str, many: &'static str| {
+        if n == 1 { single } else { many }
+    };
+    let mut parts = Vec::new();
+    if already > 0 {
+        parts.push(format!(
+            "{} {} already in the account",
+            rows(already),
+            one(already, "is", "are")
+        ));
+    }
+    if other > 0 {
+        parts.push(format!(
+            "{} {} flagged{}",
+            rows(other),
+            one(other, "is", "are"),
+            if conflicts > 0 {
+                " for another reason"
+            } else {
+                ""
+            }
+        ));
+    }
+    if conflicts > 0 {
+        parts.push(format!(
+            "{} {}",
+            rows(conflicts),
+            one(
+                conflicts,
+                "has the same ID as an existing transaction but a different date or amount",
+                "have the same ID as existing transactions but a different date or amount",
+            )
+        ));
+    }
+    let last = parts.pop().unwrap_or_default();
+    if parts.is_empty() {
+        last
+    } else {
+        format!("{} and {last}", parts.join(", "))
+    }
+}
+
+/// The Review step's footer lead when there is nothing new to import:
+/// [`nothing_new`] as a sentence, except that a file the account already
+/// has every row of keeps its own wording.
+pub fn nothing_new_lead(preview: &ImportPreview) -> String {
+    if preview.counts().flagged == 0 {
+        return "Every row and balance in this file is already in the account.".to_owned();
+    }
+    super::session::sentence(&nothing_new(preview))
+}
+
 /// The Review step's primary button.
 pub fn primary_label(preview: &ImportPreview) -> String {
     if preview.is_nothing_new() {
@@ -1090,6 +1164,114 @@ mod tests {
         assert_eq!(
             body(&preview),
             "It should be £90.00 on 10 Nov; the imported rows give £94.00, £4.00 over. The gap is between 1 Nov, the last balance that matched, and 10 Nov. Importing keeps the mismatch flagged on the account until it’s resolved."
+        );
+    }
+
+    /// Rows the bank gave IDs, `(date, amount, id)`.
+    fn with_ids(lines: &[(NaiveDate, i64, &str)]) -> Statement {
+        rows(
+            lines
+                .iter()
+                .map(|&(date, minor, id)| {
+                    let mut line = StatementLine::new(date, Money::new(minor, Currency::GBP), id);
+                    line.external_id = Some(id.to_owned());
+                    line
+                })
+                .collect(),
+        )
+    }
+
+    /// A ledger whose account has imported `tx_1` and `tx_2`.
+    fn with_tx_1_and_2() -> (Ledger, AccountId) {
+        let mut ledger = Ledger::new();
+        let account = ledger.account("Current");
+        let first = ledger.preview(
+            account,
+            with_ids(&[(date(3), -1_000, "tx_1"), (date(4), -2_000, "tx_2")]),
+        );
+        orre_core::import::commit(&mut ledger.db, &first, first.needs_confirmation()).unwrap();
+        (ledger, account)
+    }
+
+    /// 40 days after `d`: too far on for a reused ID to be the bank's
+    /// correction of the stored row, so it's flagged as a conflict.
+    fn far(d: u32) -> NaiveDate {
+        date(d) + chrono::Days::new(40)
+    }
+
+    #[test]
+    fn id_conflicts_are_not_called_already_imported() {
+        let (ledger, account) = with_tx_1_and_2();
+        let preview = ledger.preview(
+            account,
+            with_ids(&[(far(3), -1_000, "tx_1"), (far(4), -2_000, "tx_2")]),
+        );
+        assert!(preview.is_nothing_new());
+        assert_eq!(preview.counts().flagged, 2);
+        assert_eq!(
+            nothing_new(&preview),
+            "2 rows have the same ID as existing transactions but a different date or amount"
+        );
+        assert_eq!(
+            nothing_new_lead(&preview),
+            "2 rows have the same ID as existing transactions but a different date or amount."
+        );
+    }
+
+    #[test]
+    fn a_mix_of_conflicts_flags_and_rows_already_in_says_each() {
+        let (ledger, account) = with_tx_1_and_2();
+        let preview = ledger.preview(
+            account,
+            with_ids(&[(far(3), -1_000, "tx_1"), (date(4), -2_000, "tx_2")]),
+        );
+        assert!(preview.is_nothing_new());
+        assert_eq!(
+            nothing_new(&preview),
+            "1 row is already in the account and 1 row has the same ID as an existing \
+             transaction but a different date or amount"
+        );
+
+        let mut statement = with_ids(&[(far(3), -1_000, "tx_1"), (date(4), -2_000, "tx_2")]);
+        let unreadable = RowProblem::ColumnCount {
+            expected: 3,
+            found: 2,
+        };
+        statement.push(SourceLocation::Line(4), Err(unreadable.clone()));
+        let preview = ledger.preview(account, statement);
+        assert!(preview.is_nothing_new());
+        assert_eq!(
+            nothing_new_lead(&preview),
+            "1 row is already in the account, 1 row is flagged for another reason and 1 row \
+             has the same ID as an existing transaction but a different date or amount."
+        );
+
+        // Flagged for another reason only: no word of conflicts.
+        let mut statement = with_ids(&[(date(3), -1_000, "tx_1")]);
+        statement.push(SourceLocation::Line(3), Err(unreadable));
+        let preview = ledger.preview(account, statement);
+        assert!(preview.is_nothing_new());
+        assert_eq!(
+            nothing_new(&preview),
+            "1 row is already in the account and 1 row is flagged"
+        );
+    }
+
+    #[test]
+    fn importing_the_same_file_again_still_says_every_row_is_in() {
+        let (ledger, account) = with_tx_1_and_2();
+        let preview = ledger.preview(
+            account,
+            with_ids(&[(date(3), -1_000, "tx_1"), (date(4), -2_000, "tx_2")]),
+        );
+        assert!(preview.is_nothing_new());
+        assert_eq!(
+            nothing_new(&preview),
+            "the account already has every row and balance in this file"
+        );
+        assert_eq!(
+            nothing_new_lead(&preview),
+            "Every row and balance in this file is already in the account."
         );
     }
 }

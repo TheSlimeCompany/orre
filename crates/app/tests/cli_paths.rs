@@ -176,14 +176,20 @@ fn a_csv_with_running_balances_is_detected_and_shows_its_checks() {
     assert_has(&out, "as batch 1: 3 transactions, 1 balance, 2 flags.\n");
 
     // Again: found by fingerprint, the opening already recorded, and no
-    // --yes needed for nothing.
+    // --yes needed for nothing. The flagged rows never went in, so the
+    // account doesn't have every row (SLI-68).
     let out = scratch.ok_with(&presets, &[&file]);
     assert_has(&out, "Rows:      0 new, 3 already imported, 2 flagged\n");
     assert_has(
         &out,
         "  2026-10-31  0.00 GBP  opening, from the running balances, already recorded (balance 1)\n",
     );
-    assert!(out.ends_with("this file.\n"), "{out}");
+    assert!(
+        out.ends_with(
+            "Nothing new to import: 3 rows are already in the account and 2 rows are flagged.\n"
+        ),
+        "{out}"
+    );
     let out = scratch.ok_with(&presets, &[&file, "--dry-run"]);
     assert!(out.ends_with("Dry run: nothing was written.\n"), "{out}");
 }
