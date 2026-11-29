@@ -131,7 +131,8 @@ pub fn run(
         writeln!(out)?;
         writeln!(
             out,
-            "Nothing new to import: the account already has every row and balance in this file."
+            "Nothing new to import: {}.",
+            crate::import::text::nothing_new(&preview)
         )?;
         return Ok(());
     }
