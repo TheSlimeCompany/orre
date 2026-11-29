@@ -11,6 +11,8 @@
 //!
 //! - a `regex` pattern compiles, case-insensitively and within a size limit
 //!   ([`Pattern`]);
+//! - each amount bound is at most [`MAX_MINOR`] either side of zero, like
+//!   any one amount ([`AmountBounds`]);
 //! - each action's `value_json` has its kind's exact shape ([`RuleAction`]);
 //! - a rule has at least one action, each kind at most once, and not both
 //!   `set_category` and `split_template` ([`RuleDefinition`]).
@@ -160,6 +162,8 @@ mod store;
 
 use std::fmt;
 use std::str::FromStr;
+
+use crate::money::MAX_MINOR;
 
 pub use action::{
     ActionText, ActionValueError, ExcludeReason, RuleAction, Share, SplitLine, SplitTemplate,
@@ -315,7 +319,9 @@ key_enum! {
 /// (`rule.amount_min` and `rule.amount_max`).
 ///
 /// The bounds are inclusive and compare against the signed amount as the
-/// transaction stores it (negative is money out). `None` is no bound.
+/// transaction stores it (negative is money out). `None` is no bound. A
+/// bound is at most [`MAX_MINOR`] either side of zero: no amount lies
+/// beyond it, so a bound there could only mislead.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct AmountBounds {
     min: Option<i64>,
@@ -328,6 +334,20 @@ pub enum AmountBoundsError {
     /// The minimum is above the maximum.
     #[error("the minimum amount is above the maximum")]
     MinAboveMax,
+
+    /// `amount_min` is more than [`MAX_MINOR`] from zero.
+    #[error(
+        "amount_min is more than {} minor units either side of zero",
+        MAX_MINOR
+    )]
+    MinOutOfRange,
+
+    /// `amount_max` is more than [`MAX_MINOR`] from zero.
+    #[error(
+        "amount_max is more than {} minor units either side of zero",
+        MAX_MINOR
+    )]
+    MaxOutOfRange,
 }
 
 impl AmountBounds {
@@ -339,6 +359,14 @@ impl AmountBounds {
 
     /// Bounds from `min` to `max`, inclusive; either may be open.
     pub fn new(min: Option<i64>, max: Option<i64>) -> Result<AmountBounds, AmountBoundsError> {
+        let beyond =
+            |bound: Option<i64>| bound.is_some_and(|b| b.unsigned_abs() > MAX_MINOR.unsigned_abs());
+        if beyond(min) {
+            return Err(AmountBoundsError::MinOutOfRange);
+        }
+        if beyond(max) {
+            return Err(AmountBoundsError::MaxOutOfRange);
+        }
         match (min, max) {
             (Some(min), Some(max)) if min > max => Err(AmountBoundsError::MinAboveMax),
             _ => Ok(AmountBounds { min, max }),
@@ -556,16 +584,35 @@ mod tests {
             Some(100)
         );
         assert_eq!(
-            AmountBounds::new(Some(i64::MIN), None).unwrap().min(),
-            Some(i64::MIN)
-        );
-        assert_eq!(
-            AmountBounds::new(None, Some(i64::MAX)).unwrap().max(),
-            Some(i64::MAX)
-        );
-        assert_eq!(
             AmountBounds::new(Some(101), Some(100)),
             Err(AmountBoundsError::MinAboveMax)
+        );
+    }
+
+    #[test]
+    fn amount_bounds_stay_within_one_amount() {
+        let edge = AmountBounds::new(Some(-MAX_MINOR), Some(MAX_MINOR)).unwrap();
+        assert_eq!(
+            (edge.min(), edge.max()),
+            (Some(-MAX_MINOR), Some(MAX_MINOR))
+        );
+        for min in [i64::MIN, -MAX_MINOR - 1, MAX_MINOR + 1] {
+            assert_eq!(
+                AmountBounds::new(Some(min), None),
+                Err(AmountBoundsError::MinOutOfRange),
+                "{min}"
+            );
+        }
+        for max in [i64::MAX, MAX_MINOR + 1, -MAX_MINOR - 1] {
+            assert_eq!(
+                AmountBounds::new(None, Some(max)),
+                Err(AmountBoundsError::MaxOutOfRange),
+                "{max}"
+            );
+        }
+        assert_eq!(
+            AmountBoundsError::MaxOutOfRange.to_string(),
+            "amount_max is more than 1000000000000 minor units either side of zero"
         );
     }
 

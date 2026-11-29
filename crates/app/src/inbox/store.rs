@@ -16,17 +16,22 @@
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
+use orre_core::account;
 use orre_core::backup::gate;
 use orre_core::db::Database;
+use orre_core::id::AccountId;
 use orre_core::inbox::preview::{self, Covered, Preview, Subject};
 use orre_core::inbox::{
-    self, ApproveOptions, Approved, Counts, Filter, Suggestion, SuggestionId, SuggestionStatus,
+    self, ApproveOptions, Approved, Counts, Filter, Payload, Suggestion, SuggestionId,
+    SuggestionStatus,
 };
 use orre_core::mcp_client::{self, ClientStatus};
+use orre_core::money::Currency;
 use orre_core::reporting::palette::{Palette, category_palette};
 use orre_core::schedule;
 
 use crate::accounts::store::StoreError;
+use crate::rules::store::{AccountOption, currency_for};
 
 /// One suggestion as the Inbox lists it.
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +44,17 @@ pub struct Entry {
     /// Why there is no preview for a pending suggestion: what it names no
     /// longer fits (core's message: IDs and keys, never text).
     pub refused: Option<String>,
+    /// For a rule: what its amount and account conditions read in.
+    pub scope: Option<RuleScope>,
+}
+
+/// What a rule's amount and account conditions are shown in: its
+/// amounts' currency (as Rules picks it) and, when it is limited to one
+/// account, that account's name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RuleScope {
+    pub currency: Currency,
+    pub account: Option<String>,
 }
 
 impl Entry {
@@ -163,8 +179,31 @@ pub fn load(db: &Database, status: SuggestionStatus) -> Result<InboxData, StoreE
         Vec::new()
     }
     .into_iter();
+    let accounts: Vec<AccountOption> = account::list(db)?
+        .into_iter()
+        .map(|account| AccountOption {
+            id: account.id,
+            name: account.name,
+            currency: account.currency,
+        })
+        .collect();
     let mut entries = Vec::with_capacity(suggestions.len());
     for suggestion in suggestions {
+        let scope = match &suggestion.payload {
+            Payload::Rule(rule) => {
+                let id = rule.account_id().map(AccountId::new);
+                Some(RuleScope {
+                    currency: currency_for(&accounts, id),
+                    account: id.map(|id| {
+                        accounts
+                            .iter()
+                            .find(|option| option.id == id)
+                            .map_or_else(|| format!("account {id}"), |option| option.name.clone())
+                    }),
+                })
+            }
+            _ => None,
+        };
         let subject = preview::describe(db, &suggestion)?;
         let (preview, refused) = match previews.next() {
             Some((_, Ok(preview))) => (Some(preview), None),
@@ -176,6 +215,7 @@ pub fn load(db: &Database, status: SuggestionStatus) -> Result<InboxData, StoreE
             subject,
             preview,
             refused,
+            scope,
         });
     }
     Ok(InboxData {

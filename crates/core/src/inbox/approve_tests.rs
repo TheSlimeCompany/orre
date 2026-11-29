@@ -298,6 +298,40 @@ fn approving_only_rows_it_skips_records_no_batch() {
 // Rules ---------------------------------------------------------------------------
 
 #[test]
+fn approving_a_rule_filed_with_an_amount_beyond_any_amount_fails_and_stores_nothing() {
+    let mut f = Fixture::new();
+    // As an older build filed it, before bounds were checked.
+    f.conn()
+        .execute(
+            "INSERT INTO suggestion (kind, payload_json, source_client) VALUES ('rule', ?1, 'x')",
+            [
+                json!({"match_field": "merchant", "match_kind": "contains", "pattern": "Bound",
+                    "amount_max": i64::MAX,
+                    "actions": [{"kind": "set_category", "value": "food.groceries"}]})
+                .to_string(),
+            ],
+        )
+        .unwrap();
+    let id = SuggestionId::new(f.conn().last_insert_rowid());
+
+    let error = approve(&mut f.db, id, ApproveOptions::default()).unwrap_err();
+    assert!(
+        matches!(error, ApproveError::Inbox(Error::Corrupt(corrupt)) if corrupt == id),
+        "{error:?}"
+    );
+    assert!(crate::rule::list(&f.db).unwrap().is_empty());
+    let status: String = f
+        .conn()
+        .query_row(
+            "SELECT status FROM suggestion WHERE id = ?1",
+            [id.get()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(status, "pending");
+}
+
+#[test]
 fn approving_a_rule_stores_it_first_without_touching_history() {
     let mut f = Fixture::new();
     let existing = crate::rule::create(

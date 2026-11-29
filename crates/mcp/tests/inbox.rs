@@ -18,6 +18,7 @@
 mod support;
 
 use orre_core::access_log::Outcome;
+use orre_core::money::MAX_MINOR;
 use serde_json::{Value, json};
 use support::inbox::*;
 use support::*;
@@ -412,6 +413,51 @@ async fn payloads_are_stored_in_cores_shape() {
     client.close().await;
 }
 
+/// A rule on merchant "Bound" with these amount bounds.
+fn bound_rule(min: Option<i64>, max: Option<i64>) -> Value {
+    let mut args = json!({
+        "match_field": "merchant",
+        "match_kind": "contains",
+        "pattern": "Bound",
+        "actions": [{ "kind": "set_category", "value": "food.groceries" }],
+    });
+    if let Some(min) = min {
+        args["amount_min"] = min.into();
+    }
+    if let Some(max) = max {
+        args["amount_max"] = max.into();
+    }
+    args
+}
+
+#[tokio::test]
+async fn rule_amounts_up_to_the_largest_amount_are_filed_as_given() {
+    let fixture = Fixture::new();
+    seed(&fixture);
+    let client = fixture.connect(CLIENT, AccessLevel::Standard).await;
+    let ranges = [
+        (Some(-MAX_MINOR), Some(MAX_MINOR)),
+        (Some(-MAX_MINOR), None),
+        (None, Some(MAX_MINOR)),
+        (Some(-20_000), Some(-500)),
+    ];
+    for (min, max) in ranges {
+        client.call_ok("propose_rule", bound_rule(min, max)).await;
+    }
+    let stored: Vec<(Option<i64>, Option<i64>)> = suggestions(&fixture)
+        .iter()
+        .map(|suggestion| {
+            let payload: Value = serde_json::from_str(&suggestion.payload_json).unwrap();
+            (
+                payload["amount_min"].as_i64(),
+                payload["amount_max"].as_i64(),
+            )
+        })
+        .collect();
+    assert_eq!(stored, ranges);
+    client.close().await;
+}
+
 /// A call core (or the arguments' schema) refuses, and part of the message
 /// the client should see.
 struct Refused {
@@ -526,6 +572,26 @@ fn refusals(ids: &InboxIds) -> Vec<Refused> {
                 "actions": [{ "kind": "set_category", "value": "food.groceries" }],
             }),
             "invalid arguments",
+        ),
+        refused(
+            "propose_rule",
+            bound_rule(None, Some(i64::MAX)),
+            "amount_max is more than 1000000000000 minor units either side of zero",
+        ),
+        refused(
+            "propose_rule",
+            bound_rule(None, Some(MAX_MINOR + 1)),
+            "amount_max is more than 1000000000000 minor units either side of zero",
+        ),
+        refused(
+            "propose_rule",
+            bound_rule(Some(-(MAX_MINOR + 1)), None),
+            "amount_min is more than 1000000000000 minor units either side of zero",
+        ),
+        refused(
+            "propose_rule",
+            bound_rule(Some(-100), Some(-5000)),
+            "the minimum amount is above the maximum",
         ),
         refused(
             "propose_transfer_pair",

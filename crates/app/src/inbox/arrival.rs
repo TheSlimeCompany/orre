@@ -136,6 +136,7 @@ mod tests {
             subject: Subject::Categorization(Vec::new()),
             preview: None,
             refused: None,
+            scope: None,
         }
     }
 

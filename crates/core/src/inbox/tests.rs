@@ -223,6 +223,18 @@ fn refuses_payloads_of_the_wrong_shape() {
                    "actions": [{"kind": "set_category", "value": "food.groceries"}]}),
         ),
         (
+            SuggestionKind::Rule,
+            json!({"match_field": "merchant", "match_kind": "is", "pattern": "A",
+                   "amount_max": i64::MAX,
+                   "actions": [{"kind": "set_category", "value": "food.groceries"}]}),
+        ),
+        (
+            SuggestionKind::Rule,
+            json!({"match_field": "merchant", "match_kind": "is", "pattern": "A",
+                   "amount_min": -crate::money::MAX_MINOR - 1,
+                   "actions": [{"kind": "set_category", "value": "food.groceries"}]}),
+        ),
+        (
             SuggestionKind::TransferPair,
             json!({"outflow_id": a, "inflow_id": a}),
         ),

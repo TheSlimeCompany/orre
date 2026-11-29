@@ -54,6 +54,16 @@ pub struct AccountOption {
     pub currency: Currency,
 }
 
+/// The currency a rule on `account` reads its amounts in, among
+/// `accounts` ([`RulesData::currency`]; the Inbox's rules say theirs the
+/// same way).
+pub fn currency_for(accounts: &[AccountOption], account: Option<AccountId>) -> Currency {
+    account
+        .and_then(|id| accounts.iter().find(|option| option.id == id))
+        .or_else(|| accounts.first())
+        .map_or(Currency::GBP, |option| option.currency)
+}
+
 /// A tag the Tag action's menu offers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TagOption {
@@ -103,10 +113,7 @@ impl RulesData {
     /// account: the first account's, the home currency until settings
     /// name one).
     pub fn currency(&self, account: Option<AccountId>) -> Currency {
-        account
-            .and_then(|id| self.account(id))
-            .or_else(|| self.accounts.first())
-            .map_or(Currency::GBP, |account| account.currency)
+        currency_for(&self.accounts, account)
     }
 
     pub fn rule(&self, id: RuleId) -> Option<&RuleSummary> {
