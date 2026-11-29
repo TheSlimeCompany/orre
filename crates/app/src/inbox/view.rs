@@ -938,10 +938,25 @@ impl<'a> RowText<'a> {
                     _ => None,
                 });
                 Self {
-                    item: ItemText::Rich(vec![
-                        Part::text(format!("{} ", rule_condition(rule))),
-                        Part::mono(text::pattern(rule)).color(color::TEXT_STRONG),
-                    ]),
+                    item: ItemText::Rich(
+                        [
+                            Part::text(format!("{} ", rule_condition(rule))),
+                            Part::mono(text::pattern(rule)).color(color::TEXT_STRONG),
+                        ]
+                        .into_iter()
+                        .chain(
+                            text::rule_limits(rule, entry.scope.as_ref())
+                                .into_iter()
+                                .map(|(run, mono)| {
+                                    if mono {
+                                        Part::mono(run).color(color::TEXT_STRONG)
+                                    } else {
+                                        Part::text(run).color(color::TEXT_MUTED)
+                                    }
+                                }),
+                        )
+                        .collect(),
+                    ),
                     now,
                     suggested: Some(label),
                     date: None,

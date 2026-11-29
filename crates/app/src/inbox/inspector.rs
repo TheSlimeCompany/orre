@@ -758,10 +758,23 @@ fn definition(inbox: &Inbox, entry: &Entry, window: &Window) -> Option<AnyElemen
                         "When",
                         value(
                             window,
-                            vec![
+                            [
                                 Part::text(format!("{} ", rule_condition(rule))),
                                 Part::mono(text::pattern(rule)),
-                            ],
+                            ]
+                            .into_iter()
+                            .chain(
+                                text::rule_limits(rule, entry.scope.as_ref())
+                                    .into_iter()
+                                    .map(|(run, mono)| {
+                                        if mono {
+                                            Part::mono(run)
+                                        } else {
+                                            Part::text(run)
+                                        }
+                                    }),
+                            )
+                            .collect(),
                         ),
                     ))
                     .child(row("Then", then))
@@ -842,10 +855,13 @@ pub(super) fn header_text(entry: &Entry, today: NaiveDate) -> HeaderText {
                 _ => None,
             });
             HeaderText::new(
-                vec![
+                [
                     (format!("{} ", rule_condition(rule)), false),
                     (text::pattern(rule), true),
-                ],
+                ]
+                .into_iter()
+                .chain(text::rule_limits(rule, entry.scope.as_ref()))
+                .collect(),
                 figure,
                 preview.map(|_| "Past matches that change category · new rule".to_owned()),
             )

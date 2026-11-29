@@ -286,6 +286,67 @@ fn an_open_rule_says_why_a_transfer_leg_and_a_linked_refund_stay(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn a_rules_amount_and_account_show_in_its_row_and_the_inspector(cx: &mut TestAppContext) {
+    let scratch = Scratch::new(false);
+    let savings = orre_core::account::list(&scratch.db())
+        .unwrap()
+        .into_iter()
+        .find(|account| account.name == "Savings")
+        .unwrap()
+        .id;
+    let mut db = scratch.db();
+    let mut file = |extra: serde_json::Value| {
+        let mut payload = serde_json::json!({
+            "match_field": "merchant", "match_kind": "contains", "pattern": "Bound",
+            "actions": [{"kind": "set_category", "value": "food.groceries"}],
+        });
+        payload
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        core_inbox::file_suggestion(
+            &mut db,
+            &orre_core::mcp_client::ClientName::new("codex").unwrap(),
+            &core_inbox::NewSuggestion {
+                kind: core_inbox::SuggestionKind::Rule,
+                payload,
+                rationale: None,
+            },
+        )
+        .unwrap()
+        .id
+    };
+    file(serde_json::json!({}));
+    file(serde_json::json!({"amount_max": -10_000}));
+    file(serde_json::json!({"amount_min": -500_000, "amount_max": -500}));
+    let last = file(serde_json::json!({
+        "amount_min": -1_000_000_000_000_i64, "amount_max": 1_000_000_000_000_i64,
+        "account_id": savings.get(),
+    }));
+    drop(db);
+
+    let (shell, inbox, cx) = open(cx, &scratch);
+    let bound: Vec<String> = labels(&describe(&shell, &inbox, cx))
+        .into_iter()
+        .filter(|label| label.contains("Bound"))
+        .collect();
+    assert_eq!(
+        bound,
+        [
+            "Merchant contains Bound",
+            "Merchant contains Bound · over £100",
+            "Merchant contains Bound · between £5 and £5,000",
+            "Merchant contains Bound · amount −£10,000,000,000.00 to +£10,000,000,000.00 · on Savings",
+        ]
+    );
+    click(&format!("inbox-row-{last}"), cx);
+    assert_eq!(
+        inspected(&describe(&shell, &inbox, cx)).title,
+        "Merchant contains Bound · amount −£10,000,000,000.00 to +£10,000,000,000.00 · on Savings"
+    );
+}
+
+#[gpui_kit::test]
 fn a_click_opens_a_rule_and_its_check_approves_it_with_history(cx: &mut TestAppContext) {
     let scratch = Scratch::new(false);
     let uber = scratch.rule("UBER *EATS");

@@ -222,11 +222,11 @@ pub struct RuleArgs {
     /// The text (or regular expression) to match.
     pub pattern: String,
     /// Only rows with an amount at least this, in integer minor units
-    /// (money out is negative).
+    /// (money out is negative), at most 1000000000000 either side of zero.
     #[serde(default)]
     pub amount_min: Option<i64>,
     /// Only rows with an amount at most this, in integer minor units
-    /// (money out is negative).
+    /// (money out is negative), at most 1000000000000 either side of zero.
     #[serde(default)]
     pub amount_max: Option<i64>,
     /// Only rows on this account (an ID from `list_accounts`).

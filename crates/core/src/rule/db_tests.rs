@@ -730,6 +730,24 @@ fn a_stored_rule_that_no_longer_validates_is_an_error_naming_its_id() {
     );
     assert!(!err.to_string().contains("SECRET"), "{err}");
 
+    // An older build stored bounds beyond any amount.
+    f.db.conn()
+        .execute_batch(&format!(
+            "UPDATE rule_action SET value_json = '\"bills\"'; UPDATE rule SET amount_max = {}",
+            i64::MAX
+        ))
+        .unwrap();
+    assert!(matches!(
+        get(&f.db, id),
+        Err(StoreError::Invalid {
+            problem: InvalidRule::Amount(AmountBoundsError::MaxOutOfRange),
+            ..
+        })
+    ));
+    f.db.conn()
+        .execute_batch("UPDATE rule SET amount_max = NULL")
+        .unwrap();
+
     f.db.conn()
         .execute_batch("DELETE FROM rule_action")
         .unwrap();

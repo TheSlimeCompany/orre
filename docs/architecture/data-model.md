@@ -23,7 +23,10 @@ that list.
   overloads for the same reason.
 - **One amount is at most 10^12 minor units either side of zero** (`MAX_MINOR`:
   10,000,000,000.00 in 2-decimal currencies); beyond it is refused at parse time
-  (`Money::parse_decimal`), so totals stay within `i64` (SLI-39, 2026-11-28).
+  (`Money::parse_decimal`), so totals stay within `i64` (SLI-39, 2026-11-28). A
+  rule's `amount_min`/`amount_max` is held to the same limit (`AmountBounds::new`),
+  so an agent's proposal beyond it is refused when filed, and a stored rule or
+  proposal beyond it is an error, not a bound (SLI-59, 2026-11-29).
 - **Import reads amounts exactly or not at all.** `Money::parse_decimal` takes the
   preset's decimal mark (`.` or `,`); thousands may be grouped by the other mark, a
   space (including no-break spaces) or an apostrophe, in groups of three and never

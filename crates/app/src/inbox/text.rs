@@ -29,7 +29,7 @@ use crate::theme::tokens::{color, font};
 use crate::ui::icon::Glyph;
 use crate::ui::marker::Marker;
 
-use super::store::{Entry, InboxData};
+use super::store::{Entry, InboxData, RuleScope};
 
 /// The longest rationale shown, in characters.
 pub const RATIONALE_SHOWN: usize = 500;
@@ -199,6 +199,25 @@ pub fn rule_condition(rule: &RuleDefinition) -> String {
         MatchKind::Regex => "matches",
     };
     format!("{field} {kind}")
+}
+
+/// The rest of a rule's When after its pattern, as (text, mono) runs: the
+/// amount condition in Rules' words (" · between ", "£5 and £10") and the
+/// account it is limited to (" · on Joint account"). Empty for a rule on
+/// any amount and any account.
+pub fn rule_limits(rule: &RuleDefinition, scope: Option<&RuleScope>) -> Vec<(String, bool)> {
+    let mut runs = Vec::new();
+    let Some(scope) = scope else {
+        return runs;
+    };
+    if let Some((lead, value)) = crate::rules::text::amount_words(rule.amount(), scope.currency) {
+        runs.push((format!(" · {lead} "), false));
+        runs.push((value, true));
+    }
+    if let Some(account) = &scope.account {
+        runs.push((format!(" · on {}", plain(account, NAME_SHOWN)), false));
+    }
+    runs
 }
 
 /// "Starts with": a merchant name's match kind.
