@@ -1377,3 +1377,156 @@ fn a_restore_clears_a_ledger_line_it_took_away(cx: &mut TestAppContext) {
     assert_eq!(line(&shell, cx), None, "no line for a row that's gone");
     assert!(marked_rows(&shell, cx).is_empty());
 }
+
+// The import notice (SLI-63) ---------------------------------------------------
+
+/// Imports one row of `minor` pence as the app's Import dialog does (its
+/// write held, the batch committed, the notice shown), and returns the
+/// batch.
+fn import_through_the_dialog(
+    scratch: &Scratch,
+    shell: &Entity<ShellView>,
+    file: &str,
+    minor: i64,
+    cx: &mut VisualTestContext,
+) -> orre_core::id::BatchId {
+    use orre_core::import::{self as core_import, Committed};
+    use orre_core::statement::{SourceFormat, SourceLocation, Statement, StatementLine};
+
+    let account = cx.update(|_, cx| {
+        shell.read(cx).accounts().read(cx).data().tree.accounts[0]
+            .account
+            .id
+    });
+    let imports = cx.update(|_, cx| shell.read(cx).imports().clone());
+    cx.update(|_, cx| imports.update(cx, |imports, cx| imports.writing(cx)));
+    let mut statement = Statement::new(SourceFormat::Csv, Currency::GBP);
+    statement.push(
+        SourceLocation::Line(2),
+        Ok(StatementLine::new(
+            NaiveDate::from_ymd_opt(2026, 11, 12).unwrap(),
+            Money::new(minor, Currency::GBP),
+            "IMPORTED SHOP",
+        )),
+    );
+    let mut db = scratch.db();
+    let preview = core_import::preview(&db, account, file, statement).unwrap();
+    let Committed::Batch(summary) =
+        core_import::commit(&mut db, &preview, preview.needs_confirmation()).unwrap()
+    else {
+        panic!("a batch");
+    };
+    cx.update(|_, cx| {
+        imports.update(cx, |imports, cx| {
+            imports.imported(summary.batch, summary.transactions, file, &[], 0, cx)
+        })
+    });
+    settle(cx);
+    summary.batch
+}
+
+/// Undoes `batch` from the Source section: "Undo import…", then confirm.
+fn undo_from_source(
+    shell: &Entity<ShellView>,
+    batch: orre_core::id::BatchId,
+    cx: &mut VisualTestContext,
+) {
+    use crate::transactions::confirm::UndoImportDialog;
+
+    let transactions = cx.update(|_, cx| shell.read(cx).transactions().clone());
+    cx.update(|_, cx| {
+        transactions.update(cx, |_, cx| {
+            cx.emit(crate::transactions::TransactionsEvent::UndoImportRequested(
+                batch,
+            ))
+        })
+    });
+    settle(cx);
+    let dialog = cx.update(|_, cx| {
+        shell
+            .read(cx)
+            .dialog()
+            .cloned()
+            .expect("the confirmation is open")
+            .downcast::<UndoImportDialog>()
+            .expect("it's the undo-import confirmation")
+    });
+    cx.update(|_, cx| dialog.update(cx, |dialog, cx| dialog.submit(cx)));
+    settle(cx);
+    assert_eq!(
+        cx.update(|_, cx| dialog.read(cx).error().cloned()),
+        None,
+        "the undo went through"
+    );
+}
+
+fn notice(
+    shell: &Entity<ShellView>,
+    cx: &mut VisualTestContext,
+) -> Option<crate::import::ImportNotice> {
+    cx.update(|_, cx| shell.read(cx).imports().read(cx).notice().cloned())
+}
+
+/// The import the toast offers to undo is undone from the Source section:
+/// the toast and its Undo go with it.
+#[gpui_kit::test]
+fn undoing_the_import_from_source_takes_its_toast_away(cx: &mut TestAppContext) {
+    let scratch = Scratch::seeded();
+    let (shell, cx) = open(cx, &scratch, View::Transactions);
+    let batch = import_through_the_dialog(&scratch, &shell, "toast-november.csv", -4200, cx);
+    assert!(matches!(
+        notice(&shell, cx),
+        Some(crate::import::ImportNotice::Imported { batch: shown, .. }) if shown == batch
+    ));
+
+    undo_from_source(&shell, batch, cx);
+    assert_eq!(notice(&shell, cx), None, "no toast for an undone import");
+}
+
+/// Undoing another import from the Source section leaves the toast for
+/// the last one, with its Undo.
+#[gpui_kit::test]
+fn undoing_another_import_from_source_keeps_the_toast(cx: &mut TestAppContext) {
+    let scratch = Scratch::seeded();
+    let (shell, cx) = open(cx, &scratch, View::Transactions);
+    let earlier = import_through_the_dialog(&scratch, &shell, "earlier-november.csv", -1800, cx);
+    let batch = import_through_the_dialog(&scratch, &shell, "toast-november.csv", -4200, cx);
+    assert_ne!(earlier, batch);
+
+    undo_from_source(&shell, earlier, cx);
+    assert!(
+        matches!(
+            notice(&shell, cx),
+            Some(crate::import::ImportNotice::Imported { batch: shown, .. }) if shown == batch
+        ),
+        "the toast still offers to undo the last import"
+    );
+}
+
+/// The toast's import was undone by another process (`orre undo-import`),
+/// so the app never saw it: Undo takes the toast away without naming the
+/// batch, and the checks aren't held.
+#[gpui_kit::test]
+fn undo_on_the_toast_of_an_import_undone_outside(cx: &mut TestAppContext) {
+    let scratch = Scratch::seeded();
+    let (shell, cx) = open(cx, &scratch, View::Transactions);
+    let batch = import_through_the_dialog(&scratch, &shell, "toast-november.csv", -4200, cx);
+    // The import's own round releases the hold it took.
+    check(&shell, cx);
+    orre_core::import::undo(&mut scratch.db(), batch).unwrap();
+
+    let imports = cx.update(|_, cx| shell.read(cx).imports().clone());
+    cx.update(|_, cx| imports.update(cx, |imports, cx| imports.undo(cx)));
+    settle(cx);
+    let shown = notice(&shell, cx);
+    assert!(
+        !format!("{shown:?}").contains("Import batch"),
+        "the batch's id is never said: {shown:?}"
+    );
+    assert_eq!(shown, None, "the toast goes");
+    assert_eq!(
+        cx.update(|_, cx| shell.read(cx).live.as_ref().expect("watching").own_writes),
+        0,
+        "the checks aren't held"
+    );
+}
