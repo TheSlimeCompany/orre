@@ -23,6 +23,7 @@ pub mod text;
 
 use gpui_kit::{AppContext as _, Context, EventEmitter, SharedString, Task};
 use orre_core::id::BatchId;
+use orre_core::import::Error as CoreImportError;
 use orre_core::statement::SourceLocation;
 
 use store::ImportStore;
@@ -156,24 +157,34 @@ impl Imports {
         let batch = *batch;
         cx.emit(ImportWrite::Started);
         self.task = Some(cx.spawn(async move |this, cx| {
+            // `None`: the batch was already undone, or is gone (by `orre
+            // undo-import`, which the app never saw), so there's nothing to
+            // say; core's message would only name the batch's id (SLI-63).
             let result = cx
                 .background_spawn(async move { store.undo(batch) })
                 .await
-                .map_err(|error| SharedString::from(session::sentence(&error.to_string())));
+                .map_err(|error| match error.downcast_ref::<CoreImportError>() {
+                    Some(
+                        CoreImportError::AlreadyUndone(gone) | CoreImportError::BatchNotFound(gone),
+                    ) if *gone == batch => None,
+                    _ => Some(SharedString::from(session::sentence(&error.to_string()))),
+                });
             let _ = this.update(cx, |this, cx| {
                 this.task = None;
-                this.notice = Some(match result {
+                this.notice = match result {
                     Ok(()) => {
                         cx.emit(ImportsChanged);
-                        ImportNotice::Undone {
+                        Some(ImportNotice::Undone {
                             message: text::undone(&this.file),
-                        }
+                        })
                     }
                     Err(error) => {
+                        // Nothing was written: the checks resume, and see
+                        // another process's undo as theirs.
                         cx.emit(ImportWrite::Failed);
-                        ImportNotice::Failed(error)
+                        error.map(ImportNotice::Failed)
                     }
-                });
+                };
                 cx.notify();
             });
         }));
@@ -188,6 +199,16 @@ impl Imports {
     /// The import that was [`Self::writing`] committed nothing.
     pub fn write_failed(&mut self, cx: &mut Context<Self>) {
         cx.emit(ImportWrite::Failed);
+    }
+
+    /// Import `batch` was undone some other way (the Source section's
+    /// "Undo import…"): a notice offering to undo it goes, and any other
+    /// stays (SLI-63).
+    pub fn batch_undone(&mut self, batch: BatchId, cx: &mut Context<Self>) {
+        if matches!(&self.notice, Some(ImportNotice::Imported { batch: shown, .. }) if *shown == batch)
+        {
+            self.dismiss(cx);
+        }
     }
 
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {

@@ -249,6 +249,9 @@ pub enum TransactionsEvent {
     ExcludeRequested(TransactionId),
     /// "Undo import…": open the undo confirmation for the batch (M3.10).
     UndoImportRequested(BatchId),
+    /// Import `batch` was undone here, after the `LedgerChanged` that came
+    /// with it: the import notice offering to undo it goes (SLI-63).
+    ImportUndone(BatchId),
     /// "Delete transaction…" on a manual row: open its confirmation
     /// (M3.10).
     DeleteRequested(TransactionId),
@@ -1941,8 +1944,9 @@ impl TransactionsView {
         cx: &mut Context<Self>,
     ) -> Result<(), SharedString> {
         let policy = Policy::ledger().undo(|_| Offer::Clear);
-        self.write(policy, cx, |db| import::undo(db, batch))
-            .map(drop)
+        self.write(policy, cx, |db| import::undo(db, batch))?;
+        cx.emit(TransactionsEvent::ImportUndone(batch));
+        Ok(())
     }
 
     /// Adds a manual transaction with the user's `note`; once the register

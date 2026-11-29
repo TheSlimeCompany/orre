@@ -1176,6 +1176,10 @@ impl ShellView {
                 let dialog = cx.new(|cx| UndoImportDialog::new(transactions, batch, window, cx));
                 self.open_dialog(dialog, window, cx);
             }
+            TransactionsEvent::ImportUndone(batch) => {
+                self.imports
+                    .update(cx, |imports, cx| imports.batch_undone(batch, cx));
+            }
             TransactionsEvent::DeleteRequested(transaction) => {
                 let transactions = self.transactions.clone();
                 let dialog = cx
