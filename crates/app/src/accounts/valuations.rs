@@ -12,7 +12,7 @@
 //!   gridlines labelled in mono 10/12 `text-muted`, x labels on round
 //!   months. Each value is a 6px `text-secondary` point; the latest is
 //!   selected (a 6px `text` dot in a 2px `canvas` ring, its date and value
-//!   on a `molten` label).
+//!   on an `iris` label in `canvas` text).
 //! - **Table**: DATE · NOTE · CHANGE · VALUE, newest first; the oldest row
 //!   is "· first value", CHANGE "—". A caption under it on how a value
 //!   counts.
@@ -567,10 +567,10 @@ impl ValuationsView {
                 .top(px(PLOT * chart.y(*minor)) - spacing::S6)
                 .px(spacing::S1)
                 .rounded(radius::LABEL)
-                .bg(color::MOLTEN)
+                .bg(color::IRIS)
                 .whitespace_nowrap()
                 .text_role(SELECTION)
-                .text_color(color::WHITE)
+                .text_color(color::CANVAS)
                 .child(format!(
                     "{} · {}",
                     list_date(*date, today),

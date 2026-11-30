@@ -103,10 +103,11 @@ const COLUMNS: &[&[Group]] = &[
     }],
     &[
         Group {
-            title: "Molten · selection, focus",
+            title: "Iris · selection, focus",
             swatches: &[
-                fill("molten", color::MOLTEN),
-                fill("molten-soft", color::MOLTEN_SOFT),
+                fill("iris", color::IRIS),
+                fill("iris-soft", color::IRIS_SOFT),
+                fill("iris-hover", color::IRIS_HOVER),
             ],
         },
         Group {
@@ -464,6 +465,6 @@ mod tests {
     #[test]
     fn hex_matches_the_token_export() {
         assert_eq!(hex(color::CANVAS), "#18181A");
-        assert_eq!(hex(color::MOLTEN_SOFT), "#FF6B1A24");
+        assert_eq!(hex(color::IRIS_SOFT), "#A5A0F029");
     }
 }

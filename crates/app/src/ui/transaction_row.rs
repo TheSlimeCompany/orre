@@ -40,6 +40,7 @@ use crate::theme::focus::{FocusRingExt as _, FocusRingPlacement};
 use crate::theme::tokens::{color, motion, radius, shadow, size, spacing, typography};
 use crate::ui::PreviewState;
 use crate::ui::icon::Glyph;
+use crate::ui::list_row::selection_bar;
 use crate::ui::marker::Marker;
 use crate::ui::text::TextRoleExt as _;
 use crate::ui::tracked::Tracked;
@@ -603,7 +604,7 @@ struct RowColors {
 }
 
 impl RowColors {
-    /// Selection lifts every grey label to `text` (`DESIGN.md`: "molten-soft
+    /// Selection lifts every grey label to `text` (`DESIGN.md`: "iris-soft
     /// fill with text labels"); hover changes only the fill. The agent's
     /// colour keeps its meaning in every state.
     fn new(category: &CategoryCell, selected: bool) -> Self {
@@ -744,7 +745,8 @@ impl TransactionRow {
         self
     }
 
-    /// Marks the row selected: `molten-soft` fill, labels in `text`.
+    /// Marks the row selected: `iris-soft` fill and the [`selection_bar`],
+    /// labels in `text`.
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
         self
@@ -1016,6 +1018,7 @@ impl RenderOnce for TransactionRow {
             .flex()
             .rounded(radius::MD)
             .child(item.flex_1().min_w_0())
+            .when(self.selected, |this| this.child(selection_bar()))
             .when(ring, |this| {
                 this.show_focus_ring(FocusRingPlacement::Inset, window)
             })
@@ -1038,7 +1041,7 @@ pub enum MarkFade {
 }
 
 /// The row mark (`docs/DESIGN.md` → "Live updates: showing what arrived"):
-/// a 6px `molten` dot, radius `radius-label`, in the 8px inset to the left
+/// a 6px `iris` dot, radius `radius-label`, in the 8px inset to the left
 /// of a row, 1px from the panel's edge and from the row, centred on it.
 /// Absolutely positioned and with no mouse handlers: the owner puts it in
 /// the row's `relative` wrapper and it never moves text, changes the row's
@@ -1053,12 +1056,7 @@ pub fn row_mark(animation: impl Into<ElementId>, fade: MarkFade) -> AnyElement {
         .left(MARK_CLEARANCE)
         .flex()
         .items_center()
-        .child(
-            div()
-                .size(size::DOT)
-                .rounded(radius::LABEL)
-                .bg(color::MOLTEN),
-        );
+        .child(div().size(size::DOT).rounded(radius::LABEL).bg(color::IRIS));
     match fade {
         MarkFade::Steady => mark.into_any_element(),
         MarkFade::In => mark

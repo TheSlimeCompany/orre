@@ -3,7 +3,7 @@
 //!
 //! - **The table**: PAIR (the two names joined by "and") · ACCOUNT (140) ·
 //!   WHY FLAGGED (180) · DATES (72, mono) · AMOUNT (96, mono); 28px rows,
-//!   the selected one `molten-soft`.
+//!   the selected one `iris-soft` with its left bar.
 //! - **The selected pair opens in place** side by side: the label lane
 //!   (96), then the kept row and the excluded row 24px apart, each headed
 //!   by what happens to it; values both rows share in `text-muted`, so the
@@ -37,6 +37,7 @@ use crate::ui::button::{Button, ButtonVariant};
 use crate::ui::field::FieldRow;
 use crate::ui::icon::Glyph;
 use crate::ui::inspector::{header, section, section_title};
+use crate::ui::list_row::selection_bar;
 use crate::ui::marker::Marker;
 use crate::ui::text::TextRoleExt as _;
 use crate::ui::tracked::Tracked;
@@ -167,7 +168,7 @@ fn pair_row(
         .rounded(radius::MD)
         .map(|this| {
             if selected {
-                this.bg(color::MOLTEN_SOFT)
+                this.bg(color::IRIS_SOFT).child(selection_bar())
             } else {
                 this.hover(|style| style.bg(color::HOVER))
             }

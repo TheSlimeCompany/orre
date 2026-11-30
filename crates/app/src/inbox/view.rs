@@ -44,6 +44,7 @@ use crate::ui::empty_state::EmptyState;
 use crate::ui::icon::Glyph;
 use crate::ui::keys::{Key, ViewKeys, hints};
 use crate::ui::list::{Keys, ListKeysExt as _, Move};
+use crate::ui::list_row::selection_bar;
 use crate::ui::marker::Marker;
 use crate::ui::text::TextRoleExt as _;
 use crate::ui::tracked::Tracked;
@@ -87,7 +88,7 @@ const DATE_LANE: gpui_kit::Pixels = gpui_kit::px(48.);
 /// panel's edge and of the row.
 const MARK: gpui_kit::Pixels = gpui_kit::px(6.);
 
-/// The row mark of a marked row: a molten dot outside the row, centred on it,
+/// The row mark of a marked row: an iris dot outside the row, centred on it,
 /// absolutely positioned so nothing reflows and no text or fill moves. It
 /// fades in over `motion::BASE` when first marked, and out over its exit
 /// when the marks fade ([`Inbox::set_marks`]); both are 0ms under
@@ -99,7 +100,7 @@ fn row_mark(id: SuggestionId, (since, fading): (u64, Option<u64>)) -> AnyElement
         .top((size::CONTROL - MARK) / 2.)
         .size(MARK)
         .rounded(radius::LABEL)
-        .bg(color::MOLTEN);
+        .bg(color::IRIS);
     match fading {
         Some(fading) => dot
             .with_animation(
@@ -470,7 +471,7 @@ impl InboxView {
             .rounded(radius::MD)
             .map(|this| {
                 if selected {
-                    this.bg(color::MOLTEN_SOFT)
+                    this.bg(color::IRIS_SOFT).child(selection_bar())
                 } else if hovered {
                     this.bg(color::HOVER)
                 } else {

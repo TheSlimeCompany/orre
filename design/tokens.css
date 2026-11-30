@@ -20,8 +20,9 @@
   --color-text-faint: #5C5C61;
   --color-icon-disabled: #4A4A4F;
   --color-on-light: var(--color-chrome);
-  --color-molten: #FF6B1A;
-  --color-molten-soft: #FF6B1A24;
+  --color-iris: #A5A0F0;
+  --color-iris-soft: #A5A0F029;
+  --color-iris-hover: #A5A0F01A;
   --color-moldavite: #7CC48A;
   --color-moldavite-hover: #8FD09C;
   --color-moldavite-pressed: #6DB27B;
@@ -44,7 +45,7 @@
   --color-on-warning: #1A1405;
   --color-chart-1: #C1E3FC;
   --color-chart-2: #FBA0CC;
-  --color-chart-3: #B396E8;
+  --color-chart-3: #AA8722;
   --color-chart-4: #1AA0B9;
   --color-chart-5: #6B88D0;
   --color-chart-6: #BA74AC;

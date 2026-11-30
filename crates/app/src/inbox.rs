@@ -239,7 +239,7 @@ impl Inbox {
     }
 
     /// Marks `marks` as new in the suggestion list, from the shell: a 6px
-    /// molten dot beside each listed row. With `fading` the dots fade out
+    /// iris dot beside each listed row. With `fading` the dots fade out
     /// (100ms, `motion::exit(motion::BASE)`) and the shell sets none when
     /// it's done; otherwise a mark fades in (150ms) when it first appears.
     /// Fades are 0ms under `App::reduce_motion`. Only listed rows show a

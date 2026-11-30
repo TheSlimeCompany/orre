@@ -17,7 +17,7 @@
 use gpui_kit::component::list::ListItem;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, ClickEvent, ElementId, HighlightStyle, InteractiveElement as _, IntoElement,
+    App, ClickEvent, Div, ElementId, HighlightStyle, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, Rgba, SharedString, StatefulInteractiveElement as _,
     Styled as _, StyledText, Window, div,
 };
@@ -236,7 +236,8 @@ impl ListRow {
         self
     }
 
-    /// Marks the row selected: `molten-soft` fill and a `white` label.
+    /// Marks the row selected: `iris-soft` fill, the [`selection_bar`] and a
+    /// `white` label.
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
         self
@@ -312,6 +313,26 @@ impl ListRow {
     }
 }
 
+/// A selected row's 2px `iris` bar on its left edge, beside its `iris-soft`
+/// fill (which alone is 1.3:1 on canvas). Put it in the row's own element,
+/// radius `md` like every row: it's an absolute overlay with a left border,
+/// so it follows the row's corners, takes no room and no clicks, and
+/// selecting a row never moves its content.
+pub fn selection_bar() -> Div {
+    div()
+        .when(cfg!(test), |this| {
+            this.debug_selector(|| BAR_SELECTOR.into())
+        })
+        .absolute()
+        .inset_0()
+        .rounded(radius::MD)
+        .border_l(spacing::S0_5)
+        .border_color(color::IRIS)
+}
+
+/// The debug selector on a [`selection_bar`], for tests.
+pub(crate) const BAR_SELECTOR: &str = "orre-selection-bar";
+
 /// What a row's state does to its colours.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct RowColors {
@@ -328,7 +349,7 @@ impl RowColors {
     /// current row or a previewed hover.
     fn new(selected: bool, lifted: bool) -> Self {
         if selected {
-            // The stock item draws `list_active` (`molten-soft`) and drops
+            // The stock item draws `list_active` (`iris-soft`) and drops
             // its hover fill while selected.
             Self {
                 fill: None,
@@ -506,6 +527,7 @@ impl RenderOnce for ListRow {
             .rounded(radius::MD)
             .when(self.nested, |this| this.ml(spacing::S5))
             .child(item.flex_1().min_w_0())
+            .when(self.selected, |this| this.child(selection_bar()))
             .when(ring, |this| {
                 this.show_focus_ring(FocusRingPlacement::Inset, window)
             })
@@ -646,6 +668,23 @@ mod tests {
             .debug_bounds(RING_SELECTOR)
             .expect("the focused row draws the ring");
         assert_eq!(ring, bounds(cx, "joint"), "inset: on the row's own edge");
+    }
+
+    #[gpui_kit::test]
+    fn selected_row_draws_the_bar_over_its_edge(cx: &mut TestAppContext) {
+        let cx = open(cx, || {
+            vec![
+                ListRow::new("current", "Current account"),
+                ListRow::new("joint", "Joint account").selected(true),
+            ]
+        });
+
+        let bar = cx
+            .debug_bounds(BAR_SELECTOR)
+            .expect("the selected row draws the bar");
+        let (rest, selected) = (bounds(cx, "current"), bounds(cx, "joint"));
+        assert_eq!(bar, selected, "an overlay on the row: it takes no room");
+        assert_eq!(selected.size, rest.size);
     }
 
     #[test]

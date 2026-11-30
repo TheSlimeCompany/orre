@@ -26,7 +26,7 @@
 //! long list doesn't grow the dialog.
 //!
 //! Keyboard (`DESIGN.md` → "Keyboard paths"): from the search field, ↑↓
-//! move the chosen row (its `molten-soft` look), skipping the rows at
+//! move the chosen row (its `iris-soft` look), skipping the rows at
 //! `opacity-disabled` and stopping at the ends, and scroll it into view;
 //! Enter is the primary button.
 //!
@@ -58,6 +58,7 @@ use crate::ui::dialog::Dialog;
 use crate::ui::field::{self as fields, FieldRow, error_caption, search_input, text_input};
 use crate::ui::icon::Glyph;
 use crate::ui::list::{self, Move, Reveal as _};
+use crate::ui::list_row::selection_bar;
 use crate::ui::segmented::Segmented;
 use crate::ui::text::TextRoleExt as _;
 
@@ -506,7 +507,9 @@ impl LinkDialog {
                 .h(size::CONTROL)
                 .px(spacing::S2)
                 .rounded(radius::MD)
-                .when(chosen, |this| this.bg(color::MOLTEN_SOFT))
+                .when(chosen, |this| {
+                    this.bg(color::IRIS_SOFT).child(selection_bar())
+                })
                 .when(blocked, |this| this.opacity(opacity::DISABLED))
                 .when(!blocked && !chosen, |this| {
                     this.hover(|style| style.bg(color::HOVER))
@@ -577,7 +580,9 @@ impl LinkDialog {
             .h(size::CONTROL)
             .px(spacing::S2)
             .rounded(radius::MD)
-            .when(chosen, |this| this.bg(color::MOLTEN_SOFT))
+            .when(chosen, |this| {
+                this.bg(color::IRIS_SOFT).child(selection_bar())
+            })
             .when(!chosen, |this| this.hover(|style| style.bg(color::HOVER)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.choose(Choice::Person(choice.clone()), window, cx)

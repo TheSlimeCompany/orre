@@ -15,7 +15,7 @@
 //!
 //! The map is by meaning, not by name. `gpui-component` follows shadcn's
 //! roles, so its `primary` is Orre's neutral primary button (`text` fill,
-//! `on-light` label), not an accent. `molten` appears only where a stock role
+//! `on-light` label), not an accent. `iris` appears only where a stock role
 //! means selection, focus or a drop target; `moldavite` only where it means
 //! green as a literal hue. Orre has no success or info colour: success and
 //! info map to the neutral primary.
@@ -77,9 +77,9 @@ fn apply(theme: &mut Theme) {
     // Stock focus without the stock ring. The ring is a 3px band of `ring` at
     // 50% alpha, flush outside a `ring`-tinted border, and an ancestor that
     // clips cuts it off. Without it, a bordered control's border turns
-    // `molten` and a borderless one draws a 1px `molten` line on or just
-    // outside its edge: thinner than the 1.5px spec ring and with less or no
-    // gap, but solid `molten`, and it takes no room, so nothing clips it.
+    // `iris` and a borderless one draws a 1px `iris` line on or just
+    // outside its edge: thinner than the 2px spec ring and with less or no
+    // gap, but solid `iris`, and it takes no room, so nothing clips it.
     // Filled buttons draw that line inside the fill, in their label colour at
     // 60%; Orre's buttons (`crate::ui::button`) turn it off and draw
     // `super::focus`'s ring. `DESIGN.md` → "Focus ring" has the comparison.
@@ -130,11 +130,11 @@ fn paint(colors: &mut ThemeColor) {
     // Interaction: hover, selection, focus.
     colors.accent = token(color::HOVER);
     colors.accent_foreground = token(color::TEXT);
-    colors.ring = token(color::MOLTEN);
-    colors.selection = token(color::MOLTEN_SOFT);
+    colors.ring = token(color::IRIS);
+    colors.selection = token(color::IRIS_SOFT);
     colors.caret = token(color::TEXT);
-    colors.drag_border = token(color::MOLTEN);
-    colors.drop_target = token(color::MOLTEN_SOFT);
+    colors.drag_border = token(color::IRIS);
+    colors.drop_target = token(color::IRIS_SOFT);
     colors.input = token(color::HAIRLINE);
     colors.link = token(color::TEXT);
     colors.link_hover = token(color::WHITE);
@@ -257,20 +257,20 @@ fn paint(colors: &mut ThemeColor) {
     }
 
     // Lists and tables sit on their surface: no fill, no stripes, no row
-    // dividers; `hover` on hover, `molten-soft` when selected, sticky header
+    // dividers; `hover` on hover, `iris-soft` when selected, sticky header
     // on `canvas` with section-label (`text-muted`) text.
     colors.list = none;
     colors.list_even = none;
     colors.list_head = none;
     colors.list_hover = token(color::HOVER);
-    colors.list_active = token(color::MOLTEN_SOFT);
-    colors.list_active_border = token(color::MOLTEN);
+    colors.list_active = token(color::IRIS_SOFT);
+    colors.list_active_border = token(color::IRIS);
     colors.table = none;
     colors.table_even = none;
     colors.table_row_border = none;
     colors.table_hover = token(color::HOVER);
-    colors.table_active = token(color::MOLTEN_SOFT);
-    colors.table_active_border = token(color::MOLTEN);
+    colors.table_active = token(color::IRIS_SOFT);
+    colors.table_active_border = token(color::IRIS);
     colors.table_head = token(color::CANVAS);
     colors.table_head_foreground = token(color::TEXT_MUTED);
     colors.table_foot = token(color::CANVAS);
@@ -287,7 +287,7 @@ fn paint(colors: &mut ThemeColor) {
     colors.sidebar_foreground = token(color::TEXT_SECONDARY);
     colors.sidebar_accent = token(color::HOVER);
     colors.sidebar_accent_foreground = token(color::TEXT);
-    colors.sidebar_primary = token(color::MOLTEN_SOFT);
+    colors.sidebar_primary = token(color::IRIS_SOFT);
     colors.sidebar_primary_foreground = token(color::WHITE);
 
     // Tabs: muted label, `hover` fill and `text` label when active; the
@@ -460,7 +460,7 @@ mod tests {
         let semantic = theme.semantic_tokens();
         assert_eq!(semantic.colors.background, color::CANVAS.into());
         assert_eq!(semantic.colors.surface, color::FLOAT.into());
-        assert_eq!(semantic.colors.ring, color::MOLTEN.into());
+        assert_eq!(semantic.colors.ring, color::IRIS.into());
         assert_eq!(semantic.radius.md, radius::MD);
         assert!(semantic.shadow.md.is_empty());
     }
@@ -480,7 +480,7 @@ mod tests {
         assert_eq!(base.appearance, ThemeAppearance::Dark);
         assert_eq!(base.tokens, theme.semantic_tokens());
         assert_eq!(base.tokens.colors.background, color::CANVAS.into());
-        assert_eq!(base.tokens.colors.ring, color::MOLTEN.into());
+        assert_eq!(base.tokens.colors.ring, color::IRIS.into());
     }
 
     #[test]

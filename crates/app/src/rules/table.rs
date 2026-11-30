@@ -2,7 +2,7 @@
 //! the open section's table, or the apply preview.
 //!
 //! - **Rules** (`B1J-0`): # (24) · WHEN (flex) · ACCOUNT (140) · THEN
-//!   (180) · MATCHES (96), 28px rows, the selected one `molten-soft` (with
+//!   (180) · MATCHES (96), 28px rows, the selected one `iris-soft` with its left bar (with
 //!   the inset focus ring while the table has keyboard focus); a row is
 //!   dragged onto another to take its place, or the selected one moved with
 //!   ⌥↑⌥↓. A never-reached rule says so in `warning` before a `text-muted`
@@ -43,6 +43,7 @@ use crate::theme::tokens::{color, radius, shadow, size, spacing, typography};
 use crate::ui::button::{Button, ButtonVariant, IconButton, IconButtonSize};
 use crate::ui::icon::Glyph;
 use crate::ui::keys;
+use crate::ui::list_row::selection_bar;
 use crate::ui::marker::Marker;
 use crate::ui::text::TextRoleExt as _;
 use crate::ui::toggle::Toggle;
@@ -95,7 +96,7 @@ fn lane_label(label: &'static str) -> impl IntoElement {
 }
 
 /// A table row: 28px, 12px gaps, 8px inline padding, radius 6; the
-/// selected one `molten-soft`, the others `hover` under the pointer.
+/// selected one `iris-soft` with its left bar, the others `hover` under the pointer.
 fn row(id: impl Into<SharedString>, selected: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
     div()
         .id(id.into())
@@ -108,7 +109,7 @@ fn row(id: impl Into<SharedString>, selected: bool) -> gpui_kit::Stateful<gpui_k
         .rounded(radius::MD)
         .map(|this| {
             if selected {
-                this.bg(color::MOLTEN_SOFT)
+                this.bg(color::IRIS_SOFT).child(selection_bar())
             } else {
                 this.hover(|style| style.bg(color::HOVER))
             }

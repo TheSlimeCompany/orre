@@ -148,9 +148,9 @@ impl StatusItem {
         self
     }
 
-    /// Leads the text with a `molten` dot: something unread or new.
+    /// Leads the text with an `iris` dot: something unread or new.
     pub fn new_dot(mut self) -> Self {
-        self.lead = Some(Lead::Dot(color::MOLTEN));
+        self.lead = Some(Lead::Dot(color::IRIS));
         self
     }
 

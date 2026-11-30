@@ -32,6 +32,7 @@ use crate::ui::button::{Button, ButtonVariant};
 use crate::ui::field::FieldRow;
 use crate::ui::icon::Glyph;
 use crate::ui::inspector::{header, section, section_title};
+use crate::ui::list_row::selection_bar;
 use crate::ui::text::TextRoleExt as _;
 use crate::ui::tracked::Tracked;
 
@@ -257,7 +258,7 @@ fn check_row(
         .rounded(radius::MD)
         .map(|this| {
             if selected {
-                this.bg(color::MOLTEN_SOFT)
+                this.bg(color::IRIS_SOFT).child(selection_bar())
             } else {
                 this.hover(|style| style.bg(color::HOVER))
             }

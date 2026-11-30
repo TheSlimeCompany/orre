@@ -154,9 +154,10 @@ unsigned (`DESIGN.md` → "Money", "Chart chrome")
   - the Net worth area runs to a £0 baseline;
   - an account with transactions can be closed (hidden, history kept), not deleted.
 - ✅ D6.2 Orre logo / wordmark. The strongbox: lid, seam, body and a hasp, filled
-  `molten`, on a 16-unit grid so the 16px title-bar size is pixel-aligned. Logo artboard
-  (`8MT-0`): construction, title-bar and display lockups, mono variant, app icon (molten
-  tile, chrome mark); the three directions explored stay on Logo · concepts (`8JS-0`).
+  the logo orange `#FF6B1A`, on a 16-unit grid so the 16px title-bar size is
+  pixel-aligned. Logo artboard (`8MT-0`): construction, title-bar and display lockups,
+  mono variant, app icon (orange tile, chrome mark); the three directions explored
+  stay on Logo · concepts (`8JS-0`).
   Every screen's title bar now shows the mark before the wordmark (6px gap), and so does
   the GPUI title bar (`Glyph::Mark`). Exports in `assets/brand/`. Spec in `DESIGN.md` →
   "Logo". On 2026-11-20 the strongbox was replaced by the halo, a ring split by a lens
