@@ -72,6 +72,8 @@
 //! let _ = orre_app::showcase::init;
 //! ```
 
+#![forbid(unsafe_code)]
+
 pub mod accounts;
 pub mod checks;
 pub mod cli;
