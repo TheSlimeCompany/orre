@@ -16,6 +16,7 @@ use crate::theme::tokens::typography::TextRole;
 use crate::theme::tokens::{color, font as family, radius, size, spacing, typography, weight};
 use crate::ui::button::{Button, ButtonVariant};
 use crate::ui::list::Keys;
+use crate::ui::list_row::selection_bar;
 use crate::ui::notification::NotificationBar;
 use crate::ui::text::TextRoleExt as _;
 use crate::ui::tracked::Tracked;
@@ -131,12 +132,14 @@ pub fn row() -> Div {
         .rounded(radius::MD)
 }
 
-/// A clickable data row: `hover` under the pointer, `molten-soft` when
-/// selected.
+/// A clickable data row: `hover` under the pointer, `iris-soft` and the
+/// [`selection_bar`] when selected.
 pub fn selectable_row(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
     row()
         .id(id)
-        .when(selected, |this| this.bg(color::MOLTEN_SOFT))
+        .when(selected, |this| {
+            this.bg(color::IRIS_SOFT).child(selection_bar())
+        })
         .when(!selected, |this| this.hover(|style| style.bg(color::HOVER)))
 }
 

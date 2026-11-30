@@ -8,7 +8,7 @@
 //! Space act on the cursor row as a click does: open a section or a queue,
 //! turn a filter on or off. Unlike the Accounts panel, ↑↓ don't change the
 //! selection, because most of these rows are filters; the open row keeps
-//! its `molten-soft` fill while the cursor is elsewhere.
+//! its `iris-soft` fill while the cursor is elsewhere.
 //!
 //! - [`PanelKeys`] binds the keys in the panel's key context: ↑↓ through
 //!   [`list::Keys`], Enter and Space to [`Confirm`].

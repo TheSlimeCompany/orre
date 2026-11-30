@@ -29,6 +29,7 @@ use crate::ui::button::{Button, ButtonVariant};
 use crate::ui::field::{FieldRow, error_caption, text_input};
 use crate::ui::icon::Glyph;
 use crate::ui::inspector::{caption, header, section, section_title_row};
+use crate::ui::list_row::selection_bar;
 use crate::ui::text::TextRoleExt as _;
 use crate::ui::tracked::Tracked;
 
@@ -322,7 +323,9 @@ fn person_row(
             "owed-person-{}-{currency}",
             person.label.as_str()
         )))
-        .when(selected, |this| this.bg(color::MOLTEN_SOFT))
+        .when(selected, |this| {
+            this.bg(color::IRIS_SOFT).child(selection_bar())
+        })
         .when(!selected, |this| this.hover(|style| style.bg(color::HOVER)))
         .on_click(move |_, window, cx| {
             focus.focus(window, cx);

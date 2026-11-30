@@ -37,8 +37,8 @@ const fn translucent(rgba: u32) -> Rgba {
 
 /// Colour tokens.
 ///
-/// Two accents carry one meaning each: [`MOLTEN`](color::MOLTEN) is brand, selection, focus,
-/// and "you are here"; [`MOLDAVITE`](color::MOLDAVITE) is the AI agent. Everything else is
+/// Two accents carry one meaning each: [`IRIS`](color::IRIS) is selection, focus, and
+/// "you are here"; [`MOLDAVITE`](color::MOLDAVITE) is the AI agent. Everything else is
 /// greyscale. Colour never carries the sign of an amount.
 pub mod color {
     use super::{Rgba, opaque, translucent};
@@ -67,11 +67,13 @@ pub mod color {
     /// 2.7:1 on canvas, which fails WCAG for text: use it only for decorative
     /// or redundant information, never for something the user needs to read.
     pub const TEXT_FAINT: Rgba = opaque(0x5C5C61);
-    /// `--color-molten`: brand, selection outline and handles, focus ring,
-    /// unread dot.
-    pub const MOLTEN: Rgba = opaque(0xFF6B1A);
-    /// `--color-molten-soft`: selected row background.
-    pub const MOLTEN_SOFT: Rgba = translucent(0xFF6B1A24);
+    /// `--color-iris`: selection outline and handles, selected-row bar, focus
+    /// ring, unread dot (7.5:1 on canvas).
+    pub const IRIS: Rgba = opaque(0xA5A0F0);
+    /// `--color-iris-soft`: selected row background.
+    pub const IRIS_SOFT: Rgba = translucent(0xA5A0F029);
+    /// `--color-iris-hover`: iris hover tint.
+    pub const IRIS_HOVER: Rgba = translucent(0xA5A0F01A);
     /// `--color-moldavite`: AI agent: primary agent buttons, agent name, live
     /// dots, agent progress.
     pub const MOLDAVITE: Rgba = opaque(0x7CC48A);
@@ -109,8 +111,8 @@ pub mod color {
     /// `--color-on-light` (an alias of `--color-chrome`): text on the neutral
     /// primary button.
     pub const ON_LIGHT: Rgba = CHROME;
-    /// `--color-white`: selected-row labels, selection handles, text on molten
-    /// measurement labels, hovered neutral primary button.
+    /// `--color-white`: selected-row labels, selection handles, hovered
+    /// neutral primary button.
     pub const WHITE: Rgba = opaque(0xFFFFFF);
 
     // Agent (moldavite) family.
@@ -174,8 +176,8 @@ pub mod color {
     pub const CHART_1: Rgba = opaque(0xC1E3FC);
     /// `--color-chart-2`: chart series 2 (9.3:1 on canvas).
     pub const CHART_2: Rgba = opaque(0xFBA0CC);
-    /// `--color-chart-3`: chart series 3 (7.1:1 on canvas).
-    pub const CHART_3: Rgba = opaque(0xB396E8);
+    /// `--color-chart-3`: chart series 3, ochre (5.23:1 on canvas).
+    pub const CHART_3: Rgba = opaque(0xAA8722);
     /// `--color-chart-4`: chart series 4 (5.7:1 on canvas).
     pub const CHART_4: Rgba = opaque(0x1AA0B9);
     /// `--color-chart-5`: chart series 5 (5.11:1 on canvas).
@@ -307,7 +309,7 @@ pub mod radius {
     /// `--radius-marker`: colour swatches and markers, chart bars, progress
     /// bars.
     pub const MARKER: Pixels = px(2.);
-    /// `--radius-label`: molten measurement labels.
+    /// `--radius-label`: iris measurement labels.
     pub const LABEL: Pixels = px(3.);
     /// `--radius-sm`: kbd, inner segments, tab close button, skeletons.
     pub const SM: Pixels = px(4.);
@@ -400,7 +402,7 @@ pub mod size {
     /// Selection outline, underline-tab indicator, chart lines.
     pub const STROKE: Pixels = px(1.5);
     /// Focus ring width (focus-visible only).
-    pub const FOCUS_RING: Pixels = px(1.5);
+    pub const FOCUS_RING: Pixels = px(2.);
     /// Focus ring gap outside the element; its radius is the element's + 2.
     pub const FOCUS_RING_OFFSET: Pixels = px(2.);
     /// `--spacing-progress`: progress bars and ranked-bar-list bars.
@@ -750,8 +752,9 @@ pub(crate) mod tests {
             ("--color-text-faint", hex(color::TEXT_FAINT)),
             ("--color-icon-disabled", hex(color::ICON_DISABLED)),
             ("--color-on-light", hex(color::ON_LIGHT)),
-            ("--color-molten", hex(color::MOLTEN)),
-            ("--color-molten-soft", hex(color::MOLTEN_SOFT)),
+            ("--color-iris", hex(color::IRIS)),
+            ("--color-iris-soft", hex(color::IRIS_SOFT)),
+            ("--color-iris-hover", hex(color::IRIS_HOVER)),
             ("--color-moldavite", hex(color::MOLDAVITE)),
             ("--color-moldavite-hover", hex(color::MOLDAVITE_HOVER)),
             ("--color-moldavite-pressed", hex(color::MOLDAVITE_PRESSED)),
@@ -924,6 +927,7 @@ pub(crate) mod tests {
     fn code_matches_token_export() {
         let exported = json_tokens();
         let code = code_tokens();
+        assert_eq!(exported.len(), 129, "design/tokens.json token count");
 
         for name in exported.keys() {
             let code_value = code
@@ -957,7 +961,7 @@ pub(crate) mod tests {
 
     #[test]
     fn colors_round_trip_through_hex() {
-        assert_eq!(hex(color::MOLTEN_SOFT), "#FF6B1A24");
+        assert_eq!(hex(color::IRIS_SOFT), "#A5A0F029");
         assert_eq!(hex(color::CHROME), "#0F0F10");
         assert_eq!(color::ON_LIGHT, color::CHROME);
     }

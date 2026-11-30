@@ -36,6 +36,10 @@ use crate::ui::tracked::Tracked;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
+/// The logo mark's colour: the logo's orange, `#FF6B1A`. It stays off the
+/// accent, so it isn't a token (SLI-89).
+const LOGO: u32 = 0xFF6B1A;
+
 /// The wordmark: title type in `text`, after the mark (`DESIGN.md` → "Logo").
 const WORDMARK: TextRole = typography::TITLE;
 
@@ -294,7 +298,7 @@ impl RenderOnce for TitleBar {
                     .flex_none()
                     .items_center()
                     .gap(spacing::S1_5)
-                    .child(Glyph::Mark.render().text_color(color::MOLTEN))
+                    .child(Glyph::Mark.render().text_color(gpui_kit::rgb(LOGO)))
                     .child(
                         div()
                             .text_color(color::TEXT)

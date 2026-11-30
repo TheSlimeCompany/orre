@@ -258,7 +258,7 @@ fn stock_focus(stock: &StockState, cx: &mut Context<Showcase>) -> AnyElement {
                 ),
         )
         .child(caption(
-            "Tab through these and the fields above. Spec: 1.5px molten ring, 2px out, keyboard focus only (the Orre buttons in the Live row)",
+            "Tab through these and the fields above. Spec: 2px iris ring, 2px out, keyboard focus only (the Orre buttons in the Live row)",
         ))
         .into_any_element()
 }

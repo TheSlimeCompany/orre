@@ -1,6 +1,6 @@
 //! Orre's keyboard focus ring (`docs/DESIGN.md` → "Interaction states").
 //!
-//! The ring is a [`size::FOCUS_RING`] line in [`color::MOLTEN`], drawn only
+//! The ring is a [`size::FOCUS_RING`] line in [`color::IRIS`], drawn only
 //! while an element has keyboard focus (GPUI's focus-visible: focused, and the
 //! last input was a key press). It sits [`size::FOCUS_RING_OFFSET`] outside
 //! the element, concentric with its corners, so its radius there is the
@@ -52,12 +52,13 @@ impl RingGeometry {
     /// `scale_factor`.
     ///
     /// GPUI draws a border a whole number of device pixels wide and snaps the
-    /// box's edges to device pixels, rounding halves towards zero. Given the
-    /// spec's 1.5px width at 1x, it draws 1px and moves both edges up and
-    /// left by half a pixel, so the gap comes out 3px on the top and left and
-    /// 2px on the bottom and right. So the width and the gap are snapped here
-    /// first, the way GPUI would snap them, and the outset is built from the
-    /// snapped values: the gap is then the same on every side. At 2x both are
+    /// box's edges to device pixels, rounding halves towards zero. Given a
+    /// width that isn't whole device pixels (the spec's 2px at 1.25x is 2.5),
+    /// it draws a whole number and moves both edges up and left by half a
+    /// device pixel, so the gap comes out wider on the top and left than on
+    /// the bottom and right. So the width and the gap are snapped here first,
+    /// the way GPUI would snap them, and the outset is built from the snapped
+    /// values: the gap is then the same on every side. At 1x and 2x both are
     /// already whole device pixels and nothing changes.
     fn new(
         placement: FocusRingPlacement,
@@ -163,7 +164,7 @@ pub trait FocusRingExt: Styled + ParentElement + Sized {
                 .bottom(-(ring.outset + border.bottom))
                 .left(-(ring.outset + border.left))
                 .border(ring.width)
-                .border_color(color::MOLTEN)
+                .border_color(color::IRIS)
                 .rounded_tl(ring.radii.top_left)
                 .rounded_tr(ring.radii.top_right)
                 .rounded_br(ring.radii.bottom_right)
@@ -201,7 +202,7 @@ mod tests {
     fn outside_ring_matches_the_spec_at_2x() {
         let ring = RingGeometry::new(FocusRingPlacement::Outside, element_radii(), 2.);
 
-        assert_eq!(ring.width, px(1.5));
+        assert_eq!(ring.width, px(2.));
         // The gap between the element and the ring's inner edge.
         assert_eq!(ring.outset - ring.width, size::FOCUS_RING_OFFSET);
         assert_eq!(size::FOCUS_RING_OFFSET, px(2.));
@@ -214,10 +215,10 @@ mod tests {
     fn outside_ring_lands_on_whole_pixels_at_1x() {
         let ring = RingGeometry::new(FocusRingPlacement::Outside, element_radii(), 1.);
 
-        // GPUI draws 1.5px as 1px at 1x (as CSS snaps a border width); the
-        // gap stays 2px, and the outset is whole so the gap is even.
-        assert_eq!(ring.width, px(1.));
-        assert_eq!(ring.outset, px(3.));
+        // The spec's 2px ring and 2px gap are whole pixels at 1x, so the
+        // outset is whole and the gap is even.
+        assert_eq!(ring.width, px(2.));
+        assert_eq!(ring.outset, px(4.));
         let inner = ring.radii.map(|radius| *radius - ring.width);
         assert_eq!(inner, element_radii().map(|radius| *radius + px(2.)));
     }
@@ -353,9 +354,9 @@ mod tests {
             .debug_bounds(RING_SELECTOR)
             .expect("keyboard focus draws the ring");
         let control = cx.debug_bounds(CONTROL).expect("control is drawn");
-        // A 1px ring 2px out on every side: whole pixels, so GPUI's edge
+        // A 2px ring 2px out on every side: whole pixels, so GPUI's edge
         // snapping can't shift it.
-        assert_eq!(ring, dilate(control, px(3.)));
+        assert_eq!(ring, dilate(control, px(4.)));
     }
 
     #[gpui_kit::test]

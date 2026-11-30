@@ -63,7 +63,7 @@ const TOOLTIP_OFFSET: f32 = 24.;
 /// The tooltip's width.
 const TOOLTIP_WIDTH: f32 = 176.;
 
-/// The selection label: 10/12 mono 600, white on `molten`.
+/// The selection label: 10/12 mono 600, `canvas` on `iris`.
 const SELECTION_LABEL: TextRole = TextRole {
     weight: weight::STRONG,
     ..typography::MONO_MICRO
@@ -379,7 +379,7 @@ fn net_line(fractions: Vec<(f32, f32)>) -> impl IntoElement {
 
 impl IncomeChart {
     /// The month's selection overlay: the outline round the pair, four
-    /// handles and the molten label.
+    /// handles and the iris label.
     fn selection(&self, index: usize, axis: &Axis) -> Div {
         let month = &self.months[index];
         let extents = [month.spending.minor, month.income.minor]
@@ -409,7 +409,7 @@ impl IncomeChart {
                 .size(size::HANDLE)
                 .bg(color::WHITE)
                 .border(size::STROKE)
-                .border_color(color::MOLTEN)
+                .border_color(color::IRIS)
         };
         let outline = div()
             .id("chart-selection")
@@ -420,7 +420,7 @@ impl IncomeChart {
             .w(px(half * 2.))
             .h(px(bottom - top + reach * 2.))
             .border(size::STROKE)
-            .border_color(color::MOLTEN)
+            .border_color(color::IRIS)
             .child(handle(true, true))
             .child(handle(false, true))
             .child(handle(true, false))
@@ -437,10 +437,10 @@ impl IncomeChart {
             })
             .px(spacing::S1)
             .rounded(radius::LABEL)
-            .bg(color::MOLTEN)
+            .bg(color::IRIS)
             .whitespace_nowrap()
             .text_role(SELECTION_LABEL)
-            .text_color(color::WHITE)
+            .text_color(color::CANVAS)
             // "Oct · £2,481.90", as Paper `2HP-0`.
             .child(SharedString::from(format!(
                 "{} · {}",

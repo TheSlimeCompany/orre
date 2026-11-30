@@ -29,7 +29,7 @@ just arrived, and the Inbox badge only changes its number.
    two snapshots, unit-tested), per AGENTS.md → "Keep business logic out of `app`".
    Only reloads nobody asked for count: the app's own writes already show an undo bar.
 2. **The arrival line.** `Status`'s `new` field (`crates/app/src/shell/status.rs`) stops being the
-   sample's "3 new" and becomes the arrival: lead (sparkle / molten dot / none), copy,
+   sample's "3 new" and becomes the arrival: lead (sparkle / iris dot / none), copy,
    and click target. `StatusItem` needs a `text-secondary` text colour and a sparkle lead
    (`ui/status_bar.rs`). Copy table and the 24-character name cut: DESIGN.md. Snapshot
    and sample data: keep a sample arrival so `cargo run --example snapshot` matches
@@ -38,7 +38,7 @@ just arrived, and the Inbox badge only changes its number.
    `on-moldavite` text). The shell tracks "unseen" per arrival; the Inbox tab's badge uses
    it.
 4. **Row marks.** Transactions' table and the Inbox list take a set of marked ids from
-   the shell and draw the 6px molten dot in the body's 8px left inset (absolutely
+   the shell and draw the 6px iris dot in the body's 8px left inset (absolutely
    positioned, so nothing reflows). Accounts, Rules and Settings: no marks.
 5. **Seen and the clock.** An arrival is seen when its view is on show in a focused
    window, or when the line is clicked (which opens the view, changing nothing in it).
@@ -60,7 +60,7 @@ just arrived, and the Inbox badge only changes its number.
 
 - Nothing takes focus, scrolls, or changes selection, filters, search, an inline edit or a
   dialog (LU.4). No toast, overlay, OS notification or sound.
-- No new tokens (DESIGN.md → "Tokens"); molten = new, moldavite + sparkle = an AI client.
+- No new tokens (DESIGN.md → "Tokens"); iris = new, moldavite + sparkle = an AI client.
 - Transaction content isn't logged at `info` or above (the arrival copy has counts, a
   client's display name and a file name; keep them out of logs anyway).
 - No migration and no new MCP behaviour: MCP still writes only `suggestion` and `report`.

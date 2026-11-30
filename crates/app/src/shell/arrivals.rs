@@ -97,7 +97,7 @@ impl Arrival {
 pub enum Lead {
     /// A 10px sparkle in `moldavite`: an AI client.
     Sparkle,
-    /// A 6px `molten` dot: new or changed rows.
+    /// A 6px `iris` dot: new or changed rows.
     Dot,
     /// Nothing: rows that are gone.
     None,

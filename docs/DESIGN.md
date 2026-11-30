@@ -15,11 +15,11 @@ this file covers how the app looks and feels.
 | Orre file | **Orre** — <https://app.paper.design/file/01M6YH440YAX6H5H322ZX4JYC9> (file ID `01M6YH440YAX6H5H322ZX4JYC9`, in the team's `Projects` folder). Created in D1.1; all Orre design work happens here |
 | Orre page | `Page 1` (`p-1-0`) |
 | Orre artboards | Foundations (`1-0`), 1920 wide: colour, type scale, spacing, radii (D1.3). Components (`CJ-0`), 1920 wide: every component below in its states (D1.4). Transactions (`18E-0`) and Transactions · multi-select (`1NP-0`), 1440×900: the Transactions screen (D3.1). Overview (`22V-0`), 1440×900: the Overview screen (D4.1). D6.3, Transactions additions: Transactions · split and tags (`2Q3-0`), Transactions · excluded (`3FE-0`), Transactions · rule from an edit (`3WT-0`), Transactions · manual (cash account) (`4D7-0`), 1440×900, and Transactions · D6.3 states (`4X9-0`), 1440 wide. D6.1, remaining screens: Inbox (`564-0`), Import · map columns (`5ZQ-0`), Budgets (`6OE-0`), Trends (`781-0`), Net worth (`7LH-0`), Reviews (`7YM-0`), 1440×900; Import · steps (`6J4-0`) and Accounts panel · states (`8D8-0`, with M3.2's Add balance dialog `I7C-0` and M3.P6's day-taken state `IRD-0`), 1440 wide. D6.2: Logo (`8MT-0`), 1440 wide: the mark, its construction, lockups and app icon; Logo · concepts (`8JS-0`): the three directions explored (record only); Logo · strongbox (retired) (`J2Q-0`): the D6.2 mark, replaced 2026-11-20 (record only). D6.4, review queues: Review · possible duplicates (`8SE-0`) and Review · balance checks (`98K-0`), 1440×900; Review queues · states (`9MQ-0`), 1440 wide. D6.5, refunds and shared costs: Transactions · refund link (`9WS-0`), Transactions · shared cost (`BAT-0`) and Review · owed to you (`CCF-0`), 1440×900; Links and shares · states (`EB0-0`), 1440 wide. D6.11, safe report rendering: Reviews · safe rendering (`C6D-0`), 1440×900; Reviews · D6.11 states (`E43-0`), 1440 wide. D6.9, accounts you keep yourself: Accounts · asset (valuations) (`BSI-0`), 1440×900; Accounts · D6.9 states (`EPF-0`), 1440 wide. D6.6, Inbox impact preview: Inbox · rule impact (`ABK-0`) and Inbox · merchant name impact (`DL8-0`), 1440×900; Inbox · D6.6 states (`EWZ-0`), 1440 wide. D6.8, Settings: Settings · AI clients (`AQ2-0`), Settings · access log (`DC6-0`) and Settings · backups (`F63-0`), 1440×900; Settings · D6.8 states (`GQA-0`), 1440 wide. D6.7, Rules: Rules (`B1J-0`), Rules · apply to past transactions (`EFT-0`), Rules · merchant names (`G2O-0`) and Rules · change history (`GZT-0`), 1440×900; Rules · states (`HFH-0`), 1440 wide. D6.10, budgets and upcoming: Budgets · groups, rollover and pace (`CXU-0`) and Budgets · upcoming (`GD5-0`), 1440×900; Budgets and upcoming · states (`HNB-0`), 1440 wide. U.8–U.9, keyboard paths: Rules · keyboard reorder (`I8D-0`), 1440×900; Keyboard paths · states (`IIH-0`), 1440 wide. M3 punch list (M3.P3, P5, P9, P10, P11, P13): M3 punch list · states (`IS2-0`), 1440 wide. LU.5, showing what arrived: Transactions · what arrived (LU.5) (`JJY-0`), 1440×900, and Live updates · LU.5 states (`JYE-0`), 1440 wide, beside the Components artboard. D6.12, month start: Settings · month start (`K57-0`), 1440×900, and Month start · states (`KEQ-0`), 1440 wide, to the right of Settings · D6.8 states |
-| Orre tokens | 126: 96 created in D1.2, 24 size tokens and 2 danger-state colours added in D1.4, `--container-search-field` added in D3.1, `--container-dialog` added in D6.3, `--container-dialog-wide` and `--container-reading` added in D6.1, `--container-field-date` added for M3.P5; content hash `f0be798c` (see "Tokens") |
+| Orre tokens | 129: 96 created in D1.2, 24 size tokens and 2 danger-state colours added in D1.4, `--container-search-field` added in D3.1, `--container-dialog` added in D6.3, `--container-dialog-wide` and `--container-reading` added in D6.1, `--container-field-date` added for M3.P5, `--color-chart-income-fill` added on 27 Nov, `--color-iris-hover` added for SLI-89; content hash `c5cd98e7` (see "Tokens") |
 | Reference file | **Festive comet** — <https://app.paper.design/file/01M6GNHMB1RVVHY51G5W61H75N/p-1-0>. Not Orre's file: a design-editor app this system was extracted from. Read it for detail; never edit it |
 | Reference page | `Editor — v1` (`p-1-0`) |
 | Reference artboards | Editor (`1-0`), Empty file (`JK-0`), 1920×1080 |
-| Token snapshot | [`design/tokens.json`](../design/tokens.json), [`design/tokens.css`](../design/tokens.css) — exported from the **Orre** file in D1.5 and re-exported in D3.1, D6.3, D6.1 and for M3.P5, content hash `f0be798c`, extracted 2026-11-20. `tokens.json` keeps each token's Paper description |
+| Token snapshot | [`design/tokens.json`](../design/tokens.json), [`design/tokens.css`](../design/tokens.css) — exported from the **Orre** file in D1.5 and re-exported in D3.1, D6.3, D6.1 and for M3.P5, hand-synced for SLI-89, content hash `c5cd98e7`, extracted 2026-11-30. `tokens.json` keeps each token's Paper description |
 
 The reference artboards show a design-editor app. What carries over to Orre is the
 **system** (tokens, chrome, components, interaction states, the AI-agent colour role), not
@@ -34,7 +34,7 @@ content; its serif (Fraunces) and cream palette are **not** part of the system.
 | Repurposed | Floating toolbar → bulk-action bar for multi-selected transactions. Selection overlay → selection language for charts. Agent buttons → inbox actions ("Review 12 suggestions", "Approve all", "Reject all"). Avatar → agent avatar only |
 | Not used | Tool dock; prompt composer (Orre has no in-app chat: the AI lives in the external MCP client); collaborator avatars and "Share"; the editor's brand mark |
 
-The editor's molten gem is that product's mark, not ours. Orre's own mark, the
+The editor's orange gem is that product's mark, not ours. Orre's own mark, the
 halo, sits before the wordmark in the title bar (see "Logo").
 
 **Rules**
@@ -60,7 +60,7 @@ halo, sits before the wordmark in the title bar (see "Logo").
   demand attention.
 - **Dense and calm.** 12px body text, 28px rows, 4px spacing grid. Hierarchy comes from
   weight and colour steps, not size jumps.
-- **Two accents, one job each.** `molten` (orange) means *brand, selection, focus,
+- **Two accents, one job each.** `iris` (violet) means *selection, focus,
   "you are here"*. `moldavite` (green) means *the AI agent*: presence, its proposals, its
   progress. Everything else is greyscale.
 - **Numbers are mono.** Coordinates, counts, sizes, and shortcuts use Geist Mono. In
@@ -68,7 +68,7 @@ halo, sits before the wordmark in the title bar (see "Logo").
 
 ## Tokens
 
-The Orre file holds 127 tokens (content hash `f0be798c`), exported to
+The Orre file holds 129 tokens (content hash `c5cd98e7`), exported to
 [`design/tokens.json`](../design/tokens.json) and [`design/tokens.css`](../design/tokens.css)
 and checked against the theme module by its drift test. Every node on the Foundations,
 Components, Transactions (D3, D6), Overview and D6.1 artboards is bound to them. Motion durations, shadows and border widths have
@@ -95,8 +95,9 @@ in D1.4") and the solid danger button's hover and pressed colours ("Status colou
 | `--color-text` | `#EDEDEF` | Primary text and icons |
 | `--color-text-muted` | `#8E8E93` | Secondary text, labels, inactive tabs, default icons |
 | `--color-text-faint` | `#5C5C61` | Tertiary text, counts, field prefixes (X/Y) |
-| `--color-molten` | `#FF6B1A` | Brand mark, selection outline/handles, measurement labels, notification dot |
-| `--color-molten-soft` | `#FF6B1A24` | Selected row background |
+| `--color-iris` | `#A5A0F0` | Selection outline/handles, selected-row bar, measurement labels, focus ring, notification dot; 7.5:1 on canvas |
+| `--color-iris-soft` | `#A5A0F029` | Selected row background (with the 2px `iris` bar on its left edge: the fill alone is 1.3:1) |
+| `--color-iris-hover` | `#A5A0F01A` | Iris hover tint |
 | `--color-moldavite` | `#7CC48A` | AI agent: primary agent buttons, agent name, live dots, progress |
 | `--color-moldavite-soft` | `#7CC48A1F` | Agent count badges |
 
@@ -173,7 +174,7 @@ artboards (D1.3, D1.4) can be built without literal values.
 
 | Token | Value | Use | Theme constant |
 |---|---|---|---|
-| `--color-white` | `#FFFFFF` | Hovered neutral primary button; selected-row labels, selection handles, text on molten labels | `color::WHITE` |
+| `--color-white` | `#FFFFFF` | Hovered neutral primary button; selected-row labels, selection handles | `color::WHITE` |
 | `--color-moldavite-hover` | `#8FD09C` | Hovered agent primary button | `color::MOLDAVITE_HOVER` |
 | `--color-moldavite-pressed` | `#6DB27B` | Pressed agent primary button | `color::MOLDAVITE_PRESSED` |
 | `--text-2xs` | `10px` | Mono micro, badges | `text::MICRO` |
@@ -192,7 +193,7 @@ artboards (D1.3, D1.4) can be built without literal values.
 | `--spacing-5` | `20px` | Pot indent under the parent account | `spacing::S5` |
 | `--spacing-6` | `24px` | Bulk-action bar offset | `spacing::S6` |
 | `--radius-marker` | `2px` | Swatches, markers, chart bars, progress bars | `radius::MARKER` |
-| `--radius-label` | `3px` | Molten measurement / selection labels | `radius::LABEL` |
+| `--radius-label` | `3px` | Iris measurement / selection labels | `radius::LABEL` |
 | `--radius-button` | `7px` | Primary buttons, command bar | `radius::BUTTON` |
 | `--radius-surface` | `8px` | Segmented track, tooltip, cards in panels, badges, toggle track | `radius::SURFACE` |
 | `--radius-card` | `12px` | Cards | `radius::CARD` |
@@ -279,7 +280,7 @@ Line heights snap to a 2px grid. Tracking: tight on large type, open on caps.
 | Section label | 11 / 14 | 600 | +0.06em, UPPERCASE | muted | "ACCOUNTS", table headers |
 | Mono value | 11 / 14 | 400 | — | text / muted | Dates, counts, balances in lists |
 | Mono amount | 12 / 16 | 400 | — | text | Amounts in tables |
-| Mono micro | 10 / 12 | 400–600 | — | secondary / white on molten | Kbd glyphs, chart axis labels, selection labels |
+| Mono micro | 10 / 12 | 400–600 | — | secondary / canvas on iris | Kbd glyphs, chart axis labels, selection labels |
 | Badge | 10 / 12 | 700 | — | moldavite | Count badges |
 
 **For Orre:** every monetary amount, date, percentage, and count is Geist Mono with
@@ -370,7 +371,7 @@ Inactive text `text-muted`.
 **List row** (`S6-0` left panel, `VI-0` states) — 28px, radius 6, 8px inline padding, 6–8px gap, icon +
 label + trailing mono count (`text-faint`, 11/14).
 States: default transparent / `text-secondary` label · hover/current `hover` fill,
-`text` label · **selected `molten-soft` fill, white label** · focus: inset ring. Nesting indents
+`text` label · **selected `iris-soft` fill and a 2px `iris` left bar, white label** · focus: inset ring. Nesting indents
 the row (pots: 20px).
 
 **Section label row** (`SE-0`) — 28px, 8px left / 4px right padding, caps label (11/14, 600,
@@ -407,7 +408,7 @@ Off: track `#2C2C30`, knob `text-muted`. On: track `text` (`#EDEDEF`), knob `chr
 Unseen (LU.5, `JYE-0`): `moldavite` fill, `on-moldavite` text, for a count that went up
 while its view wasn't on show (see "Live updates: showing what arrived").
 
-**Status dot** — 6×6, radius 3. Moldavite = agent connected/live. Molten = unread/new.
+**Status dot** — 6×6, radius 3. Moldavite = agent connected/live. Iris = unread/new.
 
 **Tabs (underline)** (`R8-0`) — inspector tabs: 12/16 500; active `text` with 1.5px
 `text`-coloured bottom border; inactive `text-muted`.
@@ -431,7 +432,7 @@ toolbar/dock shadow, 2px gap, separators 1×16–20 `#2E2E33`.
 **Status bar** (`RG-0`) — 28px, `#141416`, top hairline, 12px padding, 16px gap, 11/14 muted
 text, mono values, 1×12 separators, status dots.
 The item before the home currency at the right end is the arrival line (LU.5): a lead
-(10px sparkle in `moldavite`, or the 6px `molten` dot, or none) and caption text in
+(10px sparkle in `moldavite`, or the 6px `iris` dot, or none) and caption text in
 `text-secondary`, one step above the other items (see "Live updates: showing what
 arrived").
 
@@ -447,8 +448,8 @@ mono timestamp `moldavite-text-faint`); actions row (agent primary + agent outli
 Orre uses only the agent avatar (`158-0`): `moldavite-well` fill, 1.5px moldavite ring,
 sparkle.
 
-**Selection overlay** (`17K-0`) — molten 1–1.5px outline, 7×7 white handles with molten border,
-molten measurement labels (mono 10/12 600, white). In Orre this is the
+**Selection overlay** (`17K-0`) — iris 1–1.5px outline, 7×7 white handles with iris border,
+iris measurement labels (mono 10/12 600, `canvas`). In Orre this is the
 selection/focus language for charts and tables (e.g. a selected bar or row range).
 
 ## Iconography
@@ -488,9 +489,9 @@ Path data (`viewBox="0 0 16 16"`):
 `M1.633 15C4.887 10.902 10.902 4.887 15 1.633C11.746 5.731 5.731 11.746 1.633 15Z`
 (lens).
 
-**Colour.** `molten`: the mark is the one place molten means *brand* rather than
-selection or focus. `text` where a surface allows one colour only. Never `moldavite`
-(green belongs to the agent). On a molten surface only as the app icon, where it turns
+**Colour.** The logo's orange, `#FF6B1A`: the mark keeps it, off the accent (`iris`), and
+it isn't a token (SLI-89). `text` where a surface allows one colour only. Never `moldavite`
+(green belongs to the agent). On an orange surface only as the app icon, where it turns
 `chrome`.
 
 **Lockups**
@@ -503,7 +504,7 @@ selection or focus. `text` where a surface allows one colour only. Never `moldav
 At display size the mark's ink is 28 × 28px, centred on the wordmark. The mark alone
 is for icons; the wordmark never appears without it. Clear space: 4 units on every side.
 
-**App icon.** A `molten` tile, radius 28 on 128, with the mark in `chrome` at 6.571× (105px
+**App icon.** An orange (`#FF6B1A`) tile, radius 28 on 128, with the mark in `chrome` at 6.571× (105px
 box, 92 × 92px ink), centred.
 
 **Files.** `assets/brand/` is a straight copy of the final set exported from VectorCraft,
@@ -523,9 +524,9 @@ as the glyph.
 
 | Meaning | Treatment |
 |---|---|
-| Brand, current view, selection, focus | `molten` |
+| Current view, selection, focus | `iris` (the logo mark keeps its orange) |
 | Anything from an AI client over MCP: inbox suggestions, saved reviews, "agent connected" | `moldavite` (+ sparkle icon) |
-| Unread/new | molten dot |
+| Unread/new | iris dot |
 | Problem: over budget, overdrawn, failed import, reconciliation mismatch, destructive action | `danger` (see Status colours) |
 | Caution: budget at 85% or more, unconfirmed transfer pair, import with skipped rows | `warning` |
 | Success: import done, reconciled | Neutral: `text` plus a check icon. No success colour (green belongs to the agent) |
@@ -569,7 +570,7 @@ as the glyph.
 ## Status colours
 
 Chosen to stay clear of both accents: `danger` is a rose, not a red, so it reads as
-distinct from `molten` (ΔE 14.8 in OKLab ×100, against 8.8 for the first red tried, `#F26D78`). `warning`
+distinct from the logo's orange (ΔE 14.8 in OKLab ×100, against 8.8 for the first red tried, `#F26D78`). `warning`
 reuses the amber that already exists in the file.
 
 | Token | Value | Contrast | Use |
@@ -589,17 +590,20 @@ danger fill appears only in the final confirmation of a dialog.
 ## Data visualisation
 
 **Approach.** Charts are monochrome by default, and colour appears only when categories are
-being compared. Selection uses the same molten language as everywhere else. The palette is
+being compared. Selection uses the same iris language as everywhere else. The palette is
 in Paper (Foundations artboard); the chart designs below were drawn on the Overview artboard
 (`22V-0`) in D4.1, which settled the bar width and added the line halo.
 
 **Categorical palette.** Six colours, each with its own lightness step, so they stay
-distinguishable when hue is lost. They avoid the hues of `molten`, `moldavite`, `danger` and
-`warning`. Pablo re-measured the full new palette as ΔE2000 with Machado 2009
-simulation at full severity. The closest pair per type is **6.8** for protanopia
-(chart-3 / chart-5; chart-5 / chart-6 is 7.0), **5.4** for deuteranopia (chart-4 /
-chart-6, teal vs mauve; chart-4 / chart-5 is 6.4), **8.5** for tritanopia (chart-4 /
-chart-5) and **14.9** for normal vision (chart-3 / chart-6). The previous palette's
+distinguishable when hue is lost. They avoid the hues of `iris`, `moldavite` and `danger`.
+chart-3 (ochre) shares `warning`'s hue family but sits 0.18 L darker (ΔE2000 17); accepted
+because category colours always carry text labels. Pablo re-measured the full new palette
+as ΔE2000 with Machado 2009 simulation at full severity. The closest pair per type is
+**7.0** for protanopia (chart-2 / chart-4; chart-5 / chart-6 is also 7.0), **5.4** for
+deuteranopia (chart-4 / chart-6, teal vs mauve; chart-4 / chart-5 is 6.4), **8.5** for
+tritanopia (chart-4 / chart-5) and **15.6** for normal vision (chart-2 / chart-6).
+chart-3's own closest neighbour is 9.2 (chart-6, tritanopia only); against `iris` it's
+53.0 in normal vision and at least 35 in every simulated view. The previous palette's
 minimums were 7.2 (protanopia), 8.9 (deuteranopia) and 12.3 (tritanopia), so the
 contrast lift costs some CVD separation. The worst case, teal vs mauve for
 deuteranopes at 5.4, is accepted for v0.1 because category charts always carry
@@ -610,7 +614,7 @@ contrast).
 |---|---|---|---|
 | `--color-chart-1` | `#C1E3FC` | 0.90 0.05 240 | 13.2:1 |
 | `--color-chart-2` | `#FBA0CC` | 0.81 0.12 350 | 9.3:1 |
-| `--color-chart-3` | `#B396E8` | 0.73 0.12 300 | 7.1:1 |
+| `--color-chart-3` | `#AA8722` | 0.64 0.12 88 | 5.23:1 |
 | `--color-chart-4` | `#1AA0B9` | 0.65 0.11 215 | 5.7:1 |
 | `--color-chart-5` | `#6B88D0` | 0.64 0.11 267 | 5.11:1 |
 | `--color-chart-6` | `#BA74AC` | 0.65 0.11 334 | 5.22:1 |
@@ -651,8 +655,8 @@ value, five intervals, labels right-aligned in a 32px column 8px from the plot. 
 row sits right of the chart title: 8×8 markers for the bars, a 12×1.5px line for net.
 Hovered month: tooltip with the month as title and one row per series, plus the net
 point (6px dot, 2px `canvas` ring); the tooltip opens on the side away from the
-selection label. Selected month: the selection overlay around the bar pair (1.5px molten
-outline 2px out, white handles) with a molten mono label 12px above it, aligned to the
+selection label. Selected month: the selection overlay around the bar pair (1.5px iris
+outline 2px out, white handles) with an iris mono label in `canvas` 12px above it, aligned to the
 pair's inner edge so it stays inside the plot; the selected month's axis label is `text`.
 The selected month is the month the switcher shows.
 
@@ -681,7 +685,7 @@ bar `112-0`.
 | Day group header | 28px, 8px top padding, no fill: "Tue 14 Oct" 11/14 600 `text-secondary`, daily net right-aligned in mono 11/14 `text-muted` |
 | Row | 28px, radius 6, 8px inline padding, 12px column gap; no row dividers (hairlines only between day groups) |
 | Columns | Merchant (12/16 `text`, truncates, flexible) · Category (8×8 marker + 12/16 `text-secondary`, 180px) · Account (12/16 `text-muted`, 140px; hidden when filtered to one account) · Amount (mono 12/16, right-aligned, min 96px). The date lives in the day header; sorted by a column, the list is flat and the date is its first column (M3.P13, "M3 punch list") |
-| Hover / selected | `hover` fill / `molten-soft` fill with `text` labels; multi-select with ⇧/⌘ |
+| Hover / selected | `hover` fill / `iris-soft` fill and 2px `iris` left bar with `text` labels; multi-select with ⇧/⌘ |
 | Bulk actions | Floating toolbar centred 24px above the bottom edge: "3 selected · Categorise · Mark as transfer · Create rule · ✕". Mark as transfer is enabled for exactly two rows that make one transfer and shows the undo bar; Create rule opens Rules on the rule the rows share, or says why there isn't one under the selection's Category select (`ARCHITECTURE.md` → "Mark as transfer and Create rule from the bulk-action bar") |
 | Uncategorised | Dashed 1px `text-muted` marker + "Uncategorised" in `text-muted` |
 | AI-suggested category | 10px sparkle + label in `moldavite-text`, 6px gap (`spacing-1_5`) so the label stays in the lane of the 8px markers (10 + 6 = 8 + 8); approve/reject from the inspector or the inbox |
@@ -700,8 +704,8 @@ One density only (28px rows). The inspector shows the full detail: raw descripti
 |---|---|
 | Hover | Rows, tabs, icon buttons, outline buttons, chips: `hover` fill. Neutral primary: `#FFFFFF`. Agent primary: `#8FD09C` (text contrast 10.2:1). Agent outline: `moldavite-surface-raised`; agent ghost: `moldavite-well`. Solid danger: `danger-hover` (`#ED6F9B`, 6.7:1) |
 | Pressed | Neutral primary: `text-strong` (`#D6D6DA`). Agent primary: `#6DB27B` (7.2:1). Agent outline: `moldavite-well`; agent ghost: `moldavite-border`. Solid danger: `danger-pressed` (`#D04A7E`, 4.5:1). Everything else: `control-active` |
-| Focus (keyboard, focus-visible only) | 1.5px `molten` ring, 2px outside the element, radius = element radius + 2. Rows in scrolling lists draw the ring inset so it isn't clipped. Molten on canvas is 6.2:1 |
-| Selected | `molten-soft` fill; can combine with focus |
+| Focus (keyboard, focus-visible only) | 2px `iris` ring, 2px outside the element, radius = element radius + 2. Rows in scrolling lists draw the ring inset so it isn't clipped. Iris on canvas is 7.5:1 |
+| Selected | `iris-soft` fill and a 2px `iris` bar on the left edge (drawn over the row, so content doesn't move); can combine with focus |
 | Disabled | 40% opacity (`--opacity-disabled`) of the whole control as one group, no hover or pressed, default cursor. In GPUI, controls with a fill under their content paint the group's composite colours instead of element opacity (see "Rendering findings (D2.6)" → "Closed") |
 | Loading | Skeleton blocks in `field`, radius 4, opacity pulsing 60% ↔ 100% over 1.2s. Import progress uses a neutral progress bar (track `border`, fill `text`); the moldavite bar is for agent work only |
 
@@ -904,7 +908,7 @@ token, `--container-dialog`.
     "Excluded · {reason}" with a 12px `excluded` (circle-slash) icon in the marker lane.
     The amount is struck through in `text-muted`. Excluded rows don't count in the day
     total (Sat 7 Nov reads −£160.54 without the Odeon row). Selected: the usual
-    `molten-soft` fill, with the muted text lifted to `text-secondary`, not white, so the
+    `iris-soft` fill, with the muted text lifted to `text-secondary`, not white, so the
     row still reads as excluded.
   - **Inspector.** The display figure is struck through in `text-muted`. Below the header
     is a card (`float`, 1px `hairline`, `radius-surface`, 12px padding). Its first row has
@@ -1089,7 +1093,7 @@ replace it with their own lists.
   first and Other last, then Uncategorised; a picked row takes the selected look;
   `+` opens Rules → Categories on a new category (`ARCHITECTURE.md` → "Decision record:
   the Transactions view", point 8).
-- Row states: selected (`molten-soft`, white label), hover, **flagged** (a 6px `danger`
+- Row states: selected (`iris-soft`, white label), hover, **flagged** (a 6px `danger`
   dot before the balance: a balance assertion failed; the tooltip names the window), **no
   balance** (the value reads "No balance" in UI type, `text-muted`; the account is left out
   of net worth until a balance is entered). A negative balance is `danger` (see "Money").
@@ -1370,7 +1374,7 @@ padding (16px top, 24px inline).
   monochrome: one series), y axis to the next round step, an average line (1px dashed
   `text-muted`, labelled "Avg £312.67" in mono micro on a `canvas` patch at its left end),
   legend "Spending" / "--- Average", the selected month with the selection overlay and
-  molten label.
+  iris label.
 - Lower row: "Top merchants · {category} · last 12 months" as a ranked bar list without
   markers (bars `text-secondary`; "64 other merchants" last, drawn as Other) and
   "Recurring · {category}" with the monthly total; a price rise is flagged as on Overview.
@@ -1380,7 +1384,7 @@ padding (16px top, 24px inline).
   signed), the latest month's change.
 - Chart: month-end net worth as a 1.5px `text` line with an `opacity-area-fill` area to
   the £0 baseline (the area must start at zero), the y axis £0 to the next round step, the
-  last point selected (6px dot, 2px `canvas` ring, molten label). The range is an
+  last point selected (6px dot, 2px `canvas` ring, iris label). The range is an
   inspector-size segmented control in the chart header: 12 months, 24 months, All.
 - Accounts table: ACCOUNT (icon, pots indented 20px) · BALANCE FROM (180: "Your balance on 1
   Sep", "Pot transfers", "Statement (OFX)", "Your valuation on 31 Oct") · CHANGE (signed,
@@ -1391,7 +1395,7 @@ padding (16px top, 24px inline).
 
 **Reviews** (`7YM-0`). Transactions shell; the left panel lists the reviews.
 - Left panel: SAVED REVIEWS with a count, one row per review (10px moldavite sparkle,
-  title, mono save date); the selected one `molten-soft`. A caption under the list: reviews
+  title, mono save date); the selected one `iris-soft`. A caption under the list: reviews
   are written by the AI client with `monthly_review`; Orre never runs a model.
 - Canvas: one column `--container-reading` (560px) wide, 24px top and 48px inline padding.
   Byline as the agent card header (sparkle, "Claude", "Claude Code · saved 1 Nov, 09:12"),
@@ -1793,7 +1797,7 @@ House £385,000.00, Workplace pension £41,820.00, Stocks ISA £7,030.55 and Mor
     today. No area fill, so the y axis fits the values (£340k–£390k) instead of starting at
     £0; the bottom gridline is `hairline`, not the `border-strong` of a £0 baseline, so it
     doesn't read as zero. Each valuation is a 6px `text-secondary` point; the latest is
-    selected (6px `text` dot with a 2px `canvas` ring, molten label "12 Oct ·
+    selected (6px `text` dot with a 2px `canvas` ring, iris label "12 Oct ·
     £385,000.00"). X labels every six months, mono 10/12 `text-muted`.
   - **Table**: DATE (72, mono `text-muted`) · NOTE (flex, `text`) · CHANGE (96, signed,
     `text-secondary`) · VALUE (96, mono `text`), newest first. The oldest row is the first
@@ -2447,7 +2451,7 @@ or AI-suggested.
     apart. ↑↓ was labelled "Move" here; with reorder beside it, "Move" would read as
     moving the rule. The Kbd sets ⌥ in Inter, as it does ⌘: Geist Mono has neither glyph
     (checked in the bundled files).
-  - *The moved row* stays selected and keeps focus: `molten-soft` fill and the inset
+  - *The moved row* stays selected and keeps focus: `iris-soft` fill and the inset
     focus ring, so the next ⌥↑ moves it again. The # lane renumbers at once.
   - *What it says*: the D6.3 undo bar, in its usual place 24px above the canvas bottom:
     the 14px `check`, "Moved “Merchant contains `UBER TRIP`” to rule 2 of 14" (the rule as
@@ -2562,7 +2566,7 @@ because only the six biggest categories by spending get a colour.
     - the lowest point before payday: a 6px point with a `canvas` ring, and "Lowest ·
       £51.03" on a `canvas` patch with a 1px `text-muted` leader;
     - income: a muted label at its step ("Salary +£3,450.00");
-    - the selected payment: a point with the molten selection label ("15 Nov ·
+    - the selected payment: a point with the iris selection label ("15 Nov ·
       −£164.00").
 
     X labels mark today (`text`), the selected date, payday and the weeks between.
@@ -2575,7 +2579,7 @@ because only the six biggest categories by spending get a colour.
       dot before the amount.
     - A price rise is shown as on Overview.
     - Transfers are muted with ⇄, and income has no marker.
-    - The selected row is `molten-soft`.
+    - The selected row is `iris-soft`.
   - **Schedule inspector.** Header: the name, the signed amount as display figure, and
     "Monthly on the 15th · next on 15 Nov". Field rows: Account, Category, Amount (`£`,
     "out"), Repeats, Next, and Match. Match is the schedule's tolerance: ±£ in a field, and
@@ -2658,7 +2662,7 @@ and ⌥ is Alt on Linux and Windows. No new tokens or components.
   row, across sections, skipping the section labels. The cursor row takes the list row's
   "current" look (`hover` fill, `text` label) and the inset focus ring. Enter or Space
   acts on it as a click does: it opens a status or queue, or turns a filter on or off.
-  The open queue keeps its `molten-soft` fill while the cursor is elsewhere. Drawn: the
+  The open queue keeps its `iris-soft` fill while the cursor is elsewhere. Drawn: the
   cursor on Balance checks while Possible duplicates is open. Unlike the Accounts panel,
   ↑↓ don't change the selection here, because most of these rows are filters.
 - **Sortable column titles on Transactions** (drawn). Sorting was click-only, and the
@@ -2675,13 +2679,13 @@ and ⌥ is Alt on Linux and Windows. No new tokens or components.
     Enter does nothing on an account that isn't flagged.
   - *Link dialog candidates* (refund, reimbursement and settlement rows, and a
     settlement's people) were click-only. From the search field, ↑↓ move the chosen row
-    (its existing `molten-soft` look) and scroll it into view, skipping rows at
+    (its existing `iris-soft` look) and scroll it into view, skipping rows at
     `opacity-disabled`. Enter is the primary button.
   - *⌘-click in Transactions* adds a row to the selection without its neighbours; ⇧↑↓
     only extends a range. Built (the user decided to build it, 2026-11-18): ⌘↑ / ⌘↓
     move the keyboard row without changing the selection, and Space adds or removes it,
     as ⌘-click does. The keyboard row keeps its existing look (the inset focus ring, on
-    the `molten-soft` fill when selected), so nothing new is drawn. The keys work while
+    the `iris-soft` fill when selected), so nothing new is drawn. The keys work while
     the table has focus, not in a text field.
 - **Already have a keyboard path** (hover only styles them, or a key exists): Inbox
   approve ✓ / reject ✕ (shown on hover or selection; A and R act on the selected row);
@@ -2765,7 +2769,7 @@ Claude Code filed suggestions earlier) and Live updates · LU.5 states (`JYE-0`,
 wide). With LU.3 the app reloads views when another process changes the database (an
 MCP client, `orre import`, `undo-import`, `categorize`, `inbox`). LU.5 shows what came:
 marked where it lands, said once in the status bar. **No new tokens or components**, two
-new variants (the badge's unseen state, the status bar's arrival item): the molten dot
+new variants (the badge's unseen state, the status bar's arrival item): the iris dot
 already means new, the moldavite badge the agent.
 - **Never in the way.** Nothing takes focus, opens, scrolls, or moves the selection,
   filters, search, an inline edit or a dialog (LU.4). No toast, no overlay, no OS
@@ -2786,15 +2790,15 @@ already means new, the moldavite badge the agent.
   |---|---|---|---|
   | Suggestions from one client | 10px sparkle, `moldavite` | "3 suggestions from Claude Code" (name in `moldavite-text`; "1 suggestion") | Opens Inbox → Pending |
   | From two or more clients | sparkle | "5 suggestions from 2 AI clients" | Opens Inbox → Pending |
-  | New transactions (an import) | 6px `molten` dot | "9 new transactions" ("1 new transaction") | Opens Transactions |
-  | Changed transactions (`categorize`, a rule applied, `inbox approve`) | `molten` dot | "12 transactions changed" | Opens Transactions |
+  | New transactions (an import) | 6px `iris` dot | "9 new transactions" ("1 new transaction") | Opens Transactions |
+  | Changed transactions (`categorize`, a rule applied, `inbox approve`) | `iris` dot | "12 transactions changed" | Opens Transactions |
   | Removed (`undo-import`) | none | "9 transactions removed · import undone" | None: nothing to look at |
 
   The client's name is its display name in Settings → AI clients, cut at 24 characters
   with "…". The file name isn't repeated: the import item on the left already says
   "Imported just now from monzo-november.csv". Opening a view changes nothing in it:
   no filter is cleared, nothing scrolls or is selected.
-- **Row mark** (section 4). A 6px `molten` dot (`radius-label`) in the list's 8px left
+- **Row mark** (section 4). A 6px `iris` dot (`radius-label`) in the list's 8px left
   inset, outside the row, centred on it: 1px clear of the panel edge and of the row. It
   never shifts text or changes a row's fill, so it shows on hover and on a selected
   row. One mark for new and changed rows in Transactions, and for new suggestions in
@@ -2946,8 +2950,9 @@ reference file except the values recorded here.
 5. Export `design/tokens.json` and `design/tokens.css` from the Orre file. ✅ Done (D1.5):
    122 tokens, content hash `572f3e11`. Re-exported in D3.1: 123 tokens, content hash
    `86e4aeb1`. Re-exported in D6.3: 124 tokens, content hash `b442a048`. Re-exported in D6.1: 126 tokens, content hash
-   `6a126241`. Re-export
-   whenever a token changes (rule 4).
+   `6a126241`. Hand-synced for SLI-89 (30 Nov): the old orange accent replaced by `iris`,
+   `--color-iris-hover` added, `chart-3` made ochre; 129 tokens, content hash `c5cd98e7`.
+   Re-export whenever a token changes (rule 4).
 
 ## Implementing in GPUI
 
@@ -2964,11 +2969,11 @@ reference file except the values recorded here.
   renderer; macOS's Metal renderer isn't checked) and the bundled font files, not measured on
   screen. The two defects found are fixed and tested. The three questions left open are closed
   at the end (decided while the user was away; review).
-  - **Alpha colours.** The translucent tokens (`molten-soft`, `moldavite-soft`,
+  - **Alpha colours.** The translucent tokens (`iris-soft`, `moldavite-soft`,
     `danger-soft`, `warning-soft`, the swatch ring, shadow colours) are `Rgba` with alpha.
     The renderer draws to a non-sRGB surface (`Bgra8Unorm` or `Rgba8Unorm`) and writes colours
     without a gamma conversion, so blending works on sRGB-encoded values, as a browser's does:
-    `molten-soft` over `canvas` gives the same pixel as in Paper. A border is composited over
+    `iris-soft` over `canvas` gives the same pixel as in Paper. A border is composited over
     the element's own fill (CSS `background-clip: border-box`), so a translucent border looks
     like an inset ring; the token board's swatches draw their ring that way.
     **Difference:** GPUI's `opacity` isn't group opacity. It multiplies into the alpha of each
@@ -2983,7 +2988,7 @@ reference file except the values recorded here.
   - **1px hairlines.** GPUI snaps every box edge to device pixels (halves round towards zero)
     and draws a border a whole number of device pixels wide, at least one. A `hairline` is
     always crisp: 1 device pixel at 1x, 2 at 2x, 1 at 1.25x and 1.5x (so a little under 1
-    logical pixel there, as in a browser). 1.5px lines (`size::STROKE`, `size::FOCUS_RING`)
+    logical pixel there, as in a browser). 1.5px lines (`size::STROKE`)
     draw 1px wide at 1x and 1.5px at 2x, the same as a browser draws a 1.5px border (CSS
     Values 4, "snap as a border width": anything over 1 device pixel is floored). At
     fractional scales GPUI rounds where CSS floors: 1.5px at 1.25x is 2 device pixels in GPUI
@@ -3007,8 +3012,9 @@ reference file except the values recorded here.
   - **Outside focus ring.** See "Focus ring" below. **Fixed:** at 1x GPUI drew the 1.5px ring
     1px wide and snapped its 3.5px outset towards zero, so the gap came out 3px on the top and
     left and 2px on the bottom and right. The ring now snaps its width and gap to device
-    pixels for the window's scale factor before building the outset: a 1px ring 2px out at
-    1x, 1.5px and 2px at 2x, corners still the element's radius + 2. Tests:
+    pixels for the window's scale factor before building the outset; since SLI-89 the ring
+    is 2px, whole at 1x and 2x, so the snap matters at fractional scales. Corners are still
+    the element's radius + 2. Tests:
     `outside_ring_lands_on_whole_pixels_at_1x`,
     `ring_snaps_to_device_pixels_at_fractional_scales`, and the headless
     `outside_ring_keeps_an_even_gap_at_1x`. The headless test window runs at 2x, where the
@@ -3136,7 +3142,7 @@ reference file except the values recorded here.
   there, since the test platform's text system resolves every font to one id. The map
   follows meaning, not names: stock `primary` is the neutral primary button (`text` fill,
   `on-light` label); success and info are neutral too (Orre has no success colour);
-  `molten` is only selection, focus and
+  `iris` is only selection, focus and
   drop targets; `moldavite` only the literal "green" hue. Nothing may call
   `Theme::change` or `Theme::sync_system_appearance` afterwards: either reloads the stock
   palette.
@@ -3151,11 +3157,11 @@ reference file except the values recorded here.
   `opacity-muted`), scrollbar thumb (`border-strong`, hover `tooltip-border`), text caret
   (`text`). Warning has no hover/pressed states (Orre has no warning button).
 - **Focus ring:** Orre's own components draw the spec ring with
-  `FocusRingExt::focus_visible_ring` (`crates/app/src/theme/focus.rs`): a `size::FOCUS_RING` (1.5px)
-  `molten` line, drawn only while the element has keyboard focus (focused, and the last
+  `FocusRingExt::focus_visible_ring` (`crates/app/src/theme/focus.rs`): a `size::FOCUS_RING` (2px)
+  `iris` line, drawn only while the element has keyboard focus (focused, and the last
   input was a key press, as GPUI's `focus_visible`). `Outside` puts it
   `size::FOCUS_RING_OFFSET` (2px) out, concentric with the element's corners (radius there
-  = element radius + 2, so its outer edge is + 3.5); `Inset` puts it on the inside of the
+  = element radius + 2, so its outer edge is + 4); `Inset` puts it on the inside of the
   edge, following the corners, for rows in scrolling lists. "Inset ring" has no gap in the
   spec, so it's read as flush (CSS `ring-inset`); accepted in the D2.5 visual review. It's an absolutely
   positioned last child, so it takes no layout room, and an `Outside` ring needs 3.5px clear
@@ -3165,9 +3171,9 @@ reference file except the values recorded here.
   of `ring` at 50% alpha, flush outside a `ring`-tinted border: wider than the spec,
   translucent, no gap, and clipped by any `overflow_hidden` ancestor. Its width, gap and
   alpha are `gpui-component` constants, not theme values. With `false`, bordered controls
-  (input, select, outline button, input group, combobox) turn their border `molten`;
-  ghost buttons and other borderless controls draw a 1px `molten` line on their edge;
-  link and text buttons draw it 0.125rem (1.75px) outside. That's solid `molten`, 0.5px
+  (input, select, outline button, input group, combobox) turn their border `iris`;
+  ghost buttons and other borderless controls draw a 1px `iris` line on their edge;
+  link and text buttons draw it 0.125rem (1.75px) outside. That's solid `iris`, 1px
   thinner than the spec with less or no gap, and nothing clips it, so it's the closer of
   the two. Orre's buttons (`crates/app/src/ui/button.rs`, see "Stock components") close the stock
   button's gaps: they set the stock `.focus_ring(false)` and draw the spec ring from a
@@ -3175,7 +3181,7 @@ reference file except the values recorded here.
   headless tests check that, and that a click leaves no ring. Remaining gaps: stock buttons
   used directly or inside other stock components (dialog footers, dropdown buttons, button
   groups) still draw the stock style: filled ones (primary, secondary, danger, warning) a
-  line inside their fill in the label colour at 60% instead of `molten`, on any focus, not
+  line inside their fill in the label colour at 60% instead of `iris`, on any focus, not
   only keyboard focus; stock rows have no focus ring of their own (the data table marks
   the whole table, the list marks nothing), so focusable rows need the `Inset` ring. Read
   from the `gpui-component` 0.9 source only; the GUI hasn't been run. Check every stock
@@ -3192,14 +3198,14 @@ reference file except the values recorded here.
   | Agent outline | Stock, wrapped: **built**, `ButtonVariant::AgentOutline` | As above: `moldavite-border-strong` border, `moldavite-text` label, hover `moldavite-surface-raised`, pressed `moldavite-well`. It confirms the `Custom` path: its resting fill (20% of its colour) is replaced per instance, and the hover and pressed fills still apply over that |
   | Agent primary, agent ghost | Stock, wrapped; not built | Same `Custom` path; the solid agent primary sets `.bg(moldavite)` per instance. Needs Paper first: the table gives no horizontal padding for either. Agent primary's optional trailing kbd needs the Kbd wrapper; agent ghost needs a leading icon (sparkle) |
   | Input, field, select, command bar | Stock, wrapped | In dark mode the stock fill is the *border* colour (`input`) at 30% alpha, so no theme value gives `field` fill with a `hairline` border; the wrapper sets `.bg(field)`. Height is 28px from the rem base |
-  | Data table | Not used for Transactions (D5): a GPUI `list` with Orre's rows, which interleaves day headers of their own height | Colours map (no stripes, no row dividers, `hover`/`molten-soft` rows, `canvas` sticky header) and row height takes `Size::Size(size::CONTROL)`. These colours apply if a stock data table is used elsewhere. The in-place category select is the category menu (M3.3, "Built in M3.3") |
+  | Data table | Not used for Transactions (D5): a GPUI `list` with Orre's rows, which interleaves day headers of their own height | Colours map (no stripes, no row dividers, `hover`/`iris-soft` rows, `canvas` sticky header) and row height takes `Size::Size(size::CONTROL)`. These colours apply if a stock data table is used elsewhere. The in-place category select is the category menu (M3.3, "Built in M3.3") |
   | Dialog | **Custom: built**, `orre_app::ui::dialog` (M3.2), on the unstyled `gpui-base` dialog host | The host keeps the focus trap and Escape; Orre draws the spec surface (`float`, 1px `border`, `radius-lg`, Dock shadow `shadow::DOCK`, 16px padding and gaps, footer right-aligned) and the provisional backdrop. The stock `gpui-component` dialog sets its own shadow after the caller's style, so it can't carry the Dock shadow. Its owner keeps whether it's open. Cancel is the 30px `ButtonVariant::Secondary` (Paper `8JN-0`) |
   | Select and its menu | **Custom: built**, `orre_app::ui::menu` (M3.2), on the unstyled `gpui-base` select root | The root keeps the combobox role, opening with Enter, Space and the arrows, Escape, and moving focus between trigger and menu; Orre draws the closed field (`ui::field::SelectField`) and the Kind menu (`FHZ-0`): `float`, 1px `border`, `radius-lg`, Toolbar shadow, 4px padding, caps group labels (`typography::MENU_LABEL`), 28px options with a 16px icon slot and the `Glyph::Chosen` tick. Drawn `deferred` below the field so a scrolling inspector or a dialog doesn't clip it, at `gpui-base`'s `POPUP_PRIORITY` (100): GPUI paints every deferred layer in one pass by priority, nested or not, and the dialog host draws at `10 + layer`, so a menu at a lower priority opened inside a dialog was painted under it (fixed 2026-11-17; snapshot `import-map-menu`). Options are list-box options for assistive technology. M3.3 adds a category marker in the icon slot, the filter field, and `MenuList` for menus opened from a chip, a table row or the bulk-action bar, which handles ↑↓, Enter and Escape itself |
   | Popover, menu (other than a select's), sheet, notification | Stock; on the showcase's stock board, unwrapped | Fill and text map (`float`, `text`). Popovers use a hard-coded shadcn ring and shadow at `radius`; Orre's floating spec is a 1px `border`, `radius-lg` and the toolbar shadow, set per instance |
   | Title bar | Stock; on the showcase's stock board, unwrapped | Keeps platform window controls and dragging. Height is a constant 34px; Orre's is 40px |
-  | List row | Stock, wrapped: **built**, `orre_app::ui::list_row` (`ListRow`) | Wraps the stock `ListItem` (pointer, accessible row). 28px, radius 6, 8px inline padding, 16px icon slot, `text-secondary` label lifting to `text` on hover, `molten-soft` fill with white label when selected, trailing mono count. The owning list holds focus and passes `focus_visible`; the row draws the `Inset` ring on a wrapper, because `ListItem` lays children out in an inner box and scrolling lists clip an outside ring. Nesting is a 20px left indent on the wrapper. No pressed look (rows select on click) |
+  | List row | Stock, wrapped: **built**, `orre_app::ui::list_row` (`ListRow`) | Wraps the stock `ListItem` (pointer, accessible row). 28px, radius 6, 8px inline padding, 16px icon slot, `text-secondary` label lifting to `text` on hover, `iris-soft` fill and 2px `iris` left bar with white label when selected, trailing mono count. The owning list holds focus and passes `focus_visible`; the row draws the `Inset` ring on a wrapper, because `ListItem` lays children out in an inner box and scrolling lists clip an outside ring. Nesting is a 20px left indent on the wrapper. No pressed look (rows select on click) |
   | Transaction row, table header, day header | **Custom: built**, `orre_app::ui::transaction_row` | Columns from `column-category`/`column-account`/`column-amount`; amounts in `mono-amount`, sign never carried by colour. Category cell: assigned (marker), uncategorised (dashed marker), suggested (sparkle, `moldavite-text`), transfer (row dimmed, transfer glyph). Selection and focus as the list row. D5 kept these rows, in a virtualised GPUI `list` (`crates/app/src/transactions.rs`) |
-  | Status bar, tree row | Stock; not yet compared | Colours map (`float` status bar with `hairline`; `hover` and `molten-soft` rows) |
+  | Status bar, tree row | Stock; not yet compared | Colours map (`float` status bar with `hairline`; `hover` and `iris-soft` rows) |
   | Scrollbar | Stock | Colours provisional (above) |
   | Kbd | Stock, wrapped | Fill and font differ (`hover`, Geist Mono 11/14, 18px); set per instance |
   | Toggle | **Custom** | Stock `Switch` (small) has the right geometry (28×16, 12px knob, 2px inset, pill), but one knob colour for both states; Orre's knob is `text-muted` off and `chrome` on |
@@ -3212,7 +3218,7 @@ reference file except the values recorded here.
   | Agent card | **Custom: built**, `orre_app::ui::agent_card` | Change rows are 26px tab stops with a `moldavite-well` glyph well and the detail in `moldavite-text-muted`; on hover or keyboard focus the row fills `moldavite-surface-raised` and swaps its age for approve/reject icon buttons, so both are reachable by keyboard. "Approve all" is a full-width agent outline (`Button::with_full_width`) |
   | Chip | **Custom: built**, `orre_app::ui::button::Chip` | Pill with optional mono count |
   | Card, status dot, empty state, bulk-action bar, section label row, inspector field row | **Custom** | No stock component with the same structure; built from `div` and the tokens. Built: bulk-action bar, section label row, inspector field row, and the empty state (`orre_app::ui::empty_state`, M3.1, matched against `13L-0` at 2x; its dashes are GPUI's, see "1px hairlines"). Not built yet: card, status dot |
-  | Charts | **Custom** (decided in D4.1), on the `gpui_component::plot` primitives | Stock `BarChart` plots one value per band, so grouped spending/income bars would need two charts stacked; `LineChart` hard-codes a 2px stroke (spec 1.5px) and has no halo option; neither has a selected-band state for the molten selection overlay. Reuse the plot scales and tooltip; draw bars, the haloed line and the selection with the tokens |
+  | Charts | **Custom** (decided in D4.1), on the `gpui_component::plot` primitives | Stock `BarChart` plots one value per band, so grouped spending/income bars would need two charts stacked; `LineChart` hard-codes a 2px stroke (spec 1.5px) and has no halo option; neither has a selected-band state for the iris selection overlay. Reuse the plot scales and tooltip; draw bars, the haloed line and the selection with the tokens |
 - **Showcase** (`orre --showcase`, `crates/app/src/showcase.rs`): three boards. *Design tokens*
   (every colour token once, checked by a test against `design/tokens.json`; the type
   scale), *Components* (each Orre component as a static state matrix next to a live,
