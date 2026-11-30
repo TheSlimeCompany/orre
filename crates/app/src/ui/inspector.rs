@@ -98,12 +98,51 @@ fn header_with(
         .children(caption)
 }
 
-/// A caption line: 11/14 `text-muted`.
+/// A caption: 11/14 `text-muted`, wrapping (B9).
 pub fn caption(text: impl IntoElement) -> gpui_kit::Div {
     div()
-        .flex()
-        .items_center()
         .text_role(typography::CAPTION)
         .text_color(color::TEXT_MUTED)
         .child(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{Context, InteractiveElement as _, IntoElement, Render, TestAppContext, Window};
+
+    use super::*;
+
+    const CAPTION: &str = "caption";
+
+    /// An inspector holding a header whose caption is too long for one line.
+    struct Harness;
+
+    impl Render for Harness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().flex().flex_col().w(size::INSPECTOR).child(header(
+                "Everyday account",
+                None,
+                Some(
+                    caption("No balance yet: add one below, or import a file that has balances.")
+                        .debug_selector(|| CAPTION.into())
+                        .into_any_element(),
+                ),
+            ))
+        }
+    }
+
+    /// A caption wraps within the inspector rather than running past its
+    /// edge (B9; SLI-88).
+    #[gpui_kit::test]
+    fn a_long_caption_wraps_within_the_inspector(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| Harness);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let bounds = cx.debug_bounds(CAPTION).expect("caption is drawn");
+
+        assert!(bounds.right() <= size::INSPECTOR, "{bounds:?}");
+        assert!(
+            bounds.size.height > typography::CAPTION.line_height,
+            "{bounds:?}"
+        );
+    }
 }

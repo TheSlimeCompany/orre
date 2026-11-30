@@ -54,6 +54,7 @@ use orre_core::reconciliation::BalanceSource;
 use orre_core::reporting::account_tree::AccountNode;
 
 use crate::format::{Sign, list_date, money};
+use crate::inbox::text::{Part, rich};
 use crate::theme::tokens::typography::TextRole;
 use crate::theme::tokens::{color, radius, size, spacing, typography};
 use crate::ui::button::{Button, ButtonVariant};
@@ -762,11 +763,23 @@ impl AccountInspector {
         })
     }
 
-    fn render_header(&self, node: &AccountNode, data: &AccountsData) -> AnyElement {
+    fn render_header(
+        &self,
+        node: &AccountNode,
+        data: &AccountsData,
+        window: &Window,
+    ) -> AnyElement {
         let when = match header_caption(node, data) {
-            HeaderCaption::Dated { verb, date, tail } => caption(verb)
-                .child(div().text_role(typography::MONO_VALUE).child(date))
-                .when_some(tail, |line, tail| line.child(tail)),
+            HeaderCaption::Dated { verb, date, tail } => caption(rich(
+                window,
+                typography::CAPTION,
+                color::TEXT_MUTED,
+                vec![
+                    Part::text(verb),
+                    Part::mono(date),
+                    Part::text(tail.unwrap_or_default()),
+                ],
+            )),
             HeaderCaption::Missing(words) => caption(words),
         };
         header(
@@ -1200,7 +1213,7 @@ impl Render for AccountInspector {
         let data = accounts.data().clone();
         let detail = data.detail(node.account.id).cloned().unwrap_or_default();
         let mut sections = vec![
-            self.render_header(&node, &data),
+            self.render_header(&node, &data, window),
             self.render_details(&node, &detail.usage, &data, cx),
             self.render_balances(&node, &detail.balances, &data),
         ];
