@@ -9,6 +9,8 @@
 //! produce those mappings. [`ofx::OfxImporter`] reads OFX 1.x (SGML) and
 //! 2.x (XML) files, QFX included.
 
+#![forbid(unsafe_code)]
+
 pub mod csv;
 mod importer;
 pub mod ofx;

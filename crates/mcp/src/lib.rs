@@ -17,6 +17,8 @@
 //!
 //! `README.md` in this crate says how to add a tool.
 
+#![forbid(unsafe_code)]
+
 pub mod access;
 pub mod output;
 pub mod prompts;
