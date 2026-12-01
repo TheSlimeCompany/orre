@@ -403,7 +403,7 @@ M1.11–M1.13, decided 2026-11-11 (decision record "import commit, dedupe and un
 `counts()`, `needs_confirmation()`), then `commit(db, &preview, Confirmations)` →
 `Committed::Batch(summary)` or `NothingNew`; `rehearse(db, &preview)` runs the commit's
 steps and rolls them back, for the Review step's figures (M3.4). `undo_preview(db, batch)` and
-`undo(db, batch)` remove a batch; `batches`, `batch` and `batch_flags` read the history.
+`undo(db, batch)` remove a batch; `batches`, `batch` and `batch_flags_head` read the history.
 
 - **Row outcomes**: `New` (with its fingerprint), `AlreadyImported` (the stored row and
   whether its source ID or fingerprint matched), `RepeatedInFile`, `Corrects` (the bank's

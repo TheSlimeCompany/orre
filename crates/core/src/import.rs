@@ -1370,18 +1370,6 @@ pub fn batch(db: &Database, batch: BatchId) -> Result<BatchInfo, Error> {
     load_batch(db.conn(), batch)
 }
 
-/// The flags recorded with a batch, in file order. Empty once undone.
-pub fn batch_flags(db: &Database, batch: BatchId) -> Result<Vec<RecordedFlag>, Error> {
-    let mut statement = db.conn().prepare(
-        "SELECT location_kind, location, kind, detail FROM import_flag \
-         WHERE batch_id = ?1 ORDER BY location_kind, location, id",
-    )?;
-    let flags: Vec<RecordedFlag> = statement
-        .query_map([batch], recorded_flag)?
-        .collect::<Result<_, _>>()?;
-    Ok(flags)
-}
-
 /// The first of a batch's left-out rows and how many it has in all:
 /// [`batch_flags_head`]. `shown` is never longer than `total`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1414,9 +1402,9 @@ impl FlagHead {
 }
 
 /// The first `limit` flags of the rows a batch left out (every flag but a
-/// running balance's, whose row was imported), in file order as
-/// [`batch_flags`] lists them, and how many there are: what a list that
-/// shows a few and counts the rest reads, without loading them all.
+/// running balance's, whose row was imported), in file order, and how many
+/// there are: what a list that shows a few and counts the rest reads, without
+/// loading them all. Empty once the batch is undone.
 pub fn batch_flags_head(db: &Database, batch: BatchId, limit: usize) -> Result<FlagHead, Error> {
     let running = FlagKind::RunningBalance.as_str();
     let total: i64 = db.conn().query_row(
@@ -1435,7 +1423,7 @@ pub fn batch_flags_head(db: &Database, batch: BatchId, limit: usize) -> Result<F
     Ok(FlagHead::new(shown, usize::try_from(total).unwrap_or(0)))
 }
 
-/// An `import_flag` row as [`batch_flags`] reads it.
+/// An `import_flag` row as [`batch_flags_head`] reads it.
 fn recorded_flag(row: &rusqlite::Row<'_>) -> rusqlite::Result<RecordedFlag> {
     let location_kind: String = row.get("location_kind")?;
     let number = u64::try_from(row.get::<_, i64>("location")?)

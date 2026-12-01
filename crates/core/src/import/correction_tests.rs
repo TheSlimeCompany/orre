@@ -384,8 +384,9 @@ fn a_stored_row_that_cant_be_replaced_stays_flagged_with_the_reason() {
     };
     assert_eq!((summary.transactions, summary.flags), (1, 3));
     assert_eq!(
-        batch_flags(&f.db, summary.batch)
+        batch_flags_head(&f.db, summary.batch, usize::MAX)
             .unwrap()
+            .shown()
             .iter()
             .map(|flag| flag.kind)
             .collect::<Vec<_>>(),

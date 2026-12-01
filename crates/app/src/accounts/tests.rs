@@ -2323,7 +2323,7 @@ fn monzo_row(id: usize, date: &str, amount: &str) -> String {
 }
 
 /// Imports `csv` into Current account as the Import dialog would, its
-/// flagged rows confirmed; the batch's flags.
+/// flagged rows confirmed; every flag of the rows the batch left out.
 fn import_csv(scratch: &Scratch, name: &str, csv: &str) -> Vec<orre_core::import::RecordedFlag> {
     use orre_core::import as core_import;
 
@@ -2339,7 +2339,9 @@ fn import_csv(scratch: &Scratch, name: &str, csv: &str) -> Vec<orre_core::import
     else {
         panic!("a batch");
     };
-    core_import::batch_flags(&db, committed.batch).unwrap()
+    let head = core_import::batch_flags_head(&db, committed.batch, usize::MAX).unwrap();
+    assert_eq!(head.rest(), 0, "every flag is read");
+    head.shown().to_vec()
 }
 
 /// The Imports section's rows for Current account.
