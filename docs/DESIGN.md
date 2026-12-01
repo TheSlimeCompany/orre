@@ -66,6 +66,28 @@ halo, sits before the wordmark in the title bar (see "Logo").
 - **Numbers are mono.** Coordinates, counts, sizes, and shortcuts use Geist Mono. In
   Orre this extends to every amount, date, and figure.
 
+## Design principles
+
+Distilled from Don Norman's The Design of Everyday Things and related work (research,
+30 Nov 2026). Proposed by Pablo (Design); subject to Lorre's review.
+
+1. **Show, then commit.** Show what Orre understood before committing, and what changed
+   after. Nothing about money changes silently.
+2. **Traceable and reversible.** Every change can be traced and reversed. Anything
+   irreversible (restore, revoke, delete) names exactly what it affects.
+3. **Orre absorbs the complexity.** Backups, transfers and parsing are Orre's job, not the
+   user's.
+4. **AI within visible limits.** AI clients act only within access the user can see and
+   revoke. Their changes are all-or-nothing, attributed in `moldavite`, and never wider
+   than granted.
+5. **Calm, never concealing.** Bad news is neutral, reachable and never hidden. `danger`
+   means failed or can't be undone, nothing else.
+6. **Recognition over recall.** Shortcuts, rules and state live on screen. No destructive
+   action on a bare key.
+7. **Conventions first.** Use platform and finance conventions; invent only where none
+   exist. A feature earns its place only if it strengthens local-first, safe AI access, or
+   calm.
+
 ## Tokens
 
 The Orre file holds 129 tokens (content hash `c5cd98e7`), exported to
