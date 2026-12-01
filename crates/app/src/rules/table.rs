@@ -13,8 +13,9 @@
 //! - **Merchant names** (`G2O-0`): BANK TEXT · SHOWS AS (180) · LAST SEEN
 //!   (72) · MATCHES (96).
 //! - **Change history** (`GZT-0`): WHEN (96) · CHANGE · KIND (140) ·
-//!   TRANSACTIONS (96); an undone change struck through, its KIND "Undone
-//!   28 Oct".
+//!   TRANSACTIONS (96); an undone change in `text-muted` (`text-secondary`
+//!   selected) with a trailing tag in CHANGE saying when it was undone,
+//!   "Undone 9 Nov" (SLI-96).
 //! - **Categories** (composed from Merchant names' table): CATEGORY (flex:
 //!   the marker and label, a group's label 500, a subcategory indented so
 //!   its marker lines up with the group's label, a hidden one `text-muted`
@@ -45,6 +46,7 @@ use crate::ui::icon::Glyph;
 use crate::ui::keys;
 use crate::ui::list_row::selection_bar;
 use crate::ui::marker::Marker;
+use crate::ui::muted_for;
 use crate::ui::text::TextRoleExt as _;
 use crate::ui::toggle::Toggle;
 use crate::ui::tracked::Tracked;
@@ -508,14 +510,19 @@ pub const ANY_ACCOUNT: &str = "Any account";
 pub const NEVER_REACHED: &str = "Never reached";
 
 impl RuleRowText {
-    pub fn of(data: &RulesData, summary: &RuleSummary, pattern: gpui_kit::Rgba) -> Self {
+    pub fn of(
+        data: &RulesData,
+        summary: &RuleSummary,
+        pattern: gpui_kit::Rgba,
+        muted: gpui_kit::Rgba,
+    ) -> Self {
         let rule = summary.rule.definition();
         let currency = data.currency(rule.account_id().map(orre_core::id::AccountId::new));
         let (then, suffixes) = text::then(rule, data);
         let never_reached = summary.never_reached();
         Self {
             number: data.position(summary.rule.id()).unwrap_or(0) + 1,
-            when: text::when_parts(rule, currency, pattern, color::TEXT_MUTED),
+            when: text::when_parts(rule, currency, pattern, muted),
             account: rule
                 .account_id()
                 .and_then(|id| data.account(orre_core::id::AccountId::new(id)))
@@ -576,6 +583,7 @@ fn rule_row(
     let rule = summary.rule.definition();
     let id = summary.rule.id();
     let selected = selected == Some(id);
+    let muted = muted_for(selected);
     let (strong, pattern, secondary, faint) = if selected {
         (
             color::WHITE,
@@ -599,7 +607,7 @@ fn rule_row(
         then_suffix: suffix,
         never_reached,
         matches,
-    } = RuleRowText::of(data, summary, pattern);
+    } = RuleRowText::of(data, summary, pattern, muted);
     let position = number - 1;
     let when = rich(window, typography::BODY, color::TEXT_SECONDARY, when);
     let account = match account {
@@ -629,7 +637,7 @@ fn rule_row(
                 then_color,
                 vec![
                     Part::text(category_label(data, &key)),
-                    Part::text(suffix).color(color::TEXT_MUTED),
+                    Part::text(suffix).color(muted),
                 ],
             )),
         ThenLead::Action { kind, word, value } => div()
@@ -655,9 +663,9 @@ fn rule_row(
                 typography::BODY,
                 then_color,
                 vec![
-                    Part::text(format!("{word} ")).color(color::TEXT_MUTED),
+                    Part::text(format!("{word} ")).color(muted),
                     Part::text(value),
-                    Part::text(suffix).color(color::TEXT_MUTED),
+                    Part::text(suffix).color(muted),
                 ],
             )),
     };
@@ -676,7 +684,7 @@ fn rule_row(
             .child(
                 div()
                     .text_role(typography::MONO_AMOUNT)
-                    .text_color(color::TEXT_MUTED)
+                    .text_color(muted)
                     .child(matches),
             )
     } else {
@@ -1248,11 +1256,14 @@ pub struct ChangeRowText {
     /// WHEN: "9 Nov 14:05" (wall-clock time).
     pub when: String,
     pub change: Vec<Part>,
-    /// KIND: the kind, or "Undone 28 Oct".
+    /// KIND: the kind, undone or not.
     pub kind: String,
     pub transactions: String,
-    /// Undone: struck through.
+    /// Undone: muted, with [`ChangeRowText::tag`] after the change.
     pub undone: bool,
+    /// An undone change's tag: "Undone 9 Nov" ([`text::undone_tag_label`]);
+    /// `None` when the change stands.
+    pub tag: Option<String>,
 }
 
 impl ChangeRowText {
@@ -1263,20 +1274,14 @@ impl ChangeRowText {
             .get(&entry.batch.id)
             .copied()
             .map_or((None, None), |(made, undone)| (Some(made), undone));
-        let kind = if undone {
-            match undone_at {
-                Some(at) => format!("Undone {}", text::date(at.date(), today)),
-                None => "Undone".to_owned(),
-            }
-        } else {
-            text::change_kind(entry.batch.kind).to_owned()
-        };
+        let kind = text::change_kind(entry.batch.kind).to_owned();
         Self {
             when: made.map_or(String::new(), |at| text::when(at, today)),
             change: text::change_parts(entry, data),
             kind,
             transactions: entry.batch.transactions.to_string(),
             undone,
+            tag: undone.then(|| text::undone_tag_label(undone_at, today)),
         }
     }
 }
@@ -1296,13 +1301,14 @@ fn history_row(
         kind,
         transactions,
         undone,
+        tag,
     } = ChangeRowText::of(data, entry, today);
     let (when_tone, change_tone, kind_tone, count_tone) = match (selected, undone) {
         (_, true) => (
-            color::TEXT_FAINT,
-            color::TEXT_MUTED,
-            color::TEXT_MUTED,
-            color::TEXT_MUTED,
+            muted_for(selected),
+            muted_for(selected),
+            muted_for(selected),
+            muted_for(selected),
         ),
         (true, false) => (
             color::TEXT_SECONDARY,
@@ -1317,20 +1323,27 @@ fn history_row(
             color::TEXT,
         ),
     };
+    // Only the change's text gives way in a narrow window: the tag, like
+    // the WHEN and the other lanes, never shrinks.
     let change = div()
         .flex()
         .flex_1()
         .min_w_0()
+        .items_center()
+        .gap(spacing::S2)
         .overflow_hidden()
         .whitespace_nowrap()
         .text_role(typography::BODY)
-        .map(|this| {
-            if undone {
-                this.child(text::struck(window, typography::BODY, change_tone, parts))
-            } else {
-                this.child(rich(window, typography::BODY, change_tone, parts))
-            }
-        });
+        .child(
+            div()
+                .flex_shrink(1.)
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(rich(window, typography::BODY, change_tone, parts)),
+        )
+        .when_some(tag, |this, tag| this.child(undone_tag(tag)));
     let select = entity.clone();
     row(format!("change-{id}"), selected)
         .on_click(move |_, _, cx| select.update(cx, |rules, cx| rules.toggle_batch(id, cx)))
@@ -1356,6 +1369,26 @@ fn history_row(
         )
         .test_support()
         .into_any_element()
+}
+
+/// The tag after an undone change's text (SLI-96), `label` from
+/// [`text::undone_tag_label`]: mono 10/12 `text-secondary` in every state,
+/// 16px tall, 6px inline padding, radius `surface`, a 1px `border-strong`
+/// outline and no fill.
+fn undone_tag(label: String) -> gpui_kit::Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(size::CONTROL_XS)
+        .px(spacing::S1_5)
+        .rounded(radius::SURFACE)
+        .border(size::HAIRLINE)
+        .border_color(color::BORDER_STRONG)
+        .whitespace_nowrap()
+        .text_role(typography::MONO_MICRO)
+        .text_color(color::TEXT_SECONDARY)
+        .child(label)
 }
 
 fn history_body(entity: &Entity<Rules>, rules: &Rules, window: &Window) -> AnyElement {
@@ -1461,7 +1494,7 @@ fn category_row(
                 div()
                     .flex_none()
                     .text_role(typography::CAPTION)
-                    .text_color(color::TEXT_MUTED)
+                    .text_color(muted_for(selected))
                     .child(HIDDEN),
             )
         });

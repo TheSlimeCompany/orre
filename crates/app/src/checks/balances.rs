@@ -33,6 +33,7 @@ use crate::ui::field::FieldRow;
 use crate::ui::icon::Glyph;
 use crate::ui::inspector::{header, section, section_title};
 use crate::ui::list_row::selection_bar;
+use crate::ui::muted_for;
 use crate::ui::text::TextRoleExt as _;
 use crate::ui::tracked::Tracked;
 
@@ -216,7 +217,7 @@ fn check_row(
     let (status, source_tone): (Option<(Glyph, Rgba)>, Rgba) = match check.outcome {
         Outcome::Failed { .. } => (Some((Glyph::Alert, color::DANGER)), color::TEXT),
         Outcome::Passed { .. } => (Some((Glyph::Check, color::TEXT_MUTED)), color::TEXT),
-        Outcome::StartingPoint | Outcome::Valuation => (None, color::TEXT_MUTED),
+        Outcome::StartingPoint | Outcome::Valuation => (None, muted_for(selected)),
     };
     let CheckRowText {
         source,
@@ -235,11 +236,11 @@ fn check_row(
     let orre_tone = match counted(row) {
         Some(value) if value.is_negative() => color::DANGER,
         Some(_) => lifted(color::TEXT),
-        None => color::TEXT_MUTED,
+        None => muted_for(selected),
     };
     let (gap_tone, gap_strong) = match check.outcome {
         Outcome::Failed { .. } => (color::DANGER, true),
-        _ => (color::TEXT_MUTED, false),
+        _ => (muted_for(selected), false),
     };
     let (account_id, balance) = (account.account, check.balance);
     let (select, focus) = (handle.clone(), focus.clone());
@@ -291,11 +292,7 @@ fn check_row(
         .child(
             lane(DATES_LANE)
                 .text_role(typography::MONO_VALUE)
-                .text_color(if selected {
-                    color::TEXT_SECONDARY
-                } else {
-                    color::TEXT_MUTED
-                })
+                .text_color(muted_for(selected))
                 .child(date),
         )
         .child(amount(stated, lifted(color::TEXT), false))

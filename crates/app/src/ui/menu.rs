@@ -4,10 +4,11 @@
 //! The menu is a floating list: `float` fill, 1px `border`, `radius-lg`, the
 //! Toolbar shadow and 4px padding. Options are 28px rows, radius 6, 8px
 //! inline padding, 8px gaps: a 16px icon slot, the label in `text` with an
-//! optional hint after a `·` in `text-muted`, and a 12px slot for the tick
-//! that marks the chosen option, which also has the `hover` fill. Groups are
-//! headed by a 24px row with a 10/12 caps label in `text-muted`; a group
-//! after the first starts with a `hairline` 4px above its label.
+//! optional hint after a `·` in `text-muted` (`text-secondary` on the
+//! chosen option), and a 12px slot for the tick that marks the chosen
+//! option, which also has the `hover` fill. Groups are headed by a 24px row
+//! with a 10/12 caps label in `text-muted`; a group after the first starts
+//! with a `hairline` 4px above its label.
 //!
 //! Composed for M3.2 (no Paper drawing): the highlighted option, moved with
 //! the arrow keys, takes the `hover` fill too; an option that can't be
@@ -62,6 +63,7 @@ use crate::ui::field::{SelectField, search_input};
 use crate::ui::icon::Glyph;
 use crate::ui::list::{self, Keys, ListKeysExt as _, Reveal as _};
 use crate::ui::marker::Marker;
+use crate::ui::muted_for;
 use crate::ui::text::TextRoleExt as _;
 use crate::ui::tracked::Tracked;
 
@@ -546,11 +548,7 @@ impl MenuList {
         let highlighted = self.highlighted.as_ref() == Some(&option.key);
         let key = option.key.clone();
         let on_choose = self.on_choose.clone();
-        let icon_color = if chosen {
-            color::TEXT_SECONDARY
-        } else {
-            color::TEXT_MUTED
-        };
+        let icon_color = muted_for(chosen);
         div()
             .id(ElementId::Name(format!("option-{}", option.key).into()))
             .role(gpui_kit::Role::ListBoxOption)
@@ -599,7 +597,7 @@ impl MenuList {
                     .when_some(option.hint.clone(), |this, hint| {
                         this.child(
                             div()
-                                .text_color(color::TEXT_MUTED)
+                                .text_color(muted_for(chosen))
                                 .child(format!("\u{a0}· {hint}")),
                         )
                     }),
@@ -610,11 +608,7 @@ impl MenuList {
                         .flex_none()
                         .whitespace_nowrap()
                         .text_role(typography::MONO_VALUE)
-                        .text_color(if chosen {
-                            color::TEXT_SECONDARY
-                        } else {
-                            color::TEXT_MUTED
-                        })
+                        .text_color(muted_for(chosen))
                         .child(detail),
                 )
             })

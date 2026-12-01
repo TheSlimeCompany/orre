@@ -561,10 +561,31 @@ fn names_and_history_open_with_their_inspectors(cx: &mut TestAppContext) {
         .map(|change| change.change.as_str())
         .collect();
     assert_eq!(undone, ["Applied rule PRET A MANGER → Eating out"]);
+    // "Undone" shows once, in the tag after the change with the day it was
+    // undone (SLI-96); KIND stays the change's kind.
+    let expected = cx.update(|_, cx| {
+        let rules = rules.read(cx);
+        let entry = rules
+            .history()
+            .into_iter()
+            .find(|entry| entry.batch.status == BatchStatus::Undone)
+            .expect("the seeded undone apply");
+        let (_, undone_at) = rules.data().history_at[&entry.batch.id];
+        let undone_at = undone_at.expect("an undone change has its time");
+        format!("Undone {}", text::date(undone_at.date(), rules.today()))
+    });
+    let tags: Vec<(&str, Option<&str>)> = changes
+        .iter()
+        .filter(|change| change.undone)
+        .map(|change| (change.kind.as_str(), change.tag.as_deref()))
+        .collect();
+    assert_eq!(tags, [("Rule applied", Some(expected.as_str()))]);
     assert!(
         changes
             .iter()
-            .any(|change| change.kind.starts_with("Undone "))
+            .filter(|change| !change.undone)
+            .all(|change| change.tag.is_none()),
+        "only an undone change has the tag"
     );
     let newest = &changes[0];
     assert!(newest.selected, "the newest change opens");

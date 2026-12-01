@@ -35,6 +35,7 @@ use crate::ui::field::{FieldRow, LockedValue, SelectField};
 use crate::ui::icon::Glyph;
 use crate::ui::list::{ListKeysExt as _, Move};
 use crate::ui::menu::{MenuGroup, MenuOption, Select};
+use crate::ui::muted_for;
 use crate::ui::text::TextRoleExt as _;
 use crate::ui::toggle::Toggle;
 
@@ -269,7 +270,7 @@ impl SettingsView {
     fn client_row(&self, client: &ClientRow, cx: &mut Context<Self>) -> AnyElement {
         let selected = self.selected_client.as_ref() == Some(&client.name);
         let on = client.enabled;
-        let value = if on { color::TEXT } else { color::TEXT_MUTED };
+        let value = if on { color::TEXT } else { muted_for(selected) };
         let name = client.name.clone();
         let toggled = client.name.clone();
         selectable_row(format!("client-{}", client.name), selected)
@@ -307,12 +308,12 @@ impl SettingsView {
                         .text_color(if on {
                             color::TEXT_SECONDARY
                         } else {
-                            color::TEXT_MUTED
+                            muted_for(selected)
                         })
                         .child(when(time, self.clock.today)),
                     None => div()
                         .text_role(typography::BODY)
-                        .text_color(color::TEXT_MUTED)
+                        .text_color(muted_for(selected))
                         .child(NEVER),
                 }),
             )

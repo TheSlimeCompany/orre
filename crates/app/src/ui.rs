@@ -43,7 +43,7 @@ pub mod undo_bar;
 
 use gpui_kit::{Div, Pixels, Rgba, Styled as _, div};
 
-use crate::theme::tokens::{opacity, size};
+use crate::theme::tokens::{color, opacity, size};
 
 /// An interaction state drawn without the input that causes it.
 ///
@@ -69,6 +69,16 @@ pub enum PreviewState {
 /// extent is its own border.
 pub fn separator(height: Pixels, line: Rgba) -> Div {
     div().flex_none().w(size::HAIRLINE).h(height).bg(line)
+}
+
+/// A row's muted text: `text-muted`, or `text-secondary` on a selected row,
+/// where `text-muted` on the `iris-soft` fill falls under 4.5:1.
+pub fn muted_for(selected: bool) -> Rgba {
+    if selected {
+        color::TEXT_SECONDARY
+    } else {
+        color::TEXT_MUTED
+    }
 }
 
 /// `color` as it shows on a disabled control, faded to [`opacity::DISABLED`]
@@ -100,7 +110,6 @@ pub fn faded(color: Rgba, surface: Rgba) -> Rgba {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::tokens::color;
 
     /// `color` as an 8-bit `#RRGGBB`, as a screen shows it.
     fn hex(color: Rgba) -> String {
@@ -125,5 +134,95 @@ mod tests {
         assert_eq!(hex(faded(color::MOLDAVITE_SOFT, color::CANVAS)), "#1D201F");
         // Fading the surface over itself changes nothing.
         assert_eq!(hex(faded(color::CANVAS, color::CANVAS)), "#18181A");
+    }
+
+    /// `color` over the opaque `surface`, by its own alpha, blended on
+    /// sRGB-encoded values as [`faded`] blends (without its group fade).
+    fn over(color: Rgba, surface: Rgba) -> Rgba {
+        let mix = |channel: f32, under: f32| channel * color.a + under * (1. - color.a);
+        Rgba {
+            r: mix(color.r, surface.r),
+            g: mix(color.g, surface.g),
+            b: mix(color.b, surface.b),
+            a: 1.,
+        }
+    }
+
+    /// WCAG 2 contrast ratio between two opaque colours.
+    fn contrast(a: Rgba, b: Rgba) -> f32 {
+        let luminance = |color: Rgba| {
+            let linear = |channel: f32| {
+                if channel <= 0.04045 {
+                    channel / 12.92
+                } else {
+                    ((channel + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+        };
+        let (light, dark) = (
+            luminance(a).max(luminance(b)),
+            luminance(a).min(luminance(b)),
+        );
+        (light + 0.05) / (dark + 0.05)
+    }
+
+    #[test]
+    fn muted_text_reads_on_every_row_fill() {
+        // Unselected rows rest on canvas (tables), chrome (side panels) or
+        // float (dialogs, menus), or take the hover fill.
+        for (surface, name) in [
+            (color::CANVAS, "canvas"),
+            (color::CHROME, "chrome"),
+            (color::FLOAT, "float"),
+            (color::HOVER, "hover"),
+        ] {
+            let rest = contrast(muted_for(false), surface);
+            assert!(rest >= 4.5, "unselected on {name}: {rest:.2}:1");
+        }
+
+        // Selected: `iris-soft` over the surface the row sits on (over a
+        // hovered row only in theory: no row draws both), or a menu's chosen
+        // option, `hover` over the menu's `float`.
+        let iris = |surface: Rgba| over(color::IRIS_SOFT, surface);
+        let selected_hover = iris(color::HOVER);
+        let dialog = iris(color::FLOAT);
+        let menu = over(color::HOVER, color::FLOAT);
+        assert_eq!(hex(selected_hover), "#3A3A4A");
+        assert_eq!(hex(dialog), "#2B2B39");
+        assert_eq!(hex(menu), "#26262A");
+        for (fill, name) in [
+            (iris(color::CANVAS), "iris-soft over canvas"),
+            (iris(color::CHROME), "iris-soft over chrome"),
+            (selected_hover, "iris-soft over hover"),
+            (dialog, "iris-soft over float"),
+            (menu, "hover over float"),
+        ] {
+            let selected = contrast(muted_for(true), fill);
+            assert!(selected >= 4.5, "selected on {name}: {selected:.2}:1");
+        }
+    }
+
+    #[test]
+    fn an_undone_change_reads_in_every_state() {
+        // SLI-96: an undone history row's text is `muted_for(selected)`, and
+        // its "Undone" tag `text-secondary` in every state, on canvas, the
+        // selected fill, and in theory the selected fill over a hovered row.
+        let selected_hover = over(color::IRIS_SOFT, color::HOVER);
+        assert_eq!(hex(selected_hover), "#3A3A4A");
+        for (selected, fill, name) in [
+            (false, color::CANVAS, "canvas"),
+            (
+                true,
+                over(color::IRIS_SOFT, color::CANVAS),
+                "iris-soft over canvas",
+            ),
+            (true, selected_hover, "iris-soft over hover"),
+        ] {
+            let text = contrast(muted_for(selected), fill);
+            assert!(text >= 4.5, "undone text on {name}: {text:.2}:1");
+            let tag = contrast(color::TEXT_SECONDARY, fill);
+            assert!(tag >= 4.5, "the tag on {name}: {tag:.2}:1");
+        }
     }
 }

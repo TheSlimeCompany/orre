@@ -2347,8 +2347,12 @@ or AI-suggested.
 - **Change history** (`GZT-0`; `change_batch`). Toolbar: "Change history", caption "6
   changes to existing transactions · newest first". Table: WHEN (96, mono date and time)
   · CHANGE (flex; a rule's text in mono) · KIND (140) · TRANSACTIONS (96, mono). An
-  undone change keeps its row: the description struck through in `text-muted`, KIND
-  replaced by "Undone 28 Oct". Imports aren't listed: each account keeps its own import
+  undone change keeps its row, every lane in `text-muted` (`text-secondary` selected), and
+  CHANGE ends with a tag 8px after the text saying when it was undone, "Undone 9 Nov" (a
+  list date: "Undone 2 Oct 25" in another year, "Undone" if the time is unknown): mono
+  10/12 `text-secondary`, 16px tall, 6px inline padding, radius `surface`, 1px
+  `border-strong`, no fill (SLI-96). Only the change's text truncates; the tag never does.
+  KIND keeps the change's kind. Imports aren't listed: each account keeps its own import
   history (D6.1 inspector), and undoing an import is there.
   - **Inspector**: the change as title, the count as display figure, "transactions
     changed · 9 Nov at 14:05". "What changed": one 24px row per transaction (merchant

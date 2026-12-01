@@ -59,6 +59,7 @@ use crate::ui::field::{self as fields, FieldRow, error_caption, search_input, te
 use crate::ui::icon::Glyph;
 use crate::ui::list::{self, Move, Reveal as _};
 use crate::ui::list_row::selection_bar;
+use crate::ui::muted_for;
 use crate::ui::segmented::Segmented;
 use crate::ui::text::TextRoleExt as _;
 
@@ -481,11 +482,7 @@ impl LinkDialog {
         let register = self.register(cx);
         let row = register.row(candidate.transaction)?;
         let chosen = self.chosen == Some(Choice::Transaction(candidate.transaction));
-        let secondary = if chosen {
-            color::TEXT_SECONDARY
-        } else {
-            color::TEXT_MUTED
-        };
+        let secondary = muted_for(chosen);
         let detail = match candidate.blocked {
             Some(Blocked::AlreadyRefunded) => "already refunded".to_owned(),
             Some(Blocked::AlreadyRepaid) => "already repaid".to_owned(),
@@ -602,11 +599,7 @@ impl LinkDialog {
                 div()
                     .flex_none()
                     .text_role(typography::CAPTION)
-                    .text_color(if chosen {
-                        color::TEXT_SECONDARY
-                    } else {
-                        color::TEXT_MUTED
-                    })
+                    .text_color(muted_for(chosen))
                     .child("owes"),
             )
             .child(

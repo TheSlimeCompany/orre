@@ -188,11 +188,13 @@ pub struct ChangeRowDescription {
     /// "9 Nov 14:05": wall-clock time.
     pub when: String,
     pub change: String,
-    /// The kind, or "Undone 28 Oct".
+    /// The kind, undone or not.
     pub kind: String,
     pub transactions: String,
-    /// Struck through.
+    /// Muted, with [`ChangeRowDescription::tag`] after the change.
     pub undone: bool,
+    /// An undone change's tag, "Undone 9 Nov"; `None` when it stands.
+    pub tag: Option<String>,
     pub selected: bool,
 }
 
@@ -335,7 +337,7 @@ fn rule_row(rules: &Rules, summary: &orre_core::rule::RuleSummary) -> RuleRowDes
         then_suffix,
         never_reached,
         matches,
-    } = RuleRowText::of(data, summary, color::TEXT);
+    } = RuleRowText::of(data, summary, color::TEXT, color::TEXT_MUTED);
     let lead = match then {
         ThenLead::Category(key) => table::category_label(data, &key),
         ThenLead::Action { word, value, .. } => format!("{word} {value}"),
@@ -426,6 +428,7 @@ fn canvas(rules: &Rules) -> CanvasDescription {
                         kind: text.kind,
                         transactions: text.transactions,
                         undone: text.undone,
+                        tag: text.tag,
                         selected: rules.selected_batch().map(|e| e.batch.id)
                             == Some(entry.batch.id),
                     }
