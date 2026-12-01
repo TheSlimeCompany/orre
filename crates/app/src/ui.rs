@@ -202,4 +202,27 @@ mod tests {
             assert!(selected >= 4.5, "selected on {name}: {selected:.2}:1");
         }
     }
+
+    #[test]
+    fn an_undone_change_reads_in_every_state() {
+        // SLI-96: an undone history row's text is `muted_for(selected)`, and
+        // its "Undone" tag `text-secondary` in every state, on canvas, the
+        // selected fill, and in theory the selected fill over a hovered row.
+        let selected_hover = over(color::IRIS_SOFT, color::HOVER);
+        assert_eq!(hex(selected_hover), "#3A3A4A");
+        for (selected, fill, name) in [
+            (false, color::CANVAS, "canvas"),
+            (
+                true,
+                over(color::IRIS_SOFT, color::CANVAS),
+                "iris-soft over canvas",
+            ),
+            (true, selected_hover, "iris-soft over hover"),
+        ] {
+            let text = contrast(muted_for(selected), fill);
+            assert!(text >= 4.5, "undone text on {name}: {text:.2}:1");
+            let tag = contrast(color::TEXT_SECONDARY, fill);
+            assert!(tag >= 4.5, "the tag on {name}: {tag:.2}:1");
+        }
+    }
 }

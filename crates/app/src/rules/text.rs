@@ -38,6 +38,15 @@ pub fn when(at: NaiveDateTime, today: NaiveDate) -> String {
     format!("{} {}", date(at.date(), today), at.format("%H:%M"))
 }
 
+/// The tag after an undone change: `Undone 9 Nov` (a list date, so `Undone
+/// 2 Oct 25` in another year), or `Undone` when the time is unknown.
+pub fn undone_tag_label(at: Option<NaiveDateTime>, today: NaiveDate) -> String {
+    match at {
+        Some(at) => format!("Undone {}", date(at.date(), today)),
+        None => "Undone".to_owned(),
+    }
+}
+
 /// `9 Nov at 14:05`.
 pub fn when_at(at: NaiveDateTime, today: NaiveDate) -> String {
     format!("{} at {}", date(at.date(), today), at.format("%H:%M"))
@@ -55,44 +64,6 @@ pub fn sentence(text: &str) -> String {
         out.push('.');
     }
     out
-}
-
-/// `parts` as [`rich`] draws them, struck through in `color`: an undone
-/// change in the history (Paper `H9N-0`).
-pub fn struck(
-    window: &gpui_kit::Window,
-    role: crate::theme::tokens::typography::TextRole,
-    color: gpui_kit::Rgba,
-    parts: Vec<Part>,
-) -> gpui_kit::StyledText {
-    let base = window.text_style().font();
-    let mut text = String::new();
-    let mut runs = Vec::with_capacity(parts.len());
-    for part in parts.into_iter().filter(|part| !part.text.is_empty()) {
-        let font = gpui_kit::Font {
-            family: if part.mono {
-                crate::theme::tokens::font::MONO.into()
-            } else {
-                role.family.into()
-            },
-            weight: part.weight.unwrap_or(role.weight),
-            ..base.clone()
-        };
-        let tone = part.color.unwrap_or(color);
-        runs.push(gpui_kit::TextRun {
-            len: part.text.len(),
-            font,
-            color: tone.into(),
-            background_color: None,
-            underline: None,
-            strikethrough: Some(gpui_kit::StrikethroughStyle {
-                thickness: crate::theme::tokens::size::HAIRLINE,
-                color: Some(tone.into()),
-            }),
-        });
-        text.push_str(&part.text);
-    }
-    gpui_kit::StyledText::new(text).with_runs(runs)
 }
 
 // When ---------------------------------------------------------------------------
@@ -657,6 +628,18 @@ fn exclusion(reason: orre_core::exclusion::ExclusionReason) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_undone_tag_says_when() {
+        let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let undone = day(2026, 12, 1).and_hms_opt(9, 30, 0);
+        assert_eq!(undone_tag_label(undone, day(2026, 12, 5)), "Undone 1 Dec");
+        assert_eq!(
+            undone_tag_label(day(2025, 12, 1).and_hms_opt(9, 30, 0), day(2026, 1, 3)),
+            "Undone 1 Dec 25"
+        );
+        assert_eq!(undone_tag_label(None, day(2026, 12, 5)), "Undone");
+    }
 
     #[test]
     fn amounts_read_as_the_row_says_them() {

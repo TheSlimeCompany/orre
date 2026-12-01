@@ -13,8 +13,9 @@
 //! - **Merchant names** (`G2O-0`): BANK TEXT · SHOWS AS (180) · LAST SEEN
 //!   (72) · MATCHES (96).
 //! - **Change history** (`GZT-0`): WHEN (96) · CHANGE · KIND (140) ·
-//!   TRANSACTIONS (96); an undone change struck through, its KIND "Undone
-//!   28 Oct".
+//!   TRANSACTIONS (96); an undone change in `text-muted` (`text-secondary`
+//!   selected) with a trailing tag in CHANGE saying when it was undone,
+//!   "Undone 9 Nov" (SLI-96).
 //! - **Categories** (composed from Merchant names' table): CATEGORY (flex:
 //!   the marker and label, a group's label 500, a subcategory indented so
 //!   its marker lines up with the group's label, a hidden one `text-muted`
@@ -1255,11 +1256,14 @@ pub struct ChangeRowText {
     /// WHEN: "9 Nov 14:05" (wall-clock time).
     pub when: String,
     pub change: Vec<Part>,
-    /// KIND: the kind, or "Undone 28 Oct".
+    /// KIND: the kind, undone or not.
     pub kind: String,
     pub transactions: String,
-    /// Undone: struck through.
+    /// Undone: muted, with [`ChangeRowText::tag`] after the change.
     pub undone: bool,
+    /// An undone change's tag: "Undone 9 Nov" ([`text::undone_tag_label`]);
+    /// `None` when the change stands.
+    pub tag: Option<String>,
 }
 
 impl ChangeRowText {
@@ -1270,20 +1274,14 @@ impl ChangeRowText {
             .get(&entry.batch.id)
             .copied()
             .map_or((None, None), |(made, undone)| (Some(made), undone));
-        let kind = if undone {
-            match undone_at {
-                Some(at) => format!("Undone {}", text::date(at.date(), today)),
-                None => "Undone".to_owned(),
-            }
-        } else {
-            text::change_kind(entry.batch.kind).to_owned()
-        };
+        let kind = text::change_kind(entry.batch.kind).to_owned();
         Self {
             when: made.map_or(String::new(), |at| text::when(at, today)),
             change: text::change_parts(entry, data),
             kind,
             transactions: entry.batch.transactions.to_string(),
             undone,
+            tag: undone.then(|| text::undone_tag_label(undone_at, today)),
         }
     }
 }
@@ -1303,10 +1301,11 @@ fn history_row(
         kind,
         transactions,
         undone,
+        tag,
     } = ChangeRowText::of(data, entry, today);
     let (when_tone, change_tone, kind_tone, count_tone) = match (selected, undone) {
         (_, true) => (
-            color::TEXT_FAINT,
+            muted_for(selected),
             muted_for(selected),
             muted_for(selected),
             muted_for(selected),
@@ -1324,20 +1323,27 @@ fn history_row(
             color::TEXT,
         ),
     };
+    // Only the change's text gives way in a narrow window: the tag, like
+    // the WHEN and the other lanes, never shrinks.
     let change = div()
         .flex()
         .flex_1()
         .min_w_0()
+        .items_center()
+        .gap(spacing::S2)
         .overflow_hidden()
         .whitespace_nowrap()
         .text_role(typography::BODY)
-        .map(|this| {
-            if undone {
-                this.child(text::struck(window, typography::BODY, change_tone, parts))
-            } else {
-                this.child(rich(window, typography::BODY, change_tone, parts))
-            }
-        });
+        .child(
+            div()
+                .flex_shrink(1.)
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(rich(window, typography::BODY, change_tone, parts)),
+        )
+        .when_some(tag, |this, tag| this.child(undone_tag(tag)));
     let select = entity.clone();
     row(format!("change-{id}"), selected)
         .on_click(move |_, _, cx| select.update(cx, |rules, cx| rules.toggle_batch(id, cx)))
@@ -1363,6 +1369,26 @@ fn history_row(
         )
         .test_support()
         .into_any_element()
+}
+
+/// The tag after an undone change's text (SLI-96), `label` from
+/// [`text::undone_tag_label`]: mono 10/12 `text-secondary` in every state,
+/// 16px tall, 6px inline padding, radius `surface`, a 1px `border-strong`
+/// outline and no fill.
+fn undone_tag(label: String) -> gpui_kit::Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(size::CONTROL_XS)
+        .px(spacing::S1_5)
+        .rounded(radius::SURFACE)
+        .border(size::HAIRLINE)
+        .border_color(color::BORDER_STRONG)
+        .whitespace_nowrap()
+        .text_role(typography::MONO_MICRO)
+        .text_color(color::TEXT_SECONDARY)
+        .child(label)
 }
 
 fn history_body(entity: &Entity<Rules>, rules: &Rules, window: &Window) -> AnyElement {
