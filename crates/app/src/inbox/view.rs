@@ -46,6 +46,7 @@ use crate::ui::keys::{Key, ViewKeys, hints};
 use crate::ui::list::{Keys, ListKeysExt as _, Move};
 use crate::ui::list_row::selection_bar;
 use crate::ui::marker::Marker;
+use crate::ui::muted_for;
 use crate::ui::text::TextRoleExt as _;
 use crate::ui::tracked::Tracked;
 
@@ -403,7 +404,7 @@ impl InboxView {
     ) -> AnyElement {
         let id = entry.id();
         let agent = key.source != ORRE_SOURCE;
-        let cells = RowCells::of(entry, palette, today, agent, window);
+        let cells = RowCells::of(entry, palette, today, agent, selected, window);
         let hovered = self.hovered == Some(id);
         let actions: AnyElement = if pending && (hovered || selected) {
             let (approve, reject) = (self.inbox.clone(), self.inbox.clone());
@@ -449,7 +450,7 @@ impl InboxView {
             div()
                 .text_right()
                 .text_role(typography::MONO_VALUE)
-                .text_color(color::TEXT_MUTED)
+                .text_color(muted_for(selected))
                 .child(decided)
                 .into_any_element()
         } else {
@@ -525,7 +526,7 @@ impl InboxView {
                 lane(DATE_LANE)
                     .justify_end()
                     .text_role(typography::MONO_VALUE)
-                    .text_color(color::TEXT_MUTED)
+                    .text_color(muted_for(selected))
                     .children(cells.date),
             )
             .child(
@@ -717,11 +718,11 @@ fn group_header(name: &str, shown: usize, lanes: &Lanes) -> impl IntoElement {
         .child(lane(action_lane()))
 }
 
-/// Words in a lane, in `text-muted`.
-fn muted(words: impl Into<SharedString>) -> AnyElement {
+/// Words in a lane, in `text-muted` (a step up on a `selected` row).
+fn muted(words: impl Into<SharedString>, selected: bool) -> AnyElement {
     div()
         .text_role(typography::BODY)
-        .text_color(color::TEXT_MUTED)
+        .text_color(muted_for(selected))
         .child(words.into())
         .into_any_element()
 }
@@ -737,7 +738,7 @@ pub(super) fn now_words(now: &Now) -> String {
 
 /// A category now: its marker and label (`text-secondary`, or `text` when
 /// `lifted`), the dashed marker and "Uncategorised", or "Split".
-fn category_cell(now: &Now, palette: &Palette, lifted: bool) -> Vec<AnyElement> {
+fn category_cell(now: &Now, palette: &Palette, lifted: bool, selected: bool) -> Vec<AnyElement> {
     let words = now_words(now);
     match now {
         Now::Category { category, .. } => vec![
@@ -752,8 +753,11 @@ fn category_cell(now: &Now, palette: &Palette, lifted: bool) -> Vec<AnyElement> 
                 .child(words)
                 .into_any_element(),
         ],
-        Now::Uncategorised => vec![Marker::None.render().into_any_element(), muted(words)],
-        Now::Split => vec![muted(words)],
+        Now::Uncategorised => vec![
+            Marker::None.render().into_any_element(),
+            muted(words, selected),
+        ],
+        Now::Split => vec![muted(words, selected)],
     }
 }
 
@@ -776,8 +780,8 @@ pub(super) fn category_now_words(now: &CategoryNow) -> String {
 
 fn category_now_cell(now: &CategoryNow, palette: &Palette) -> Vec<AnyElement> {
     match category_now(now) {
-        Some(now) => category_cell(&now, palette, false),
-        None => vec![muted(category_now_words(now))],
+        Some(now) => category_cell(&now, palette, false, false),
+        None => vec![muted(category_now_words(now), false)],
     }
 }
 
@@ -818,7 +822,7 @@ fn stays(words: String, icon: bool) -> Vec<AnyElement> {
                 .into_any_element(),
         );
     }
-    cell.push(muted(words));
+    cell.push(muted(words, false));
     cell
 }
 
@@ -833,7 +837,7 @@ fn stays_as(words: String, glyph: Option<Glyph>) -> Vec<AnyElement> {
                 .into_any_element(),
         );
     }
-    cell.push(muted(words));
+    cell.push(muted(words, false));
     cell
 }
 
@@ -909,7 +913,7 @@ pub(super) struct RowText<'a> {
 }
 
 impl<'a> RowText<'a> {
-    pub(super) fn of(entry: &'a Entry, today: NaiveDate) -> Self {
+    pub(super) fn of(entry: &'a Entry, today: NaiveDate, muted: Rgba) -> Self {
         let preview = entry.preview.as_ref();
         let pending = entry.suggestion.status == SuggestionStatus::Pending;
         match (&entry.suggestion.payload, &entry.subject) {
@@ -952,7 +956,7 @@ impl<'a> RowText<'a> {
                                     if mono {
                                         Part::mono(run).color(color::TEXT_STRONG)
                                     } else {
-                                        Part::text(run).color(color::TEXT_MUTED)
+                                        Part::text(run).color(muted)
                                     }
                                 }),
                         )
@@ -998,7 +1002,7 @@ impl<'a> RowText<'a> {
                 Self {
                     item: ItemText::Rich(vec![
                         Part::text(name(outflow)),
-                        Part::text(" → ").color(color::TEXT_MUTED),
+                        Part::text(" → ").color(muted),
                         Part::text(name(inflow)),
                     ]),
                     now: if pending {
@@ -1031,7 +1035,7 @@ impl<'a> RowText<'a> {
                                     plain(row.name(), NAME_SHOWN)
                                 }),
                         ),
-                        Part::text(back).color(color::TEXT_MUTED),
+                        Part::text(back).color(muted),
                     ]),
                     now: if pending {
                         NowText::Muted("Income".to_owned())
@@ -1106,6 +1110,7 @@ impl RowCells {
         palette: &Palette,
         today: NaiveDate,
         agent: bool,
+        selected: bool,
         window: &Window,
     ) -> Self {
         let RowText {
@@ -1114,22 +1119,22 @@ impl RowCells {
             suggested: label,
             date,
             amount,
-        } = RowText::of(entry, today);
+        } = RowText::of(entry, today, muted_for(selected));
         Self {
             item: match item {
                 ItemText::Rich(parts) => {
                     rich(window, typography::BODY, color::TEXT, parts).into_any_element()
                 }
                 ItemText::Plain(words) => div().child(words).into_any_element(),
-                ItemText::Muted(words) => muted(words),
+                ItemText::Muted(words) => muted(words, selected),
             },
             now: match now {
                 NowText::Empty => Vec::new(),
-                NowText::Muted(words) => vec![muted(words)],
+                NowText::Muted(words) => vec![muted(words, selected)],
                 NowText::Rich(parts) => vec![
-                    rich(window, typography::BODY, color::TEXT_MUTED, parts).into_any_element(),
+                    rich(window, typography::BODY, muted_for(selected), parts).into_any_element(),
                 ],
-                NowText::Category(now) => category_cell(now, palette, false),
+                NowText::Category(now) => category_cell(now, palette, false, selected),
             },
             suggested: label.map_or_else(Vec::new, |label| suggested(label, agent)),
             date: date.map(|date| div().child(date).into_any_element()),
@@ -1300,7 +1305,7 @@ fn open_line(
                 .child(name)
                 .into_any_element(),
         ],
-        None => category_cell(&line.transaction.now, palette, kept),
+        None => category_cell(&line.transaction.now, palette, kept, false),
     };
     let after = after_cell(&line.after, names, agent);
     open_row()
@@ -1389,7 +1394,7 @@ fn merchant_line(
     };
     let after = match &line.after {
         Some(after) => after_cell(after, false, agent),
-        None => vec![muted(SEVERAL)],
+        None => vec![muted(SEVERAL, false)],
     };
     open_row()
         .child(merchant)

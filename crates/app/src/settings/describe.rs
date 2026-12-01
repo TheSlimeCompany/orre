@@ -350,7 +350,10 @@ impl SettingsView {
     fn describe_backup(&self, row: &BackupRow) -> BackupDescription {
         BackupDescription {
             taken: backups::taken(row, self.clock.today),
-            reason: joined(&backups::reason(&row.detail)),
+            reason: joined(&backups::reason(
+                &row.detail,
+                crate::theme::tokens::color::TEXT_MUTED,
+            )),
             transactions: row
                 .contents
                 .map_or_else(|| "—".to_owned(), |contents| count(contents.transactions)),

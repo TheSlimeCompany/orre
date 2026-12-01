@@ -220,7 +220,7 @@ fn row(entry: &Entry, today: chrono::NaiveDate, selected: bool, marked: bool) ->
         suggested,
         date,
         amount,
-    } = RowText::of(entry, today);
+    } = RowText::of(entry, today, crate::ui::muted_for(selected));
     let pending = entry.suggestion.status == SuggestionStatus::Pending;
     RowDescription {
         label: match item {

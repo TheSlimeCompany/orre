@@ -25,10 +25,10 @@ use gpui_kit::{
 use crate::theme::focus::{FocusRingExt as _, FocusRingPlacement};
 use crate::theme::tokens::typography::TextRole;
 use crate::theme::tokens::{color, radius, size, spacing, typography, weight};
-use crate::ui::PreviewState;
 use crate::ui::icon::Glyph;
 use crate::ui::marker::Marker;
 use crate::ui::text::TextRoleExt as _;
+use crate::ui::{PreviewState, muted_for};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -340,6 +340,8 @@ struct RowColors {
     fill: Option<Rgba>,
     label: Rgba,
     icon: Rgba,
+    /// The label's suffix and tail, and a `Muted` trailing value.
+    muted: Rgba,
     /// Whether label and icon brighten to `text` under the pointer.
     follows_hover: bool,
 }
@@ -355,6 +357,7 @@ impl RowColors {
                 fill: None,
                 label: color::WHITE,
                 icon: color::TEXT,
+                muted: muted_for(true),
                 follows_hover: false,
             }
         } else if lifted {
@@ -362,6 +365,7 @@ impl RowColors {
                 fill: Some(color::HOVER),
                 label: color::TEXT,
                 icon: color::TEXT,
+                muted: muted_for(false),
                 follows_hover: false,
             }
         } else {
@@ -369,14 +373,15 @@ impl RowColors {
                 fill: None,
                 label: color::TEXT_SECONDARY,
                 icon: color::TEXT_MUTED,
+                muted: muted_for(false),
                 follows_hover: true,
             }
         }
     }
 }
 
-/// The label, with its suffix (if any) at regular weight in `text-muted`.
-fn label_text(label: &SharedString, suffix: Option<&SharedString>) -> StyledText {
+/// The label, with its suffix (if any) at regular weight in `muted`.
+fn label_text(label: &SharedString, suffix: Option<&SharedString>, muted: Rgba) -> StyledText {
     let Some(suffix) = suffix else {
         return StyledText::new(label.clone());
     };
@@ -385,7 +390,7 @@ fn label_text(label: &SharedString, suffix: Option<&SharedString>) -> StyledText
     StyledText::new(text).with_highlights([(
         range,
         HighlightStyle {
-            color: Some(color::TEXT_MUTED.into()),
+            color: Some(muted.into()),
             font_weight: Some(weight::REGULAR),
             ..HighlightStyle::default()
         },
@@ -455,7 +460,11 @@ impl RenderOnce for ListRow {
                             .text_role(LABEL)
                             .text_color(colors.label)
                             .map(brighten(colors.follows_hover))
-                            .child(label_text(&self.label, self.label_suffix.as_ref())),
+                            .child(label_text(
+                                &self.label,
+                                self.label_suffix.as_ref(),
+                                colors.muted,
+                            )),
                     )
                     .when_some(self.label_tail, |this, tail| {
                         // A space before it, as `label_text` sets a suffix.
@@ -465,7 +474,7 @@ impl RenderOnce for ListRow {
                                 .whitespace_nowrap()
                                 .text_role(LABEL)
                                 .font_weight(weight::REGULAR)
-                                .text_color(color::TEXT_MUTED)
+                                .text_color(colors.muted)
                                 .child(SharedString::from(format!("\u{a0}{tail}"))),
                         )
                     }),
@@ -491,7 +500,7 @@ impl RenderOnce for ListRow {
             .when_some(self.trailing, |this, value| {
                 // A selected row lifts its balance a step, as its label.
                 let tone = match self.trailing_tone {
-                    TrailingTone::Muted if self.selected => color::TEXT_SECONDARY,
+                    TrailingTone::Muted => colors.muted,
                     tone => tone.color(),
                 };
                 this.child(
@@ -563,6 +572,12 @@ mod tests {
 
         let selected = RowColors::new(true, false);
         assert_eq!((selected.label, selected.icon), (color::WHITE, color::TEXT));
+        // Suffix, tail and a muted balance lift a step (SLI-91).
+        assert_eq!(selected.muted, muted_for(true));
+        assert_eq!(
+            (rest.muted, hovered.muted),
+            (muted_for(false), muted_for(false))
+        );
         assert!(!selected.follows_hover, "a selected row doesn't react");
         assert_eq!(
             RowColors::new(true, true),

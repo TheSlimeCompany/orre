@@ -335,7 +335,7 @@ fn rule_row(rules: &Rules, summary: &orre_core::rule::RuleSummary) -> RuleRowDes
         then_suffix,
         never_reached,
         matches,
-    } = RuleRowText::of(data, summary, color::TEXT);
+    } = RuleRowText::of(data, summary, color::TEXT, color::TEXT_MUTED);
     let lead = match then {
         ThenLead::Category(key) => table::category_label(data, &key),
         ThenLead::Action { word, value, .. } => format!("{word} {value}"),

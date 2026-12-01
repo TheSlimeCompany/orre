@@ -45,6 +45,7 @@ use crate::ui::icon::Glyph;
 use crate::ui::keys;
 use crate::ui::list_row::selection_bar;
 use crate::ui::marker::Marker;
+use crate::ui::muted_for;
 use crate::ui::text::TextRoleExt as _;
 use crate::ui::toggle::Toggle;
 use crate::ui::tracked::Tracked;
@@ -508,14 +509,19 @@ pub const ANY_ACCOUNT: &str = "Any account";
 pub const NEVER_REACHED: &str = "Never reached";
 
 impl RuleRowText {
-    pub fn of(data: &RulesData, summary: &RuleSummary, pattern: gpui_kit::Rgba) -> Self {
+    pub fn of(
+        data: &RulesData,
+        summary: &RuleSummary,
+        pattern: gpui_kit::Rgba,
+        muted: gpui_kit::Rgba,
+    ) -> Self {
         let rule = summary.rule.definition();
         let currency = data.currency(rule.account_id().map(orre_core::id::AccountId::new));
         let (then, suffixes) = text::then(rule, data);
         let never_reached = summary.never_reached();
         Self {
             number: data.position(summary.rule.id()).unwrap_or(0) + 1,
-            when: text::when_parts(rule, currency, pattern, color::TEXT_MUTED),
+            when: text::when_parts(rule, currency, pattern, muted),
             account: rule
                 .account_id()
                 .and_then(|id| data.account(orre_core::id::AccountId::new(id)))
@@ -576,6 +582,7 @@ fn rule_row(
     let rule = summary.rule.definition();
     let id = summary.rule.id();
     let selected = selected == Some(id);
+    let muted = muted_for(selected);
     let (strong, pattern, secondary, faint) = if selected {
         (
             color::WHITE,
@@ -599,7 +606,7 @@ fn rule_row(
         then_suffix: suffix,
         never_reached,
         matches,
-    } = RuleRowText::of(data, summary, pattern);
+    } = RuleRowText::of(data, summary, pattern, muted);
     let position = number - 1;
     let when = rich(window, typography::BODY, color::TEXT_SECONDARY, when);
     let account = match account {
@@ -629,7 +636,7 @@ fn rule_row(
                 then_color,
                 vec![
                     Part::text(category_label(data, &key)),
-                    Part::text(suffix).color(color::TEXT_MUTED),
+                    Part::text(suffix).color(muted),
                 ],
             )),
         ThenLead::Action { kind, word, value } => div()
@@ -655,9 +662,9 @@ fn rule_row(
                 typography::BODY,
                 then_color,
                 vec![
-                    Part::text(format!("{word} ")).color(color::TEXT_MUTED),
+                    Part::text(format!("{word} ")).color(muted),
                     Part::text(value),
-                    Part::text(suffix).color(color::TEXT_MUTED),
+                    Part::text(suffix).color(muted),
                 ],
             )),
     };
@@ -676,7 +683,7 @@ fn rule_row(
             .child(
                 div()
                     .text_role(typography::MONO_AMOUNT)
-                    .text_color(color::TEXT_MUTED)
+                    .text_color(muted)
                     .child(matches),
             )
     } else {
@@ -1300,9 +1307,9 @@ fn history_row(
     let (when_tone, change_tone, kind_tone, count_tone) = match (selected, undone) {
         (_, true) => (
             color::TEXT_FAINT,
-            color::TEXT_MUTED,
-            color::TEXT_MUTED,
-            color::TEXT_MUTED,
+            muted_for(selected),
+            muted_for(selected),
+            muted_for(selected),
         ),
         (true, false) => (
             color::TEXT_SECONDARY,
@@ -1461,7 +1468,7 @@ fn category_row(
                 div()
                     .flex_none()
                     .text_role(typography::CAPTION)
-                    .text_color(color::TEXT_MUTED)
+                    .text_color(muted_for(selected))
                     .child(HIDDEN),
             )
         });

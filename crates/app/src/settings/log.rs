@@ -36,6 +36,7 @@ use crate::theme::tokens::{color, radius, size, spacing, typography, weight};
 use crate::ui::icon::Glyph;
 use crate::ui::list::{ListKeysExt as _, Move};
 use crate::ui::menu::{MenuGroup, MenuOption, Select};
+use crate::ui::muted_for;
 use crate::ui::text::TextRoleExt as _;
 
 use super::clients::level_label;
@@ -424,6 +425,11 @@ impl SettingsView {
         let id = call.id;
         let kind = kind(row);
         let (words, tone) = purpose(call);
+        let tone = if tone == color::TEXT_MUTED {
+            muted_for(selected)
+        } else {
+            tone
+        };
         let purpose: AnyElement = div().text_color(tone).child(words).into_any_element();
         selectable_row(format!("call-{id}"), selected)
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -440,7 +446,7 @@ impl SettingsView {
                 cell(Some(size::COLUMN_ACCOUNT))
                     .text_role(typography::MONO_AMOUNT)
                     .text_color(if refused {
-                        color::TEXT_MUTED
+                        muted_for(selected)
                     } else {
                         color::TEXT
                     })
@@ -465,7 +471,7 @@ impl SettingsView {
                             .text_ellipsis()
                             .text_role(typography::MONO_VALUE)
                             .text_color(if refused {
-                                color::TEXT_MUTED
+                                muted_for(selected)
                             } else {
                                 color::TEXT
                             })
@@ -482,7 +488,7 @@ impl SettingsView {
                     .justify_end()
                     .text_role(typography::MONO_AMOUNT)
                     .text_color(if refused {
-                        color::TEXT_MUTED
+                        muted_for(selected)
                     } else {
                         color::TEXT
                     })

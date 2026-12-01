@@ -26,7 +26,7 @@
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Rgba,
     StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 use orre_core::backup::Reason;
@@ -36,6 +36,7 @@ use orre_core::db::SchemaVersion;
 use crate::theme::tokens::{color, size, spacing, typography};
 use crate::ui::button::{Button, ButtonVariant};
 use crate::ui::list::{ListKeysExt as _, Move};
+use crate::ui::muted_for;
 use crate::ui::text::TextRoleExt as _;
 use gpui_kit::component::Disableable as _;
 
@@ -59,7 +60,7 @@ pub fn taken(row: &BackupRow, today: chrono::NaiveDate) -> String {
 }
 
 /// Why a backup was taken, as runs: "Before importing `monzo.csv`".
-pub fn reason(detail: &Detail) -> Vec<table::Run> {
+pub fn reason(detail: &Detail, muted: Rgba) -> Vec<table::Run> {
     match detail {
         Detail::Import { file: Some(file) } => vec![plain("Before importing "), mono(file.clone())],
         Detail::Import { file: None } => vec![plain("Before an import")],
@@ -69,7 +70,7 @@ pub fn reason(detail: &Detail) -> Vec<table::Run> {
             to: Some(to),
         } if from != to => vec![
             plain("Before updating Orre"),
-            plain(format!(" · schema {from} → {to}")).color(color::TEXT_MUTED),
+            plain(format!(" · schema {from} → {to}")).color(muted),
         ],
         Detail::Migration { .. } => vec![plain("Before updating Orre")],
         Detail::Restore => vec![plain("Before restoring a backup")],
@@ -342,7 +343,11 @@ impl SettingsView {
                 .text_color(color::TEXT_SECONDARY)
                 .child(taken(row, self.clock.today)),
         )
-        .child(cell(None).child(rich(typography::BODY, color::TEXT, reason(&row.detail))))
+        .child(cell(None).child(rich(
+            typography::BODY,
+            color::TEXT,
+            reason(&row.detail, muted_for(selected)),
+        )))
         .child(
             cell(Some(size::COLUMN_AMOUNT))
                 .justify_end()
@@ -600,26 +605,35 @@ mod tests {
     #[test]
     fn reasons_name_what_they_can() {
         assert!(
-            text(reason(&Detail::Import {
-                file: Some("monzo-november.csv".into())
-            }))
+            text(reason(
+                &Detail::Import {
+                    file: Some("monzo-november.csv".into())
+                },
+                color::TEXT_MUTED
+            ))
             .contains("monzo-november.csv")
         );
         assert!(
-            text(reason(&Detail::Migration {
-                from: Some(6),
-                to: Some(7)
-            }))
+            text(reason(
+                &Detail::Migration {
+                    from: Some(6),
+                    to: Some(7)
+                },
+                color::TEXT_MUTED
+            ))
             .contains("schema 6 → 7")
         );
         assert!(
-            !text(reason(&Detail::Migration {
-                from: Some(7),
-                to: Some(7)
-            }))
+            !text(reason(
+                &Detail::Migration {
+                    from: Some(7),
+                    to: Some(7)
+                },
+                color::TEXT_MUTED
+            ))
             .contains("schema")
         );
-        assert!(text(reason(&Detail::Manual)).contains("Backed up by you"));
+        assert!(text(reason(&Detail::Manual, color::TEXT_MUTED)).contains("Backed up by you"));
     }
 
     /// The lines a restore adds on the backup it took first, as drawn and

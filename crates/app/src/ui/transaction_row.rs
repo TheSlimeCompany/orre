@@ -38,12 +38,12 @@ use gpui_kit::base::TestSupportExt as _;
 
 use crate::theme::focus::{FocusRingExt as _, FocusRingPlacement};
 use crate::theme::tokens::{color, motion, radius, shadow, size, spacing, typography};
-use crate::ui::PreviewState;
 use crate::ui::icon::Glyph;
 use crate::ui::list_row::selection_bar;
 use crate::ui::marker::Marker;
 use crate::ui::text::TextRoleExt as _;
 use crate::ui::tracked::Tracked;
+use crate::ui::{PreviewState, muted_for};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type SortHandler = Rc<dyn Fn(TransactionColumn, SortedBy, &mut Window, &mut App)>;
@@ -609,11 +609,7 @@ impl RowColors {
     /// colour keeps its meaning in every state.
     fn new(category: &CategoryCell, selected: bool) -> Self {
         if category.is_excluded() {
-            let muted = if selected {
-                color::TEXT_SECONDARY
-            } else {
-                color::TEXT_MUTED
-            };
+            let muted = muted_for(selected);
             return Self {
                 merchant: muted,
                 category: muted,
@@ -827,13 +823,11 @@ impl TransactionRow {
                 .text_color(text)
         };
         let suffix = self.category.1.clone();
+        let muted = muted_for(self.selected);
         let label = |name: SharedString| {
             label(name).when_some(suffix.clone(), |this, suffix| {
-                this.flex().child(
-                    div()
-                        .text_color(color::TEXT_MUTED)
-                        .child(format!("\u{a0}· {suffix}")),
-                )
+                this.flex()
+                    .child(div().text_color(muted).child(format!("\u{a0}· {suffix}")))
             })
         };
         let cell = div().flex().items_center().gap(spacing::S2).min_w_0();
@@ -981,7 +975,7 @@ impl RenderOnce for TransactionRow {
                             div()
                                 .whitespace_nowrap()
                                 .text_role(typography::MONO_MICRO)
-                                .text_color(color::TEXT_MUTED)
+                                .text_color(muted_for(self.selected))
                                 .child(original),
                         )
                     }),
@@ -1005,7 +999,7 @@ impl RenderOnce for TransactionRow {
                 self.date.clone().map(|date| {
                     truncating(date)
                         .text_role(typography::MONO_VALUE)
-                        .text_color(color::TEXT_MUTED)
+                        .text_color(muted_for(self.selected))
                         .into_any_element()
                 }),
                 merchant,

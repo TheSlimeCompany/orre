@@ -30,6 +30,7 @@ use crate::ui::field::{FieldRow, error_caption, text_input};
 use crate::ui::icon::Glyph;
 use crate::ui::inspector::{caption, header, section, section_title_row};
 use crate::ui::list_row::selection_bar;
+use crate::ui::muted_for;
 use crate::ui::text::TextRoleExt as _;
 use crate::ui::tracked::Tracked;
 
@@ -346,12 +347,17 @@ fn person_row(
         .child(
             lane(size::COLUMN_ACCOUNT)
                 .text_color(lift(color::TEXT_MUTED))
-                .child(rich(window, typography::BODY, color::TEXT_MUTED, costs)),
+                .child(rich(
+                    window,
+                    typography::BODY,
+                    lift(color::TEXT_MUTED),
+                    costs,
+                )),
         )
         .child(
             lane(date_lane())
                 .text_role(typography::MONO_VALUE)
-                .text_color(color::TEXT_MUTED)
+                .text_color(muted_for(selected))
                 .child(last_paid),
         )
         .child(
