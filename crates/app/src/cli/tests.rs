@@ -487,12 +487,8 @@ fn flagged_rows_need_yes() {
         out.contains("as batch 1: 4 transactions, 0 balances, 9 flags."),
         "{out}"
     );
-    assert_eq!(
-        import::batch_flags(&scratch.open(), BatchId::new(1))
-            .unwrap()
-            .len(),
-        9
-    );
+    let head = import::batch_flags_head(&scratch.open(), BatchId::new(1), usize::MAX).unwrap();
+    assert_eq!((head.total(), head.shown().len()), (9, 9));
 }
 
 #[test]

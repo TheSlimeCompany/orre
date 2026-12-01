@@ -496,7 +496,9 @@ fn edge_cases_record_every_flag_and_dedupe_rows_without_a_fitid() {
 
     let summary = scratch.import_batch(account, "edge-cases.ofx", read_ofx("edge-cases.ofx"));
     assert_eq!((summary.transactions, summary.flags), (4, 9));
-    let flags = import::batch_flags(&scratch.db, summary.batch).unwrap();
+    let head = import::batch_flags_head(&scratch.db, summary.batch, usize::MAX).unwrap();
+    assert_eq!(head.total(), 9);
+    let flags = head.shown().to_vec();
     let entries: Vec<_> = flags
         .iter()
         .map(|flag| match flag.location {

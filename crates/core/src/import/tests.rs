@@ -388,7 +388,8 @@ fn source_ids_come_first_and_never_match_by_fingerprint() {
         ),
         (3, 1, 1)
     );
-    let flags = batch_flags(&fixture.db, summary.batch).unwrap();
+    let head = batch_flags_head(&fixture.db, summary.batch, usize::MAX).unwrap();
+    let flags = head.shown();
     assert_eq!(
         flags
             .iter()
@@ -478,12 +479,15 @@ fn unreadable_rows_need_confirmation_and_are_recorded() {
     };
     assert_eq!((summary.transactions, summary.flags), (2, 1));
     assert_eq!(
-        batch_flags(&fixture.db, summary.batch).unwrap(),
-        [RecordedFlag {
-            location: SourceLocation::Line(3),
-            kind: FlagKind::Unreadable,
-            detail: "the amount is missing".into(),
-        }]
+        batch_flags_head(&fixture.db, summary.batch, usize::MAX).unwrap(),
+        FlagHead::new(
+            vec![RecordedFlag {
+                location: SourceLocation::Line(3),
+                kind: FlagKind::Unreadable,
+                detail: "the amount is missing".into(),
+            }],
+            1
+        )
     );
 }
 
@@ -709,7 +713,10 @@ fn rows_in_a_locked_period_stay_out() {
     let summary = fixture.import_batch(account, file());
     assert_eq!((summary.transactions, summary.flags), (1, 1));
     assert_eq!(
-        batch_flags(&fixture.db, summary.batch).unwrap()[0].kind,
+        batch_flags_head(&fixture.db, summary.batch, usize::MAX)
+            .unwrap()
+            .shown()[0]
+            .kind,
         FlagKind::Locked
     );
 
@@ -855,14 +862,34 @@ fn a_running_balance_mismatch_is_flagged_not_committed_silently() {
         panic!("expected a batch");
     };
     assert_eq!((summary.transactions, summary.flags), (2, 1));
+    // The row was imported, so it isn't among the rows left out; its flag
+    // is stored with the batch all the same.
     assert_eq!(
-        batch_flags(&fixture.db, summary.batch).unwrap(),
-        [RecordedFlag {
+        batch_flags_head(&fixture.db, summary.batch, usize::MAX).unwrap(),
+        FlagHead::default()
+    );
+    let stored = fixture
+        .db
+        .conn()
+        .query_row(
+            "SELECT location_kind, location, kind, detail FROM import_flag WHERE batch_id = ?1",
+            [summary.batch],
+            recorded_flag,
+        )
+        .unwrap();
+    assert_eq!(
+        stored,
+        RecordedFlag {
             location: SourceLocation::Line(3),
             kind: FlagKind::RunningBalance,
             detail: "the running balance is 90.00 GBP, but the rows before it give 92.50 GBP"
                 .into(),
-        }]
+        }
+    );
+    assert_eq!(
+        fixture.count("SELECT COUNT(*) FROM import_flag"),
+        1,
+        "the running balance's flag is the only one"
     );
 }
 

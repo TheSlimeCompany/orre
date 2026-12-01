@@ -63,9 +63,10 @@ fn rows_in_a_locked_period_stay_out() {
 
     let summary = scratch.import_batch(account, "edge-cases.ofx", read_ofx("edge-cases.ofx"));
     assert_eq!((summary.transactions, summary.flags), (2, 11));
-    let locked = import::batch_flags(&scratch.db, summary.batch)
+    let locked = import::batch_flags_head(&scratch.db, summary.batch, usize::MAX)
         .unwrap()
-        .into_iter()
+        .shown()
+        .iter()
         .filter(|flag| flag.kind == import::FlagKind::Locked)
         .count();
     assert_eq!(locked, 2);
@@ -188,10 +189,17 @@ fn undo_removes_balances_and_flags_and_a_reimport_restores_them() {
     assert_eq!(undone, preview);
     assert_eq!(scratch.stored(current).len(), 7);
     assert_eq!(scratch.balances(current).len(), 1);
-    assert!(
-        import::batch_flags(&scratch.db, next.batch)
-            .unwrap()
-            .is_empty()
+    assert_eq!(
+        import::batch_flags_head(&scratch.db, next.batch, usize::MAX).unwrap(),
+        import::FlagHead::default()
+    );
+    // A running balance's flag, which the head leaves out, goes too.
+    assert_eq!(
+        scratch.count(&format!(
+            "SELECT COUNT(*) FROM import_flag WHERE batch_id = {}",
+            next.batch.get()
+        )),
+        0
     );
     let batches = import::batches(&scratch.db, current).unwrap();
     assert_eq!(

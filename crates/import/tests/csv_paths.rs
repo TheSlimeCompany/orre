@@ -224,7 +224,9 @@ fn signed_amounts_commit_every_readable_row_and_record_the_rest() {
 
     // Each flagged row is recorded at its line with core's reason, never
     // its text.
-    let flags = import::batch_flags(&scratch.db, summary.batch).unwrap();
+    let head = import::batch_flags_head(&scratch.db, summary.batch, usize::MAX).unwrap();
+    assert_eq!(head.total(), 3);
+    let flags = head.shown().to_vec();
     let recorded: Vec<_> = flags.iter().map(|f| (f.location, f.kind)).collect();
     assert_eq!(
         recorded,
@@ -540,12 +542,14 @@ fn semicolon_decimal_comma_imports_into_a_euro_account() {
             ),
         ]
     );
-    let flags = import::batch_flags(
+    let head = import::batch_flags_head(
         &scratch.db,
         import::batches(&scratch.db, euros).unwrap()[0].id,
+        usize::MAX,
     )
     .unwrap();
-    assert_eq!(flags.len(), 1);
+    assert_eq!(head.total(), 1);
+    let flags = head.shown();
     assert_eq!(
         flags[0].detail,
         "the amount is in USD, but the statement is in EUR"
@@ -807,13 +811,33 @@ fn a_headerless_export_with_a_wrong_running_balance() {
         (summary.transactions, summary.balances, summary.flags),
         (4, 1, 1)
     );
-    let flags = import::batch_flags(&scratch.db, summary.batch).unwrap();
-    assert_eq!(flags.len(), 1);
-    assert_eq!(flags[0].location, SourceLocation::Line(5));
-    assert_eq!(flags[0].kind, FlagKind::RunningBalance);
+    // The row was imported, so it isn't among the rows left out; its
+    // flag is stored with the batch all the same.
     assert_eq!(
-        flags[0].detail,
-        "the running balance is 470.00 GBP, but the rows before it give 477.50 GBP"
+        import::batch_flags_head(&scratch.db, summary.batch, usize::MAX).unwrap(),
+        import::FlagHead::default()
+    );
+    let reader = scratch.reader();
+    let mut statement = reader
+        .prepare(
+            "SELECT location_kind, location, kind, detail FROM import_flag WHERE batch_id = ?1",
+        )
+        .unwrap();
+    let stored: Vec<(String, i64, String, String)> = statement
+        .query_map([summary.batch.get()], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        stored,
+        [(
+            "line".to_owned(),
+            5,
+            FlagKind::RunningBalance.as_str().to_owned(),
+            "the running balance is 470.00 GBP, but the rows before it give 477.50 GBP".to_owned(),
+        )]
     );
 
     let stored: Vec<_> = scratch
@@ -915,8 +939,8 @@ fn ids_repeated_in_the_file_and_a_row_over_two_lines() {
 
     let summary = scratch.import_batch(account, "repeated-ids-us.csv", read());
     assert_eq!((summary.transactions, summary.flags), (5, 2));
-    let flags = import::batch_flags(&scratch.db, summary.batch).unwrap();
-    let recorded: Vec<_> = flags.iter().map(|f| (f.location, f.kind)).collect();
+    let head = import::batch_flags_head(&scratch.db, summary.batch, usize::MAX).unwrap();
+    let recorded: Vec<_> = head.shown().iter().map(|f| (f.location, f.kind)).collect();
     assert_eq!(
         recorded,
         [
