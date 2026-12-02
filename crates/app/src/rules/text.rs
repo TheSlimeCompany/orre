@@ -388,6 +388,15 @@ pub fn pattern_error(error: &PatternError) -> String {
         PatternError::TooLong { max } => {
             format!("The text is longer than {max} characters.")
         }
+        PatternError::ControlCharacter => {
+            "The pattern can't include a control character.".to_owned()
+        }
+        PatternError::BidiCharacter => {
+            "The pattern can't include bidirectional formatting characters.".to_owned()
+        }
+        PatternError::InvisibleCharacter => {
+            "The pattern can't include invisible formatting characters.".to_owned()
+        }
         PatternError::RegexTooBig => {
             "This pattern is too complex: simplify it or use fewer repeats.".to_owned()
         }

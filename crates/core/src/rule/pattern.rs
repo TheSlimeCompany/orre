@@ -55,6 +55,22 @@ pub enum PatternError {
         max: usize,
     },
 
+    /// The pattern contains a Unicode control character (general category Cc).
+    #[error("the pattern contains a control character")]
+    ControlCharacter,
+
+    /// The pattern contains a bidirectional formatting or isolate character
+    /// (U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069).
+    #[error("the pattern contains a bidirectional formatting character")]
+    BidiCharacter,
+
+    /// The pattern contains an invisible formatting character (a line or
+    /// paragraph separator, a soft hyphen, a zero-width space, a BOM, a
+    /// word joiner or similar, or a Unicode tag). Zero-width joiners and
+    /// non-joiners are not this.
+    #[error("the pattern contains an invisible formatting character")]
+    InvisibleCharacter,
+
     /// A `regex` pattern doesn't parse. `reason` is the parser's short
     /// description of the fault (`unclosed group`), without the pattern.
     #[error("the pattern isn't a valid regular expression: {reason}")]
@@ -78,6 +94,9 @@ impl Pattern {
             return Err(PatternError::TooLong {
                 max: MAX_PATTERN_LEN,
             });
+        }
+        if let Some(error) = forbidden_character(text) {
+            return Err(error);
         }
         let regex = match kind {
             MatchKind::Regex => Some(compile(text)?),
@@ -134,6 +153,39 @@ fn syntax_reason(message: &str) -> String {
         .find_map(|line| line.trim().strip_prefix("error: "))
         .unwrap_or("it doesn't parse")
         .to_owned()
+}
+
+/// A Unicode Cc control, a bidi formatting / isolate character, or an
+/// invisible formatting character, if `text` contains one. The first such
+/// character wins. Zero-width joiners (U+200D) and non-joiners (U+200C)
+/// are allowed; this is not a general Unicode filter.
+fn forbidden_character(text: &str) -> Option<PatternError> {
+    for c in text.chars() {
+        let n = c as u32;
+        if n <= 0x1F || (0x7F..=0x9F).contains(&n) {
+            return Some(PatternError::ControlCharacter);
+        }
+        if matches!(
+            n,
+            0x061C | 0x200E | 0x200F | 0x202A..=0x202E | 0x2066..=0x2069
+        ) {
+            return Some(PatternError::BidiCharacter);
+        }
+        if matches!(
+            n,
+            0x00AD
+                | 0x200B
+                | 0x2028
+                | 0x2029
+                | 0x2060..=0x2064
+                | 0x206A..=0x206F
+                | 0xFEFF
+                | 0xE0000..=0xE007F
+        ) {
+            return Some(PatternError::InvisibleCharacter);
+        }
+    }
+    None
 }
 
 impl PartialEq for Pattern {
@@ -253,5 +305,75 @@ mod tests {
     fn debug_hides_the_text() {
         let pattern = Pattern::new(MatchKind::Regex, "SECRET").unwrap();
         assert_eq!(format!("{pattern:?}"), "Pattern { kind: Regex, len: 6 }");
+    }
+
+    #[test]
+    fn control_characters_are_refused_for_every_kind() {
+        for kind in MatchKind::ALL {
+            for text in ["\u{0007}", "hello\tworld", "x\u{009F}"] {
+                assert_eq!(
+                    Pattern::new(*kind, text),
+                    Err(PatternError::ControlCharacter),
+                    "{kind:?} {text:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn bidi_characters_are_refused_for_every_kind() {
+        for kind in MatchKind::ALL {
+            for text in ["\u{202E}", "hello\u{200E}world", "x\u{061C}", "y\u{2066}z"] {
+                assert_eq!(
+                    Pattern::new(*kind, text),
+                    Err(PatternError::BidiCharacter),
+                    "{kind:?} {text:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn non_ascii_patterns_are_accepted() {
+        for kind in MatchKind::ALL {
+            for text in ["Café", "Zürich", "☕ shopping"] {
+                let pattern = Pattern::new(*kind, text).unwrap();
+                assert_eq!((pattern.kind(), pattern.as_str()), (*kind, text));
+            }
+        }
+    }
+
+    #[test]
+    fn invisible_formatting_characters_are_refused_for_every_kind() {
+        // One case per rejected range (ZWJ / ZWNJ are not in this list).
+        let cases = [
+            "\u{2028}",   // line separator
+            "\u{2029}",   // paragraph separator
+            "x\u{00AD}y", // soft hyphen
+            "\u{200B}",   // zero-width space
+            "\u{FEFF}",   // BOM / zero-width no-break space
+            "\u{2060}",   // U+2060–U+2064 (word joiner)
+            "\u{206A}",   // U+206A–U+206F (deprecated format)
+            "\u{E0020}",  // tag characters U+E0000–U+E007F
+        ];
+        for kind in MatchKind::ALL {
+            for text in cases {
+                assert_eq!(
+                    Pattern::new(*kind, text),
+                    Err(PatternError::InvisibleCharacter),
+                    "{kind:?} {text:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn zwj_and_zwnj_patterns_are_accepted() {
+        for kind in MatchKind::ALL {
+            for text in ["👨\u{200D}👩\u{200D}👧", "می\u{200C}خواهم"] {
+                let pattern = Pattern::new(*kind, text).unwrap();
+                assert_eq!((pattern.kind(), pattern.as_str()), (*kind, text));
+            }
+        }
     }
 }

@@ -566,6 +566,26 @@ fn refusals(ids: &InboxIds) -> Vec<Refused> {
             "propose_rule",
             json!({
                 "match_field": "merchant",
+                "match_kind": "contains",
+                "pattern": "TESCO\u{0007}",
+                "actions": [{ "kind": "set_category", "value": "food.groceries" }],
+            }),
+            "the rule isn't valid: the pattern contains a control character",
+        ),
+        refused(
+            "propose_rule",
+            json!({
+                "match_field": "merchant",
+                "match_kind": "contains",
+                "pattern": "TESCO\u{202E}",
+                "actions": [{ "kind": "set_category", "value": "food.groceries" }],
+            }),
+            "the rule isn't valid: the pattern contains a bidirectional formatting character",
+        ),
+        refused(
+            "propose_rule",
+            json!({
+                "match_field": "merchant",
                 "match_kind": "is",
                 "pattern": "TESCO",
                 "amount_min": -12.5,
