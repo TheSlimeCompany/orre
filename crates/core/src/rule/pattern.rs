@@ -55,6 +55,15 @@ pub enum PatternError {
         max: usize,
     },
 
+    /// The pattern contains a Unicode control character (general category Cc).
+    #[error("the pattern contains a control character")]
+    ControlCharacter,
+
+    /// The pattern contains a bidirectional formatting or isolate character
+    /// (U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069).
+    #[error("the pattern contains a bidirectional formatting character")]
+    BidiCharacter,
+
     /// A `regex` pattern doesn't parse. `reason` is the parser's short
     /// description of the fault (`unclosed group`), without the pattern.
     #[error("the pattern isn't a valid regular expression: {reason}")]
@@ -78,6 +87,9 @@ impl Pattern {
             return Err(PatternError::TooLong {
                 max: MAX_PATTERN_LEN,
             });
+        }
+        if let Some(error) = forbidden_character(text) {
+            return Err(error);
         }
         let regex = match kind {
             MatchKind::Regex => Some(compile(text)?),
@@ -134,6 +146,25 @@ fn syntax_reason(message: &str) -> String {
         .find_map(|line| line.trim().strip_prefix("error: "))
         .unwrap_or("it doesn't parse")
         .to_owned()
+}
+
+/// A Unicode Cc control, or a bidi formatting / isolate character, if `text`
+/// contains one. The first such character wins. Other format characters are
+/// allowed: this is not a general Unicode filter.
+fn forbidden_character(text: &str) -> Option<PatternError> {
+    for c in text.chars() {
+        let n = c as u32;
+        if n <= 0x1F || (0x7F..=0x9F).contains(&n) {
+            return Some(PatternError::ControlCharacter);
+        }
+        if matches!(
+            n,
+            0x061C | 0x200E | 0x200F | 0x202A..=0x202E | 0x2066..=0x2069
+        ) {
+            return Some(PatternError::BidiCharacter);
+        }
+    }
+    None
 }
 
 impl PartialEq for Pattern {
@@ -253,5 +284,41 @@ mod tests {
     fn debug_hides_the_text() {
         let pattern = Pattern::new(MatchKind::Regex, "SECRET").unwrap();
         assert_eq!(format!("{pattern:?}"), "Pattern { kind: Regex, len: 6 }");
+    }
+
+    #[test]
+    fn control_characters_are_refused_for_every_kind() {
+        for kind in MatchKind::ALL {
+            for text in ["\u{0007}", "hello\tworld", "x\u{009F}"] {
+                assert_eq!(
+                    Pattern::new(*kind, text),
+                    Err(PatternError::ControlCharacter),
+                    "{kind:?} {text:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn bidi_characters_are_refused_for_every_kind() {
+        for kind in MatchKind::ALL {
+            for text in ["\u{202E}", "hello\u{200E}world", "x\u{061C}", "y\u{2066}z"] {
+                assert_eq!(
+                    Pattern::new(*kind, text),
+                    Err(PatternError::BidiCharacter),
+                    "{kind:?} {text:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn non_ascii_patterns_are_accepted() {
+        for kind in MatchKind::ALL {
+            for text in ["Café", "Zürich", "☕ shopping"] {
+                let pattern = Pattern::new(*kind, text).unwrap();
+                assert_eq!((pattern.kind(), pattern.as_str()), (*kind, text));
+            }
+        }
     }
 }
