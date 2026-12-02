@@ -720,7 +720,7 @@ fn untrusted_text_is_described_as_shown(cx: &mut TestAppContext) {
             kind: SuggestionKind::MerchantAlias,
             payload: serde_json::json!({
                 "match_kind": "prefix",
-                "pattern": "WASA\u{200B}BI",
+                "pattern": "WASABI",
                 "display_name": "Wasabi\u{202E} Sushi\u{200B} & Bento",
             }),
             rationale: Some(rationale.to_owned()),
@@ -728,7 +728,7 @@ fn untrusted_text_is_described_as_shown(cx: &mut TestAppContext) {
     )
     .unwrap();
     let filed = scratch.find(
-        |payload| matches!(payload, Payload::MerchantAlias(alias) if alias.pattern().contains('\u{200B}')),
+        |payload| matches!(payload, Payload::MerchantAlias(alias) if alias.name().as_str().contains('\u{200B}')),
     );
     let (shell, inbox, cx) = open(cx, &scratch);
     click(&format!("inbox-row-{filed}"), cx);
