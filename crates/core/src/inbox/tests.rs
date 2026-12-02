@@ -656,3 +656,30 @@ fn the_schema_keeps_decisions() {
             .is_err()
     );
 }
+
+#[test]
+fn a_stored_suggestion_with_a_control_or_bidi_pattern_lists_as_corrupt() {
+    for pattern in ["\u{0007}", "\u{202E}"] {
+        let f = Fixture::new();
+        f.conn()
+            .execute(
+                "INSERT INTO suggestion (kind, payload_json, source_client) VALUES ('rule', ?1, 'x')",
+                [json!({
+                    "match_field": "merchant",
+                    "match_kind": "contains",
+                    "pattern": pattern,
+                    "actions": [{"kind": "set_category", "value": "food.groceries"}],
+                })
+                .to_string()],
+            )
+            .unwrap();
+        let id = SuggestionId::new(f.conn().last_insert_rowid());
+        assert!(
+            matches!(
+                list(&f.db, &Filter::default()),
+                Err(Error::Corrupt(corrupt)) if corrupt == id
+            ),
+            "{pattern:?}"
+        );
+    }
+}
