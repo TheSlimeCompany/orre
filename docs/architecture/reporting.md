@@ -601,5 +601,5 @@ the spec in `.scratch/m4-1-overview/spec.md`. No migration, and MCP is unchanged
     counted line, so months before any import don't read as months of breaking even;
     hovering one still shows its tooltip, without the net point. A selected month with
     no bars (or tiny ones) is still framed a bar's width tall (16px from the zero
-    line), so its outline and handles aren't flattened onto the axis. Neither case is
+    line), so its outline isn't flattened onto the axis. Neither case is
     drawn in Paper; to be confirmed there.

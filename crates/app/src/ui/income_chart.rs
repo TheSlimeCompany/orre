@@ -53,7 +53,7 @@ const OUTLINE_GAP: f32 = 2.;
 const LABEL_RISE: f32 = 12.;
 /// The least height the selection frames, from the zero line up: a bar's
 /// width, so a month with no bars (or tiny ones) gets a square to frame
-/// rather than an outline flattened onto the axis, its handles overlapping.
+/// rather than an outline flattened onto the axis.
 const OUTLINE_MIN_HEIGHT: f32 = BAR_WIDTH;
 /// The line's halo: 5.5px, so a 2px `canvas` stroke shows each side of the
 /// 1.5px line.
@@ -378,8 +378,8 @@ fn net_line(fractions: Vec<(f32, f32)>) -> impl IntoElement {
 }
 
 impl IncomeChart {
-    /// The month's selection overlay: the outline round the pair, four
-    /// handles and the iris label.
+    /// The month's selection overlay: the outline round the pair and the
+    /// iris label. No corner handles: the chart's selection isn't resizable.
     fn selection(&self, index: usize, axis: &Axis) -> Div {
         let month = &self.months[index];
         let extents = [month.spending.minor, month.income.minor]
@@ -398,19 +398,6 @@ impl IncomeChart {
         let top = top.min(bottom - OUTLINE_MIN_HEIGHT);
         let reach = OUTLINE_GAP + f32::from(size::STROKE);
         let half = PAIR_WIDTH / 2. + reach;
-        let handle = |left: bool, upper: bool| {
-            let offset = -f32::from(size::HANDLE) / 2.;
-            div()
-                .absolute()
-                .when(left, |this| this.left(px(offset)))
-                .when(!left, |this| this.right(px(offset)))
-                .when(upper, |this| this.top(px(offset)))
-                .when(!upper, |this| this.bottom(px(offset)))
-                .size(size::HANDLE)
-                .bg(color::WHITE)
-                .border(size::STROKE)
-                .border_color(color::IRIS)
-        };
         let outline = div()
             .id("chart-selection")
             .test_support()
@@ -420,11 +407,7 @@ impl IncomeChart {
             .w(px(half * 2.))
             .h(px(bottom - top + reach * 2.))
             .border(size::STROKE)
-            .border_color(color::IRIS)
-            .child(handle(true, true))
-            .child(handle(false, true))
-            .child(handle(true, false))
-            .child(handle(false, false));
+            .border_color(color::IRIS);
         let label = div()
             .absolute()
             .top(px(top

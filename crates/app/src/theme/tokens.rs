@@ -67,8 +67,8 @@ pub mod color {
     /// 2.7:1 on canvas, which fails WCAG for text: use it only for decorative
     /// or redundant information, never for something the user needs to read.
     pub const TEXT_FAINT: Rgba = opaque(0x5C5C61);
-    /// `--color-iris`: selection outline and handles, selected-row bar, focus
-    /// ring, unread dot (7.5:1 on canvas).
+    /// `--color-iris`: selection outline, selected-row bar, focus ring,
+    /// unread dot (7.5:1 on canvas).
     pub const IRIS: Rgba = opaque(0xA5A0F0);
     /// `--color-iris-soft`: selected row background.
     pub const IRIS_SOFT: Rgba = translucent(0xA5A0F029);
@@ -111,8 +111,8 @@ pub mod color {
     /// `--color-on-light` (an alias of `--color-chrome`): text on the neutral
     /// primary button.
     pub const ON_LIGHT: Rgba = CHROME;
-    /// `--color-white`: selected-row labels, selection handles, hovered
-    /// neutral primary button.
+    /// `--color-white`: selected-row labels, hovered neutral primary
+    /// button.
     pub const WHITE: Rgba = opaque(0xFFFFFF);
 
     // Agent (moldavite) family.
@@ -409,8 +409,6 @@ pub mod size {
     pub const PROGRESS: Pixels = px(3.);
     /// `--spacing-dot`: status dots and chart hover points.
     pub const DOT: Pixels = px(6.);
-    /// `--spacing-handle`: selection handles.
-    pub const HANDLE: Pixels = px(7.);
     /// `--spacing-marker`: colour markers (tabs, category squares, chart
     /// legends); select chevron.
     pub const MARKER: Pixels = px(8.);
@@ -851,7 +849,6 @@ pub(crate) mod tests {
             // Sizes stored as spacing tokens.
             ("--spacing-progress", pixels(size::PROGRESS)),
             ("--spacing-dot", pixels(size::DOT)),
-            ("--spacing-handle", pixels(size::HANDLE)),
             ("--spacing-marker", pixels(size::MARKER)),
             ("--spacing-icon-xs", pixels(size::ICON_XS)),
             ("--spacing-icon-sm", pixels(size::ICON_SM)),
@@ -927,7 +924,7 @@ pub(crate) mod tests {
     fn code_matches_token_export() {
         let exported = json_tokens();
         let code = code_tokens();
-        assert_eq!(exported.len(), 129, "design/tokens.json token count");
+        assert_eq!(exported.len(), 128, "design/tokens.json token count");
 
         for name in exported.keys() {
             let code_value = code
