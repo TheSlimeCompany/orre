@@ -19,8 +19,8 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 use orre_core::money::Currency;
 use orre_core::reporting::Period;
@@ -42,6 +42,13 @@ use crate::ui::text::TextRoleExt as _;
 
 /// The empty state's title when the overview can't be read.
 pub(super) const LOAD_FAILED: &str = "Couldn't read the overview";
+
+/// The empty state's Import shortcut as this platform writes it ("⌘I" on
+/// macOS, "Ctrl+I" elsewhere), from the shell's binding.
+pub(super) fn import_label(cx: &App) -> String {
+    crate::ui::kbd::shortcut_label(crate::shell::IMPORT_KEYS, cx.platform_info().os)
+        .expect("the Import binding parses")
+}
 
 /// The figures' labels ("Spent"): caption type at medium weight.
 const FIGURE_LABEL: TextRole = TextRole {
@@ -75,7 +82,8 @@ impl Render for OverviewView {
         };
         if !data.has_transactions {
             return canvas.child(centred(
-                EmptyState::new("No transactions yet").shortcut("⌘I", "Import a statement"),
+                EmptyState::new("No transactions yet")
+                    .shortcut(import_label(cx), "Import a statement"),
             ));
         }
         // The month the data is for: while a read for another month is in

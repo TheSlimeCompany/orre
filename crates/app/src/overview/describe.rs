@@ -48,7 +48,7 @@ pub enum Shown {
     /// shortcut.
     Empty {
         title: &'static str,
-        shortcut: (&'static str, &'static str),
+        shortcut: (String, &'static str),
     },
     Figures(Box<Figures>),
 }
@@ -114,7 +114,7 @@ impl OverviewView {
                 None => Shown::Blank,
                 Some(data) if !data.has_transactions => Shown::Empty {
                     title: "No transactions yet",
-                    shortcut: ("⌘I", "Import a statement"),
+                    shortcut: (super::view::import_label(cx), "Import a statement"),
                 },
                 Some(data) => {
                     if agent.is_some() {

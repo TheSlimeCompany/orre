@@ -7,7 +7,8 @@
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, IntoElement, ParentElement as _, RenderOnce, Rgba, SharedString, Styled as _, Window, div,
+    App, IntoElement, InvalidKeystrokeError, Keystroke, OperatingSystem, ParentElement as _,
+    RenderOnce, Rgba, SharedString, Styled as _, Window, div,
 };
 
 use crate::theme::tokens::typography::TextRole;
@@ -92,6 +93,61 @@ impl Kbd {
     }
 }
 
+/// What a [`Kbd`] shows for a binding written in GPUI's syntax
+/// (`"secondary-i"`) on `os`: "⌘I" on macOS, "Ctrl+I" elsewhere.
+///
+/// GPUI resolves `secondary-` (⌘ on macOS, Ctrl elsewhere); the label is
+/// written here because GPUI's own `Keystroke::display` writes Ctrl as
+/// "ctrl-I". macOS puts its modifier symbols in Apple's order (⌃⌥⇧⌘) before
+/// the key; elsewhere modifier names and the key are joined with "+".
+pub fn shortcut_label(binding: &str, os: OperatingSystem) -> Result<String, InvalidKeystrokeError> {
+    let Keystroke { modifiers, key, .. } = Keystroke::parse_with_os(binding, os)?;
+    let key = key_cap(&key);
+    if os == OperatingSystem::Mac {
+        let symbols = [
+            (modifiers.function, "fn"),
+            (modifiers.control, "⌃"),
+            (modifiers.alt, "⌥"),
+            (modifiers.shift, "⇧"),
+            (modifiers.platform, "⌘"),
+        ];
+        let mut label: String = symbols
+            .iter()
+            .filter(|(on, _)| *on)
+            .map(|(_, s)| *s)
+            .collect();
+        label.push_str(&key);
+        return Ok(label);
+    }
+    let platform = if os == OperatingSystem::Windows {
+        "Win"
+    } else {
+        "Super"
+    };
+    let names = [
+        (modifiers.control, "Ctrl"),
+        (modifiers.alt, "Alt"),
+        (modifiers.shift, "Shift"),
+        (modifiers.platform, platform),
+        (modifiers.function, "Fn"),
+    ];
+    let mut parts: Vec<&str> = names
+        .iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, n)| *n)
+        .collect();
+    parts.push(&key);
+    Ok(parts.join("+"))
+}
+
+/// A key as its cap reads: "i" → "I", "enter" → "Enter".
+fn key_cap(key: &str) -> String {
+    let mut chars = key.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
 /// `keys` split where the font changes: runs of ⌘ and ⌥ and runs of
 /// anything else, each with whether it's set in Inter.
 fn runs(keys: &str) -> Vec<(bool, &str)> {
@@ -154,5 +210,27 @@ mod tests {
         assert_eq!(runs("⌥↑↓"), vec![(true, "⌥"), (false, "↑↓")]);
         assert_eq!(runs("⌥⌘K"), vec![(true, "⌥⌘"), (false, "K")]);
         assert_eq!(runs("⇧⌥P"), vec![(false, "⇧"), (true, "⌥"), (false, "P")]);
+    }
+
+    #[test]
+    fn secondary_is_command_on_macos() {
+        let label = shortcut_label("secondary-i", OperatingSystem::Mac).expect("parses");
+        assert_eq!(label, "⌘I");
+    }
+
+    #[test]
+    fn secondary_is_ctrl_plus_on_linux_and_windows() {
+        for os in [OperatingSystem::Linux, OperatingSystem::Windows] {
+            let label = shortcut_label("secondary-i", os).expect("parses");
+            assert_eq!(label, "Ctrl+I", "{os:?}");
+        }
+    }
+
+    #[test]
+    fn other_modifiers_and_named_keys_are_labelled() {
+        let mac = shortcut_label("alt-shift-secondary-enter", OperatingSystem::Mac);
+        assert_eq!(mac.expect("parses"), "⌥⇧⌘Enter");
+        let linux = shortcut_label("alt-shift-secondary-enter", OperatingSystem::Linux);
+        assert_eq!(linux.expect("parses"), "Ctrl+Alt+Shift+Enter");
     }
 }
