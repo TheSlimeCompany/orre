@@ -322,6 +322,10 @@ pub fn tab_shortcuts(tabs: &[View]) -> Vec<(String, View)> {
         .collect()
 }
 
+/// The keys that open Import, in GPUI's syntax: bound by [`init`] and
+/// shown in hints through [`crate::ui::kbd::shortcut_label`].
+pub const IMPORT_KEYS: &str = "secondary-i";
+
 /// Binds the shell's shortcuts and the Transactions table's keys. Call once,
 /// before [`open`] or the first [`ShellView`].
 pub fn init(cx: &mut App) {
@@ -330,7 +334,7 @@ pub fn init(cx: &mut App) {
         .map(|(keys, view)| (keys, view.show_action()));
     let others: [(String, Box<dyn Action>); 3] = [
         ("secondary-,".to_owned(), Box::new(OpenSettings)),
-        ("secondary-i".to_owned(), Box::new(ImportStatement)),
+        (IMPORT_KEYS.to_owned(), Box::new(ImportStatement)),
         ("secondary-n".to_owned(), Box::new(NewTransaction)),
     ];
     let bindings: Vec<_> = tabs.chain(others).collect();

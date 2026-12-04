@@ -226,11 +226,15 @@ fn clicking_a_month_on_the_chart_selects_it(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn no_transactions_shows_the_empty_state(cx: &mut TestAppContext) {
     let (_, overview, cx) = open(cx, OverviewView::sample(fixture::empty));
+    // The hint follows the platform's binding: ⌘I on macOS, Ctrl+I elsewhere
+    // (`ui::kbd`'s tests pin each platform's label).
+    let os = cx.update(|_, cx| cx.platform_info().os);
+    let import = crate::ui::kbd::shortcut_label(crate::shell::IMPORT_KEYS, os).expect("parses");
     assert_eq!(
         described(&overview, cx).shown,
         Shown::Empty {
             title: "No transactions yet",
-            shortcut: ("⌘I", "Import a statement"),
+            shortcut: (import, "Import a statement"),
         }
     );
     assert!(!shows("overview-canvas", cx));
