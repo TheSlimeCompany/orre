@@ -349,7 +349,7 @@ the artboard snaps it to the nearest token, as the weights snap 550 → 500:
   distinct from the solid-outlined "Other" marker.
 
 **Title bar** (`OU-0`) — 40px, `chrome`, bottom hairline, 12px left / 8px right padding, 4px gap.
-Brand group (the 16px mark and the "Orre" wordmark, see "Logo") and the view tabs at
+Brand group (the 16px mark in `iris` and the "ORRE" wordmark, see "Logo") and the view tabs at
 left, command bar centred, window controls right.
 
 **Tab** (`QE-0`, `QM-0`) — 28px, radius 6, 10px padding, 6px icon gap, 12/16 weight 500,
@@ -490,15 +490,16 @@ Path data (`viewBox="0 0 16 16"`):
 (lens).
 
 **Colour.** The logo's orange, `#FF6B1A`: the mark keeps it, off the accent (`iris`), and
-it isn't a token (SLI-89). `text` where a surface allows one colour only. Never `moldavite`
-(green belongs to the agent). On an orange surface only as the app icon, where it turns
+it isn't a token (SLI-89). The title bar is the exception: there the mark is `iris`
+(SLI-108). The app icon and `assets/brand/` stay orange. `text` where a surface allows
+one colour only. Never `moldavite` (green belongs to the agent). On an orange surface only as the app icon, where it turns
 `chrome`.
 
 **Lockups**
 
 | Use | Mark | Gap | Wordmark |
 |---|---|---|---|
-| Title bar | 16px (`icon-lg`) | 6px (`spacing-1_5`) | "Orre", Inter 13/16 600, `text`, −0.01em (`tracking-tight`) |
+| Title bar | 16px (`icon-lg`), `iris` | 6px (`spacing-1_5`) | "ORRE", Inter 13/16 600, `text`, −0.01em (`tracking-tight`) |
 | Display (README, about) | 32px | 12px (`spacing-3`) | "Orre", Inter 32/38 600, `text`, −0.025em (`tracking-display`) |
 
 At display size the mark's ink is 28 × 28px, centred on the wordmark. The mark alone
@@ -524,7 +525,7 @@ as the glyph.
 
 | Meaning | Treatment |
 |---|---|
-| Current view, selection, focus | `iris` (the logo mark keeps its orange) |
+| Current view, selection, focus | `iris` (the logo mark keeps its orange outside the title bar) |
 | Anything from an AI client over MCP: inbox suggestions, saved reviews, "agent connected" | `moldavite` (+ sparkle icon) |
 | Unread/new | iris dot |
 | Problem: over budget, overdrawn, failed import, reconciliation mismatch, destructive action | `danger` (see Status colours) |

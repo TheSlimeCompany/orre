@@ -20,8 +20,8 @@ use gpui_kit::base::{InteractiveElementExt as _, Tab, Tabs};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
-    TitlebarOptions, Window, WindowControlArea, WindowDecorations, WindowOptions, div,
+    ParentElement as _, RenderOnce, Rgba, SharedString, StatefulInteractiveElement as _,
+    Styled as _, TitlebarOptions, Window, WindowControlArea, WindowDecorations, WindowOptions, div,
 };
 
 use crate::theme::tokens::typography::TextRole;
@@ -36,9 +36,20 @@ use crate::ui::tracked::Tracked;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
-/// The logo mark's colour: the logo's orange, `#FF6B1A`. It stays off the
-/// accent, so it isn't a token (SLI-89).
-const LOGO: u32 = 0xFF6B1A;
+/// The brand group at the left of the title bar: the mark and the wordmark.
+struct Brand {
+    /// The mark's colour: `iris` (SLI-108). In the title bar only; the app
+    /// icon and `assets/brand/` keep the logo's orange (SLI-89).
+    mark: Rgba,
+    /// The wordmark's text, in capitals (SLI-108).
+    wordmark: &'static str,
+}
+
+/// What the title bar draws in its brand group.
+const BRAND: Brand = Brand {
+    mark: color::IRIS,
+    wordmark: "ORRE",
+};
 
 /// The wordmark: title type in `text`, after the mark (`DESIGN.md` → "Logo").
 const WORDMARK: TextRole = typography::TITLE;
@@ -298,11 +309,11 @@ impl RenderOnce for TitleBar {
                     .flex_none()
                     .items_center()
                     .gap(spacing::S1_5)
-                    .child(Glyph::Mark.render().text_color(gpui_kit::rgb(LOGO)))
+                    .child(Glyph::Mark.render().text_color(BRAND.mark))
                     .child(
                         div()
                             .text_color(color::TEXT)
-                            .child(Tracked::new(WORDMARK, "Orre")),
+                            .child(Tracked::new(WORDMARK, BRAND.wordmark)),
                     ),
             )
             .child(div().flex_none().w(spacing::S3));
@@ -389,5 +400,20 @@ impl RenderOnce for TitleBar {
             .child(views)
             .children(self.command_bar)
             .child(controls)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_brand_group_is_the_iris_mark_and_the_capitalised_wordmark() {
+        // SLI-108: the title bar's mark moves from the logo's orange to
+        // `iris`, and the wordmark reads "ORRE" in title type.
+        assert_eq!(BRAND.mark, color::IRIS);
+        assert_ne!(BRAND.mark, gpui_kit::rgb(0xFF6B1A), "not the logo's orange");
+        assert_eq!(BRAND.wordmark, "ORRE");
+        assert_eq!(WORDMARK, typography::TITLE);
     }
 }
