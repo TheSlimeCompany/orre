@@ -19,7 +19,7 @@ this file covers how the app looks and feels.
 | Reference file | **Festive comet** — <https://app.paper.design/file/01M6GNHMB1RVVHY51G5W61H75N/p-1-0>. Not Orre's file: a design-editor app this system was extracted from. Read it for detail; never edit it |
 | Reference page | `Editor — v1` (`p-1-0`) |
 | Reference artboards | Editor (`1-0`), Empty file (`JK-0`), 1920×1080 |
-| Token snapshot | [`design/tokens.json`](../design/tokens.json), [`design/tokens.css`](../design/tokens.css) — exported from the **Orre** file in D1.5 and re-exported in D3.1, D6.3, D6.1 and for M3.P5, hand-synced for SLI-89, content hash `c5cd98e7`, extracted 2026-11-30. `tokens.json` keeps each token's Paper description |
+| Token snapshot | [`design/tokens.json`](../design/tokens.json), [`design/tokens.css`](../design/tokens.css) — exported from the **Orre** file in D1.5 and re-exported in D3.1, D6.3, D6.1 and for M3.P5, hand-synced for SLI-89 and for the removal of `--spacing-handle` (2026-12-04), content hash `c5cd98e7`, extracted 2026-11-30. `tokens.json` keeps each token's Paper description |
 
 The reference artboards show a design-editor app. What carries over to Orre is the
 **system** (tokens, chrome, components, interaction states, the AI-agent colour role), not
@@ -66,6 +66,28 @@ halo, sits before the wordmark in the title bar (see "Logo").
 - **Numbers are mono.** Coordinates, counts, sizes, and shortcuts use Geist Mono. In
   Orre this extends to every amount, date, and figure.
 
+## Design principles
+
+Distilled from Don Norman's The Design of Everyday Things and related work (research,
+30 Nov 2026). Proposed by Pablo (Design); subject to Lorre's review.
+
+1. **Show, then commit.** Show what Orre understood before committing, and what changed
+   after. Nothing about money changes silently.
+2. **Traceable and reversible.** Every change can be traced and reversed. Anything
+   irreversible (restore, revoke, delete) names exactly what it affects.
+3. **Orre absorbs the complexity.** Backups, transfers and parsing are Orre's job, not the
+   user's.
+4. **AI within visible limits.** AI clients act only within access the user can see and
+   revoke. Their changes are all-or-nothing, attributed in `moldavite`, and never wider
+   than granted.
+5. **Calm, never concealing.** Bad news is neutral, reachable and never hidden. `danger`
+   means failed or can't be undone, nothing else.
+6. **Recognition over recall.** Shortcuts, rules and state live on screen. No destructive
+   action on a bare key.
+7. **Conventions first.** Use platform and finance conventions; invent only where none
+   exist. A feature earns its place only if it strengthens local-first, safe AI access, or
+   calm.
+
 ## Tokens
 
 The Orre file holds 129 tokens (content hash `c5cd98e7`), exported to
@@ -95,7 +117,7 @@ in D1.4") and the solid danger button's hover and pressed colours ("Status colou
 | `--color-text` | `#EDEDEF` | Primary text and icons |
 | `--color-text-muted` | `#8E8E93` | Secondary text, labels, inactive tabs, default icons |
 | `--color-text-faint` | `#5C5C61` | Tertiary text, counts, field prefixes (X/Y) |
-| `--color-iris` | `#A5A0F0` | Selection outline/handles, selected-row bar, measurement labels, focus ring, notification dot; 7.5:1 on canvas |
+| `--color-iris` | `#A5A0F0` | Selection outline, selected-row bar, measurement labels, focus ring, notification dot; 7.5:1 on canvas |
 | `--color-iris-soft` | `#A5A0F029` | Selected row background (with the 2px `iris` bar on its left edge: the fill alone is 1.3:1) |
 | `--color-iris-hover` | `#A5A0F01A` | Iris hover tint |
 | `--color-moldavite` | `#7CC48A` | AI agent: primary agent buttons, agent name, live dots, progress |
@@ -174,7 +196,7 @@ artboards (D1.3, D1.4) can be built without literal values.
 
 | Token | Value | Use | Theme constant |
 |---|---|---|---|
-| `--color-white` | `#FFFFFF` | Hovered neutral primary button; selected-row labels, selection handles | `color::WHITE` |
+| `--color-white` | `#FFFFFF` | Hovered neutral primary button; selected-row labels | `color::WHITE` |
 | `--color-moldavite-hover` | `#8FD09C` | Hovered agent primary button | `color::MOLDAVITE_HOVER` |
 | `--color-moldavite-pressed` | `#6DB27B` | Pressed agent primary button | `color::MOLDAVITE_PRESSED` |
 | `--text-2xs` | `10px` | Mono micro, badges | `text::MICRO` |
@@ -214,7 +236,6 @@ type for widths and heights); layout widths are `container` tokens, like `--cont
 |---|---|---|---|
 | `--spacing-progress` | `3px` | Progress bars, ranked-bar-list bars | `size::PROGRESS` |
 | `--spacing-dot` | `6px` | Status dots, flagged-row dot, chart hover points | `size::DOT` |
-| `--spacing-handle` | `7px` | Selection handles | `size::HANDLE` |
 | `--spacing-marker` | `8px` | Colour markers, select chevron, sort chevron | `size::MARKER` |
 | `--spacing-icon-xs` … `-lg` | `10px` / `12px` / `14px` / `16px` | Icon sizes | `size::ICON_XS` … `ICON_LG` |
 | `--spacing-toggle-knob` | `12px` | Toggle knob | `size::TOGGLE_KNOB` |
@@ -448,9 +469,9 @@ mono timestamp `moldavite-text-faint`); actions row (agent primary + agent outli
 Orre uses only the agent avatar (`158-0`): `moldavite-well` fill, 1.5px moldavite ring,
 sparkle.
 
-**Selection overlay** (`17K-0`) — iris 1–1.5px outline, 7×7 white handles with iris border,
-iris measurement labels (mono 10/12 600, `canvas`). In Orre this is the
-selection/focus language for charts and tables (e.g. a selected bar or row range).
+**Selection overlay** (`17K-0`) — iris 1–1.5px outline and iris measurement labels (mono
+10/12 600, `canvas`), with no corner handles (removed 2026-12-04: nothing in Orre resizes a
+selection). In Orre this is the selection/focus language for charts and tables (e.g. a selected bar or row range).
 
 ## Iconography
 
@@ -656,7 +677,7 @@ row sits right of the chart title: 8×8 markers for the bars, a 12×1.5px line f
 Hovered month: tooltip with the month as title and one row per series, plus the net
 point (6px dot, 2px `canvas` ring); the tooltip opens on the side away from the
 selection label. Selected month: the selection overlay around the bar pair (1.5px iris
-outline 2px out, white handles) with an iris mono label in `canvas` 12px above it, aligned to the
+outline 2px out, no handles) with an iris mono label in `canvas` 12px above it, aligned to the
 pair's inner edge so it stays inside the plot; the selected month's axis label is `text`.
 The selected month is the month the switcher shows.
 
