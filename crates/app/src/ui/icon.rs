@@ -48,8 +48,8 @@ pub enum Glyph {
     Settings,
     /// Orre's mark, the halo: a ring split by a lens on the diagonal, bottom
     /// left to top right, its two arcs flaring into wings (`DESIGN.md` →
-    /// "Logo"). Filled, drawn in the logo's orange `#FF6B1A` beside the
-    /// wordmark. 16px.
+    /// "Logo"). Filled, tinted by `text_color`: `iris` beside the wordmark in
+    /// the title bar (SLI-108). 16px.
     Mark,
     /// A cash account: a banknote (Paper `FHZ-0`, the Kind menu). 12px.
     Cash,
