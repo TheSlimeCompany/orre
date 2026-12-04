@@ -34,8 +34,7 @@ install -Dm644 orre.png ~/.local/share/icons/hicolor/1024x1024/apps/orre.png
 ### Requirements
 
 - **glibc.** The release job builds on Ubuntu 22.04, so the tarball needs
-  glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+, Fedora 36+), to be confirmed
-  by the first run of the job. The
+  glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+, Fedora 36+). The
   floor is read from the binary at build time and printed in the
   tarball's `README` and the workflow summary; that number is the one that
   counts, and the release job fails if it is above 2.35. A tarball built
