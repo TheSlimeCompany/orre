@@ -5,9 +5,7 @@ All notable changes to Orre are recorded here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). How a version is tagged and
 built: [`docs/releasing.md`](docs/releasing.md).
 
-## [0.1.0]
-
-Draft: `v0.1.0` is not tagged yet, so this entry has no date.
+## [0.1.0] - 2026-12-04
 
 The first release: a local-first personal finance dashboard that imports bank exports
 into a SQLite database on your machine and lets an AI client you choose read it, with
