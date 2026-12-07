@@ -28,7 +28,7 @@ land. Until then:
 |---|---|
 | Tool | [Paper](https://paper.design), read and written via the Paper MCP server |
 | File | **Orre 0.2**: <https://app.paper.design/file/01M96BW4NX5DV7265JGQA72AN6> (file ID `01M96BW4NX5DV7265JGQA72AN6`). Created 2026-12-06 for SLI-142; all 0.2 design work happens here |
-| Pages | **Design system** (`p-1-0`): Foundations, Category row · budget target tick, Nav · three items, Buttons, Inputs, Ledger row, Review sheet, Empty state, each 1440 wide. Screen pages, each with its state artboards and a rules sheet: **Home** (`p-2-0`, SLI-143), **Ledger** (`p-3-0`, SLI-144), **Review** (`p-4-0`, SLI-145), **Accounts** (`p-5-0`, SLI-146), **Settings · MCP** (`p-6-0`, SLI-147), **Import** (`p-7-0`, SLI-148), **Empty & errors** (`p-8-0`, SLI-149), **Since 0.1** (`p-9-0`, SLI-150), **Backups** (`p-A-0`, SLI-161) |
+| Pages | **Design system** (`p-1-0`): Foundations, Category row · budget target tick, Nav · three items, Buttons, Inputs, Ledger row, Review sheet, Empty state, Nav · AI access off (SLI-175), each 1440 wide. Screen pages, each with its state artboards and a rules sheet: **Home** (`p-2-0`, SLI-143), **Ledger** (`p-3-0`, SLI-144), **Review** (`p-4-0`, SLI-145), **Accounts** (`p-5-0`, SLI-146), **Settings · MCP** (`p-6-0`, SLI-147), **Import** (`p-7-0`, SLI-148), **Empty & errors** (`p-8-0`, SLI-149), **Since 0.1** (`p-9-0`, SLI-150), **Backups** (`p-A-0`, SLI-161) |
 | Tokens | 126, content hash `29569a40` (see "Tokens") |
 | Token snapshot | [`design/0.2/tokens.json`](../design/0.2/tokens.json) and [`design/0.2/tokens.css`](../design/0.2/tokens.css), exported from the Orre 0.2 file on 2026-12-06 (hash `29569a40`). `tokens.json` keeps each token's Paper description |
 | Reference | **Monetu — Interface** (`01M90YVHKJ9PDCN2PXGFBKKBH7`), the language 0.2 is drawn from. Read it for detail; never edit it |
@@ -271,7 +271,8 @@ A 4px base with half steps for controls.
   everything that isn't the view; the main column holds a title area (52) and the view.
 - **Sidebar:** 16px block and 12px inline padding, 24px between groups. Top to bottom:
   window controls (macOS only), the wordmark, the three places, then at the foot "Import a
-  file" and "Settings" and the storage line. See "Nav".
+  file" and "Settings" and the status lines ("AI access is off" while the kill switch is
+  off, then the storage line). See "Nav".
 - **Title area:** 52px, 24px left and 16px right padding, hairline bottom border. Left: the
   month scrubber and the period status. Right: the command field (248×30, `surface`,
   hairline ring, "Search or run a command" and a ⌘K cap). Accounts shows its title and
@@ -408,6 +409,18 @@ Three places and a foot, on `sidebar`. A fourth item is a design change (SLI-160
 - **Foot:** "Import a file" ⌘I and "Settings" ⌘, (same anatomy), then the storage line
   above a hairline (16px top padding): a 13px drive icon and "Stored on this computer" in
   faint meta. It may say "Encrypted" only once database encryption ships (roadmap L.6).
+- **AI access off** (SLI-175, board "Nav · AI access off"): while the kill switch in
+  Settings → MCP is off, every screen's foot shows "AI access is off" above the storage
+  line, under the same hairline. A 24px row, `radius-md`, 8px inline padding, 8px gap: the
+  13px crossed-circle icon of the Settings notice and the label in meta, both `ink-2`
+  (11.9:1 on `sidebar`), one step above the faint storage line. With it, the status block
+  has 12px top padding and a 4px gap, so the label still sits 16px under the hairline.
+  Hover: `surface` fill, `ink` label and icon. Keyboard focus: `inset 0 0 0 2px
+  accent-text`; Tab reaches it after Settings. Click or ↵ opens Settings on MCP with focus
+  on the footer switch; it never flips the switch. The words are always the switch's own
+  label, with no counts or client names, and never `attention` or `broken`: off is safe.
+  It comes and goes with the switch, with no motion. It is not a place and has no
+  shortcut. Accessible name: "AI access is off. Open Settings, MCP".
 - **Keys:** Tab reaches the nav, ↑ ↓ move, ↵ opens.
 - **Window controls** draw only on macOS (three 12px `window-control` circles, 8px apart);
   on Windows and Linux the system or overlay title bar owns that corner.
@@ -884,7 +897,8 @@ footer holds the kill switch.
 - **Off keeps, Remove forgets.** The row switch keeps the level. The … menu has "Show
   setup…", "Open its log" and "Remove client…" (a confirm; the log, reports and suggestions
   stay). The footer switch refuses every client's next call and changes no client's switch.
-  Off is a safe state, so it is never drawn as an error.
+  Off is a safe state, so it is never drawn as an error. Outside Settings, the sidebar
+  foot says "AI access is off" while the switch is off (see "Nav").
 - **The local-model path is a recipe, not a kind of client.** Orre can't tell where a
   client's model runs, so it stores nothing about it and never labels a row "local". Pi
   with a local model is a chip in Add a client and a link in the where-reads-go note ("Orre
