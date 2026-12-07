@@ -28,7 +28,7 @@ land. Until then:
 |---|---|
 | Tool | [Paper](https://paper.design), read and written via the Paper MCP server |
 | File | **Orre 0.2**: <https://app.paper.design/file/01M96BW4NX5DV7265JGQA72AN6> (file ID `01M96BW4NX5DV7265JGQA72AN6`). Created 2026-12-06 for SLI-142; all 0.2 design work happens here |
-| Pages | **Design system** (`p-1-0`): Foundations, Category row · budget target tick, Nav · three items, Buttons, Inputs, Ledger row, Review sheet, Empty state, each 1440 wide. Screen pages, each with its state artboards and a rules sheet: **Home** (`p-2-0`, SLI-143), **Ledger** (`p-3-0`, SLI-144), **Review** (`p-4-0`, SLI-145), **Accounts** (`p-5-0`, SLI-146), **Settings · MCP** (`p-6-0`, SLI-147), **Import** (`p-7-0`, SLI-148), **Empty & errors** (`p-8-0`, SLI-149), **Since 0.1** (`p-9-0`, SLI-150) |
+| Pages | **Design system** (`p-1-0`): Foundations, Category row · budget target tick, Nav · three items, Buttons, Inputs, Ledger row, Review sheet, Empty state, each 1440 wide. Screen pages, each with its state artboards and a rules sheet: **Home** (`p-2-0`, SLI-143), **Ledger** (`p-3-0`, SLI-144), **Review** (`p-4-0`, SLI-145), **Accounts** (`p-5-0`, SLI-146), **Settings · MCP** (`p-6-0`, SLI-147), **Import** (`p-7-0`, SLI-148), **Empty & errors** (`p-8-0`, SLI-149), **Since 0.1** (`p-9-0`, SLI-150), **Backups** (`p-A-0`, SLI-161) |
 | Tokens | 126, content hash `29569a40` (see "Tokens") |
 | Token snapshot | [`design/0.2/tokens.json`](../design/0.2/tokens.json) and [`design/0.2/tokens.css`](../design/0.2/tokens.css), exported from the Orre 0.2 file on 2026-12-06 (hash `29569a40`). `tokens.json` keeps each token's Paper description |
 | Reference | **Monetu — Interface** (`01M90YVHKJ9PDCN2PXGFBKKBH7`), the language 0.2 is drawn from. Read it for detail; never edit it |
@@ -897,13 +897,57 @@ footer holds the kill switch.
 - **Cut from Monetu's AI access:** "Connected now", the display name field, and "a client
   asks to read more".
 
-**Backups:** only the first-run empty state is drawn in 0.2 ("No backups yet", "Orre takes
-one before every import, restore and update…", secondary "Restore from a file…" ⌘O). The
-list and the restore dialog's normal steps are SLI-161; until they are drawn, v0.1's
-"Restore dialog" in [`DESIGN-0.1.md`](DESIGN-0.1.md) stands, built from these parts. The
-refusals are under "Empty and error states". **Export** and **Month start** aren't drawn
-in 0.2 yet; only their tab names are. Their content is v0.1's (`DESIGN-0.1.md` →
-"Settings", "Month start").
+**Backups** has its own page ("Backups and restore" below). Its first-run empty state and
+the restore refusals are under "Empty and error states". **Export** and **Month start**
+aren't drawn in 0.2 yet; only their tab names are. Their content is v0.1's
+(`DESIGN-0.1.md` → "Settings", "Month start").
+
+### Backups and restore (SLI-161, page "Backups")
+
+A backup is a full copy of the books, kept on this computer. Settings → Backups lists them,
+newest first; a backup opens in its row to say what restoring it would undo. The restore
+dialog checks the file, says what changes, backs up the books as they are, and only then
+swaps them.
+
+| State | When | What it says | Way out |
+|---|---|---|---|
+| Backups, one opened | At least one backup; ↵ or a click opens a row | Toolbar: the retention caption ("Orre keeps the last 10, one a month for a year, and every one you take until you delete it."), quiet "Restore from a file…" ⌘O and "Back up now" B. Recent, then One a month; the opened row: "Since this backup · restoring it undoes", what it holds, its schema and file. Footer lane: "14 backups, 61.9 MB in all. They stay on this computer and are full copies of your books." | Restore this backup… R, Show in folder, Save a copy…, Delete backup…, all quiet |
+| After Back up now | The backup was written; its row is first in Recent | Footer lane: a check and "Backed up 1,312 transactions · 5.4 MB" | Show in folder (24px) |
+| Checking the file | Restore this backup…, or a file from Restore from a file… | The checks fill in, in order: passed, "checking…" with a spinner, "not checked yet". "Checking the file… Nothing changes until you restore." | Cancel esc, focused; Restore disabled |
+| The checks passed | All three pass | "Restore the backup from 28 Nov, 16:35?" (a chosen file: "Restore from a file"); the checks; what restoring undoes; "Your books as they are now are backed up first"; "Every AI client is switched off"; presets stay. "Nothing changes until you restore." | Restore ↵ (primary, focused); Cancel esc |
+| Restoring | After Restore, until the restored books open | A fourth row, "Orre opens the restored books", with a spinner and its step ("backing up your books first…", "swapping the files…", "opening them…"). "Restoring… Keep Orre open until it's done." | None: Cancel, Restore and × disabled, esc ignored |
+| After a restore | The restored books opened; the dialog gives way to Settings → Backups | Footer lane: "Restored the backup from 28 Nov 2026, 16:35 · AI clients are off"; the backup of the replaced books is first in Recent ("Before restoring a backup") | Open MCP; Show in folder (the replaced books) |
+
+- **Two groups, fixed lanes.** Recent holds the last 10 automatic backups and every one the
+  user took; One a month the newest automatic backup of each earlier month, for a year. A
+  group's count is its rows. Rows are `spacing-row` in lanes: Taken
+  (`container-column-name`), why (flex), transactions (`container-column-figure`) and size
+  (`container-column-delta`), figures tabular. Why is one phrase from the file name:
+  "Before importing `file`" (mono, while the books still record that import), "Before
+  updating Orre · schema 6 → 7", "Before restoring a backup", "Backed up by you".
+- **A backup opens in its row**, as a Ledger row does: `surface-hover`, the 2px `accent`
+  bar, one open at a time. Left: what restoring undoes (an import with its rows, changes to
+  many rows at once, suggestions from AI clients; "Nothing has been imported, changed in
+  bulk or suggested since." when there's nothing), the backed-up-first caption, Restore
+  this backup…. Right: Holds, Schema, and the File in mono with Show in folder and Save a
+  copy…. Under both: "Everything in a backup stays on disk until it's deleted, including
+  what you've since deleted from Orre." and Delete backup…. A backup newer than this
+  version keeps its row, says so on its Schema line, and can't be restored.
+- **What just happened goes in the footer's left lane**, where the totals sit: Back up now,
+  a restore, a saved copy, a deletion, or a failure (broken icon and text). It stays until
+  the next one or until Settings closes, and never takes a button's place (SLI-95). This
+  replaces v0.1's notification bar.
+- **Restore replaces Settings** in the same scrim. Checking only reads, so Cancel works;
+  while restoring nothing does, because the swap can't stop half-way. After a restore every
+  AI client is off, and the footer says so.
+- **Delete backup…** opens a narrow dialog over Settings, composed, not drawn: "Delete the
+  backup from 28 Nov, 16:35?", "The file is deleted for good, not moved to the trash, and
+  can't be undone." (a backup the user took first says "You took this backup yourself, so
+  Orre would keep it."), destructive "Delete backup", Cancel focused. After: "Deleted the
+  backup · 5.3 MB" in the footer lane.
+- **Keys:** Tab reaches the toolbar, then the list; ↑ ↓ move, ↵ opens a row, esc closes it
+  (a second esc closes Settings). B backs up now, R restores the opened backup, ⌘O restores
+  from a file.
 
 ### Import and first run (SLI-148, page "Import")
 
