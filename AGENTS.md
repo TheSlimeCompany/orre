@@ -17,10 +17,12 @@ charts, and exposes the data to AI clients through an MCP server.
   behaviour, or the MCP surface. A reference written `ARCHITECTURE.md` → "…" names a
   section or record in that list.
 - **What to build next:** [`docs/ROADMAP.md`](docs/ROADMAP.md) — milestones and status.
-- **Visual design system:** [`docs/DESIGN.md`](docs/DESIGN.md) (sourced from the Paper
-  file) — read before any UI work. Use its tokens and component specs; never invent
-  colours, sizes, or radii, and never ship stock `gpui-component` styling. Missing values
-  get designed in Paper first.
+- **Visual design system:** [`docs/DESIGN.md`](docs/DESIGN.md) (the 0.2 system, sourced
+  from the "Orre 0.2" Paper file) — read before any UI work. Use its tokens and component
+  specs; never invent colours, sizes, or radii, and never ship stock `gpui-component`
+  styling. Missing values get designed in Paper first. Until the redesign is implemented
+  the app still draws v0.1, specified in [`docs/DESIGN-0.1.md`](docs/DESIGN-0.1.md): fix a
+  v0.1 screen against that file (DESIGN.md → "While 0.1 still ships").
 
 ## Status and code map
 
