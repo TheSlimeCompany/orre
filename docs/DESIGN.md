@@ -28,7 +28,7 @@ land. Until then:
 |---|---|
 | Tool | [Paper](https://paper.design), read and written via the Paper MCP server |
 | File | **Orre 0.2**: <https://app.paper.design/file/01M96BW4NX5DV7265JGQA72AN6> (file ID `01M96BW4NX5DV7265JGQA72AN6`). Created 2026-12-06 for SLI-142; all 0.2 design work happens here |
-| Pages | **Design system** (`p-1-0`): Foundations, Category row · budget target tick, Nav · three items, Buttons, Inputs, Ledger row, Review sheet, Empty state, Nav · AI access off (SLI-175), each 1440 wide. Screen pages, each with its state artboards and a rules sheet: **Home** (`p-2-0`, SLI-143), **Ledger** (`p-3-0`, SLI-144), **Review** (`p-4-0`, SLI-145), **Accounts** (`p-5-0`, SLI-146), **Settings · MCP** (`p-6-0`, SLI-147), **Import** (`p-7-0`, SLI-148), **Empty & errors** (`p-8-0`, SLI-149), **Since 0.1** (`p-9-0`, SLI-150), **Backups** (`p-A-0`, SLI-161) |
+| Pages | **Design system** (`p-1-0`): Foundations, Category row · budget target tick, Nav · three items, Buttons, Inputs, Ledger row, Review sheet, Empty state, Nav · AI access off (SLI-175), each 1440 wide. Screen pages, each with its state artboards and a rules sheet: **Home** (`p-2-0`, SLI-143), **Ledger** (`p-3-0`, SLI-144), **Review** (`p-4-0`, SLI-145), **Accounts** (`p-5-0`, SLI-146), **Settings · MCP** (`p-6-0`, SLI-147), **Import** (`p-7-0`, SLI-148), **Empty & errors** (`p-8-0`, SLI-149), **Since 0.1** (`p-9-0`, SLI-150), **Backups** (`p-A-0`, SLI-161), **Categories & names** (`p-B-0`, SLI-176) |
 | Tokens | 126, content hash `29569a40` (see "Tokens") |
 | Token snapshot | [`design/0.2/tokens.json`](../design/0.2/tokens.json) and [`design/0.2/tokens.css`](../design/0.2/tokens.css), exported from the Orre 0.2 file on 2026-12-06 (hash `29569a40`). `tokens.json` keeps each token's Paper description |
 | Reference | **Monetu — Interface** (`01M90YVHKJ9PDCN2PXGFBKKBH7`), the language 0.2 is drawn from. Read it for detail; never edit it |
@@ -760,9 +760,9 @@ the register, and a 40px `sheet-footer` footer.
   at once.
 - **The bank's facts are never editable:** date, bank text, amount and account. The opened
   row shows them under "From the bank · not editable" (Text, Posted, Import, History, with
-  who changed what: "Name set to Streamline by you, 15 Nov"). To correct one, exclude the
-  row or undo its import. The note field says "AI clients never see notes, at any access
-  level."
+  who changed what, and Undo… on a change to many rows: see "Categories, names and
+  history"). To correct one, exclude the row or undo its import. The note field says "AI
+  clients never see notes, at any access level."
 - **The opened row:** a `surface` panel under the row with the same accent bar, inset to the
   Description lane (124px). Name and Tags (`container-field-short` each), Note (496); the bank lane spans
   Category to Amount. Its foot: quiet "Exclude…" E and "Mark as a transfer…" T on the left;
@@ -821,7 +821,7 @@ the live count, close.
   the footer or over the list, with ghost Dismiss and quiet "Make rule…". Either leaves a
   line in place until the sheet closes. AI clients' suggestions have no place in this sheet
   (SLI-154) and stay reachable with `orre inbox`. Merchant names and categories move to
-  Settings, change history to the opened Ledger row.
+  Settings, change history to the opened Ledger row ("Categories, names and history").
 - **Empty:** when the last row gets its category, the sheet keeps its size and shows "Every
   row in November has a category", "You can still change any of them in the Ledger.
   Uncategorised rows from a later import will show up here.", primary "Back to November"
@@ -873,7 +873,8 @@ the account list (272) and the selected account's detail (`container-list`, rais
 ### Settings: a dialog (SLI-147, page "Settings · MCP")
 
 Settings is a dialog, not a place: ⌘, or the sidebar foot opens it over the current screen,
-on its last tab. Tabs: **MCP · Backups · Export · Month start**. Done (ghost, esc) closes it.
+on its last tab. Tabs: **Categories · Merchant names · MCP · Backups · Export · Month start**.
+Done (ghost, esc) closes it.
 
 **MCP** lists every client by its `--client` name, what it may read and its last call. Its
 footer holds the kill switch.
@@ -911,9 +912,10 @@ footer holds the kill switch.
 - **Cut from Monetu's AI access:** "Connected now", the display name field, and "a client
   asks to read more".
 
-**Backups** has its own page ("Backups and restore" below). Its first-run empty state and
-the restore refusals are under "Empty and error states". **Export** and **Month start**
-aren't drawn in 0.2 yet; only their tab names are. Their content is v0.1's
+**Categories** and **Merchant names** have their own page ("Categories, names and history"
+below). **Backups** has its own page ("Backups and restore" below). Its first-run empty
+state and the restore refusals are under "Empty and error states". **Export** and
+**Month start** aren't drawn in 0.2 yet; only their tab names are. Their content is v0.1's
 (`DESIGN-0.1.md` → "Settings", "Month start").
 
 ### Backups and restore (SLI-161, page "Backups")
@@ -962,6 +964,75 @@ swaps them.
 - **Keys:** Tab reaches the toolbar, then the list; ↑ ↓ move, ↵ opens a row, esc closes it
   (a second esc closes Settings). B backs up now, R restores the opened backup, ⌘O restores
   from a file.
+
+### Categories, names and history (SLI-176, page "Categories & names")
+
+The Rules tab is gone, and nothing replaces it in the nav. Rules are made and managed in the
+review sheet (SLI-165). Categories and merchant names move to Settings, each a list whose
+rows open in place, as a backup's does. A transaction's change history moves to its opened
+row in the Ledger, where a change to many rows can be undone.
+
+| Surface | State | When | What it says | Way out |
+|---|---|---|---|---|
+| Settings · Categories | A category opened | ↵ or a click opens a row; esc or another row closes it (unsaved, esc first puts the name back) | Name; Group, Kind and Key, locked; Used by; why it can or can't be deleted; "Name changed, not saved" once you type | Save ↵, Cancel esc; Hide category H, or Delete category… when nothing uses it |
+| Settings · Categories | A new category | New category… N | A draft at the top of the list: Name, Group (or "None: a new group", which adds Kind), then what it will be: kind, where it's listed, key. "Nothing is saved until you create it" | Create category ↵; Cancel esc |
+| Settings · Categories | Hidden · delete | Hide category on one in use; Delete category… on one nothing uses | Hidden: in place, name `muted`, swatch at half opacity, a "Hidden" tag; pickers leave it out. Delete (composed): a narrow dialog, "Delete Coffee?", "Nothing uses it, so nothing else changes. This can't be undone." | Show category H; Delete category (destructive), Cancel esc focused |
+| Settings · Merchant names | A name opened | ↵ or a click opens a row | When bank text [Is · Starts with · Pattern] [text], Shows as; the bank text it catches, the newest three with dates, "and 15 more rows"; when it was added | Save ↵; Cancel esc; Delete name… ⌫; Show in the Ledger |
+| Settings · Merchant names | A new name · a pattern Orre can't use (composed) | New name… N; a Pattern that doesn't parse | A draft at the top, as New category, with the bank text it would catch so far. A bad pattern: the field's error state, with the fault in words ("A bracket is opened but never closed.") | Create name ↵, disabled while the pattern is bad; Cancel esc |
+| Ledger · opened row | History | Space opens a row; History sits under "From the bank" | Newest first: date, what changed, by you or by rule "…"; a change to many rows adds its count and Undo…; an undone change keeps its line, quieter, with "Undone 19 Nov" | Undo… on a change to many rows |
+| Ledger · dialog | Undo a change | Undo… on a history line | "Undo this change?" and the change; the rows that go back, old → new (three, then "and 8 more rows"); the rows that stay because they changed since, and when. "Nothing changes until you undo." | Undo for 11 rows ↵; Cancel esc |
+| Ledger · footer | After an undo (composed) | Undo for N rows | The footer's left lane: "Undid Tag streaming added · 11 rows". Every row it touched shows the line as undone | None: to redo it, make the change again |
+
+- **Categories** is one list in kind groups (Spending, Income, Transfers, each with its
+  count), every group row followed by its categories, indented 20px. Lanes: swatch and name
+  (flex), Transactions (`container-column-figure`) and Rules (`container-column-delta`),
+  tabular. A group's name is `ink` 500, a category's `ink-2`. A hidden category stays in
+  place with a "Hidden" tag (18 tall, `radius-sm`, `hairline-strong` ring, muted meta).
+  Footer lane: "65 categories, 2 hidden. A hidden category stays on the rows filed under
+  it."
+- **A row opens in place:** `surface-hover`, the 2px `accent` bar, one open at a time. Left:
+  Name (`container-field-short`), the only field; Group, Kind and Key, locked, because
+  rules, presets and AI clients know a category by its key, so it never moves group or
+  changes kind. Right: Used by (transactions, rules, a target on Home; the rest share one
+  "none" line). Its foot is the Ledger opened row's: Hide category on the left; "Name
+  changed, not saved", Cancel and Save on the right. Nothing is written until Save.
+- **Delete category…** replaces Hide category only when nothing uses it and nothing sits
+  under it. Otherwise the reason is in words under Used by: "In use, so it can't be
+  deleted. Hide it to stop offering it; what's filed under it stays.", "Only suggestions
+  from AI clients use it. Settle them with orre inbox first.", or "A group with categories
+  under it can't be deleted. Delete or hide them first."
+- **A new category** is a draft at the top of the list, opened: Name, and Group (a group, or
+  "None: a new group", which adds Kind as a segmented control: Spending · Income ·
+  Transfer). Under a group it takes the group's kind. The draft shows the key it will get.
+  Create category files it in its group, still opened. The combobox's "New category
+  “eat”…" stays where it is.
+- **Merchant names** is one list sorted by Shows as. Lanes: Bank text (the test in muted,
+  the text in mono, flex), Shows as (`container-column-category`), Rows and Last seen
+  (`container-column-delta` each). A name opens in place like a category: When bank text
+  [test] [text] and Shows as on the left; the bank text it catches and Show in the Ledger on
+  the right; Delete name… and when it was added, then Cancel and Save, in its foot. Footer
+  lane: "12 names. A name you give one row in the Ledger wins over these."
+- **Names apply after cleaning.** Orre cleans the bank's text, then applies these names; a
+  name given to one row in the Ledger wins over both. Rules match the bank's text, never a
+  name. A saved name applies everywhere at once, with no preview and no undo batch, as in
+  v0.1: changing it back restores every row.
+- **History** sits in the Ledger's opened row under "From the bank": one 24px line per
+  change, newest first. Date (44, faint), then what changed (the value in `ink-2`) and by
+  whom (you, or rule "Streamline"). A change to many rows adds its count and a 24px Undo…
+  (`radius-sm`, `hairline-strong` ring). An undone change keeps its line in faint and muted,
+  with an "Undone 19 Nov" tag. Tab order: Name, Tags, Note, each Undo…, then the buttons.
+- **Undo…** opens a narrow dialog (`container-dialog-narrow`) over the Ledger: the change,
+  the rows that go back (old → new), and the rows that stay because they changed since. A
+  later change always wins. Its one primary is "Undo for 11 rows" ↵. After it, the Ledger
+  footer's left lane says what was undone. Every change v0.1's Change history listed is on
+  the history of each row it touched, so nothing becomes unreachable.
+- **Keys:** ← → move between Settings tabs; in a list ↑ ↓ move, ↵ opens a row, esc closes
+  it (a second esc closes Settings). N starts a new category or name, H hides or shows the
+  opened category, ⌫ deletes the opened name (with a confirm). In the Ledger, Space opens
+  a row and Tab reaches each Undo….
+- **Decided with Lorre, 7 Dec 2026:** no Changes tab (a change is reached and undone from
+  any row it touched); Categories and Merchant names are the first two Settings tabs;
+  Orre assigns category colours, and nothing here edits a swatch.
 
 ### Import and first run (SLI-148, page "Import")
 
