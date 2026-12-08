@@ -11,10 +11,10 @@
 //! the page's one optional footer element (`SettingsView::footer_element`)
 //! and Done. Esc closes an opened backup first, then Settings.
 //!
-//! - [`clients`]: the kill switch, the enabled clients (level, last call,
-//!   calls in 7 days, on/off), the clients that asked to connect (Ignore,
-//!   Enable…), what each level shares, and the client inspector (level,
-//!   the command, the last 7 days, Remove client…).
+//! - [`clients`]: Add a client…, the enabled clients (level select, last
+//!   call, on/off, and a … menu: Show setup…, Open its log, Remove
+//!   client…), the clients that asked to connect (Ignore, Enable…), and
+//!   the where-reads-go note. Its footer holds the kill switch.
 //! - [`log`]: the access log by day, filtered by client and period, and
 //!   the call inspector (the redacted arguments, the purpose as the
 //!   client's untrusted words). Never the result hash (decided with the
@@ -29,7 +29,8 @@
 //!   applies at once.
 //! - Dialogs, opened by the shell: [`enable`], [`remove`], [`restore`] and
 //!   [`export`] take Settings' place in the scrim and give it back when they
-//!   close; [`delete`] stacks over Settings, on a second scrim.
+//!   close; [`delete`], Add a client ([`enable`]) and [`setup`] stack over
+//!   Settings, on a second scrim.
 //!
 //! [`SettingsView`] holds what the screens show and makes every change
 //! through [`store::SettingsStore`], which opens the database per call; the
@@ -50,10 +51,12 @@ pub mod log;
 pub mod month_start;
 pub mod remove;
 pub mod restore;
+pub mod setup;
 pub mod store;
 pub(crate) mod table;
 pub mod tabs;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
@@ -86,8 +89,8 @@ use store::SettingsStore;
 /// 760 (SLI-171).
 pub(crate) const SETTINGS_DIALOG_WIDTH: Pixels = crate::theme::tokens::v0_2::size::DIALOG;
 
-/// The width of a dialog over Settings (the Delete backup confirm): 0.2's
-/// `--container-dialog-narrow`, 600 (SLI-171).
+/// The width of a dialog over Settings (the Delete backup confirm, Add a
+/// client, Connect): 0.2's `--container-dialog-narrow`, 600 (SLI-171).
 pub(crate) const NARROW_DIALOG_WIDTH: Pixels = crate::theme::tokens::v0_2::size::DIALOG_NARROW;
 
 /// How tall the Settings dialog is: the window less a title bar above and
@@ -165,6 +168,11 @@ pub struct DeleteTarget {
 pub enum SettingsEvent {
     /// Open the Enable dialog for a client that asked to connect.
     EnableRequested(ClientName),
+    /// Open Add a client over Settings, with no name; `pi` picks the Pi
+    /// chip (the note's "Add Pi with a local model…").
+    AddClientRequested { pi: bool },
+    /// Open what to paste into a client's configuration, over Settings.
+    SetupRequested(ClientName),
     /// Open the Remove client dialog.
     RemoveRequested(ClientName),
     /// Open the Restore dialog.
@@ -258,7 +266,10 @@ pub struct SettingsView {
     ai: AiData,
     ai_error: LoadError,
     selected_client: Option<ClientName>,
-    level_select: SelectState,
+    /// Each client row's level select and … menu.
+    client_controls: HashMap<ClientName, clients::RowControls>,
+    /// The client whose … menu is open.
+    client_menu: Option<ClientName>,
 
     log_filter: LogFilter,
     log: Vec<LogRow>,
@@ -298,6 +309,13 @@ pub struct SettingsView {
     dialog_focus: FocusHandle,
     tabs_focus: FocusHandle,
     list_focus: FocusHandle,
+    /// The kill switch in MCP's footer: the AI item opens Settings on it.
+    kill_switch_focus: FocusHandle,
+    /// "Add a client…", where focus goes back when Add a client closes.
+    add_client_focus: FocusHandle,
+    /// Add a client is open over Settings: focus goes back to "Add a
+    /// client…" when it closes.
+    back_to_add: bool,
     _task: Option<Task<()>>,
     /// The AI clients being read in the background (`reload_clients`). A
     /// newer read replaces it, and any read of the clients on this thread
@@ -396,7 +414,8 @@ impl SettingsView {
             ai: AiData::default(),
             ai_error: None,
             selected_client: None,
-            level_select: SelectState::new(cx),
+            client_controls: HashMap::new(),
+            client_menu: None,
             log_filter: LogFilter::default(),
             log: Vec::new(),
             log_more: false,
@@ -421,6 +440,9 @@ impl SettingsView {
             dialog_focus: cx.focus_handle(),
             tabs_focus: cx.focus_handle(),
             list_focus: cx.focus_handle(),
+            kill_switch_focus: cx.focus_handle(),
+            add_client_focus: cx.focus_handle(),
+            back_to_add: false,
             _task: None,
             clients_read: None,
         }
@@ -502,6 +524,7 @@ impl SettingsView {
         self.section = section;
         self.notice = None;
         self.day_select.dismiss();
+        self.client_menu = None;
         self.reload_section(section);
         self.select_defaults(cx);
         cx.notify();
@@ -796,7 +819,6 @@ impl SettingsView {
     }
 
     pub fn select_client(&mut self, name: ClientName, cx: &mut Context<Self>) {
-        self.level_select.dismiss();
         self.selected_client = Some(name);
         cx.notify();
     }
@@ -855,17 +877,29 @@ impl SettingsView {
         self.notice = None;
         self.opened_backup = None;
         self.day_select.dismiss();
+        self.client_menu = None;
         cx.emit(DialogClosed);
         cx.notify();
     }
 
     /// Settings has just opened over the window: focus goes into it, to
-    /// the open page's list where it has one.
+    /// the open page's list where it has one. Back from Add a client, it
+    /// goes to "Add a client…".
     pub fn opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.back_to_add) {
+            self.add_client_focus.focus(window, cx);
+            return;
+        }
         match self.section {
             Section::MonthStart => self.tabs_focus.focus(window, cx),
             Section::Clients | Section::Log | Section::Backups => self.list_focus.focus(window, cx),
         }
+    }
+
+    /// Focus on MCP's footer switch: Settings opened from the AI item
+    /// (`DESIGN.md` → "Nav"). It never flips it.
+    pub fn focus_kill_switch(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.kill_switch_focus.focus(window, cx);
     }
 
     /// Moves the selection in the open list (the arrow keys,
@@ -1028,6 +1062,17 @@ impl SettingsView {
 
     pub fn request_enable(&mut self, name: ClientName, cx: &mut Context<Self>) {
         cx.emit(SettingsEvent::EnableRequested(name));
+    }
+
+    /// "Add a client…", or the note's "Add Pi with a local model…" (`pi`).
+    pub fn request_add_client(&mut self, pi: bool, cx: &mut Context<Self>) {
+        self.back_to_add = true;
+        cx.emit(SettingsEvent::AddClientRequested { pi });
+    }
+
+    /// "Show setup…" in a client's … menu, and right after Add a client.
+    pub fn request_setup(&mut self, name: ClientName, cx: &mut Context<Self>) {
+        cx.emit(SettingsEvent::SetupRequested(name));
     }
 
     pub fn request_remove(&mut self, name: ClientName, cx: &mut Context<Self>) {
@@ -1293,11 +1338,12 @@ impl SettingsView {
     }
 
     /// The page's one optional footer element, between the left lane and
-    /// Done (SLI-157 puts MCP's kill switch here; Categories and Merchant
-    /// names their caption). No page has one yet.
-    fn footer_element(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<AnyElement> {
+    /// Done: MCP's kill switch (Categories and Merchant names will put
+    /// their caption here).
+    fn footer_element(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         match self.section {
-            Section::Clients | Section::Log | Section::Backups | Section::MonthStart => None,
+            Section::Clients | Section::Log => Some(self.footer_switch(cx)),
+            Section::Backups | Section::MonthStart => None,
         }
     }
 
@@ -1305,20 +1351,22 @@ impl SettingsView {
     fn render_lane(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         match &self.notice {
             Some(notice) => Some(table::footer_lane(notice, cx).into_any_element()),
-            None => (self.section == Section::Backups)
-                .then(|| backups::total(&self.backups.rows))
-                .flatten()
-                .map(|total| table::lane_text(total).into_any_element()),
+            None => match self.section {
+                Section::Clients | Section::Log => Some(
+                    table::lane_text(clients::kill_switch_line(self.ai.on, &self.ai.clients))
+                        .into_any_element(),
+                ),
+                Section::Backups => backups::total(&self.backups.rows)
+                    .map(|total| table::lane_text(total).into_any_element()),
+                Section::MonthStart => None,
+            },
         }
     }
 
     /// The open page under the tabs, taking the height left.
     fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (canvas, inspector) = match self.section {
-            Section::Clients => (
-                self.render_clients(window, cx),
-                self.render_client_inspector(window, cx),
-            ),
+            Section::Clients => (self.render_clients(window, cx), None),
             Section::Log => (self.render_log(window, cx), self.render_call_inspector(cx)),
             Section::Backups => (self.render_backups(window, cx), None),
             Section::MonthStart => (

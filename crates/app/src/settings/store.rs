@@ -68,6 +68,14 @@ pub fn local(time: DateTime<Utc>) -> chrono::NaiveDateTime {
         .unwrap_or_else(|| time.naive_utc())
 }
 
+/// Where the access log's Today starts: today's date at 00:00, local, as
+/// a stored UTC timestamp.
+fn start_of_today(clock: &Clock) -> String {
+    let offset = local(clock.now) - clock.now.naive_utc();
+    let midnight = clock.today.and_hms_opt(0, 0, 0).unwrap_or_default() - offset;
+    activity::timestamp(midnight.and_utc())
+}
+
 #[cfg(test)]
 thread_local! {
     /// A fixed [`now`] for a test, so what it shows doesn't hang on the
@@ -129,6 +137,11 @@ impl SettingsStore {
                 ..Query::default()
             },
         )?;
+        let midnight = start_of_today(clock);
+        let refused_today: u64 = activity::activity(&reader, Some(&midnight), writes)?
+            .values()
+            .map(activity::ClientActivity::refused_total)
+            .sum();
         let seen = |at: &Option<String>| at.as_deref().and_then(clock::parse_stored).map(local);
         let mut clients = Vec::new();
         let mut requests = Vec::new();
@@ -158,6 +171,7 @@ impl SettingsStore {
             clients,
             requests,
             calls_week,
+            refused_today,
             log_clients: ever.into_keys().collect(),
         })
     }
@@ -173,12 +187,7 @@ impl SettingsStore {
         let db = self.open()?;
         let reader = db.reader()?;
         let since = match filter.period {
-            // From local midnight: today's date at 00:00, local, in UTC.
-            Period::Today => {
-                let offset = local(clock.now) - clock.now.naive_utc();
-                let midnight = clock.today.and_hms_opt(0, 0, 0).unwrap_or_default() - offset;
-                Some(activity::timestamp(midnight.and_utc()))
-            }
+            Period::Today => Some(start_of_today(clock)),
             Period::Week => Some(activity::timestamp(clock.now - Duration::days(7))),
             Period::Month => Some(activity::timestamp(clock.now - Duration::days(30))),
             Period::All => None,
@@ -466,6 +475,68 @@ mod tests {
         let log = store.load_log(&LogFilter::default(), &clock, None).unwrap();
         assert_eq!(log.rows.len(), 1);
         assert!(!log.more);
+    }
+
+    /// Logs a call by `client` at `at`; a row that sums up `summarised`
+    /// calls the server couldn't log at once comes from the pending file.
+    fn log_at(
+        conn: &rusqlite::Connection,
+        at: DateTime<Utc>,
+        client: &str,
+        outcome: &str,
+        summarised: Option<i64>,
+    ) {
+        let pending = summarised.map(|_| "pending-1");
+        conn.execute(
+            "INSERT INTO mcp_access_log \
+             (at, client, tool, outcome, pending_id, summarised_calls) \
+             VALUES (?1, ?2, 'list_accounts', ?3, ?4, ?5)",
+            rusqlite::params![
+                activity::timestamp(at),
+                client,
+                outcome,
+                pending,
+                summarised
+            ],
+        )
+        .unwrap();
+    }
+
+    /// The off banner's count: every kind of refusal since local midnight,
+    /// by every client, a summary row as the calls it stands for; not
+    /// yesterday's, and not calls that ran or failed.
+    #[test]
+    fn refused_today_counts_refusals_since_local_midnight() {
+        use chrono::TimeZone as _;
+        let (_dir, store) = store();
+        let now = Utc.with_ymd_and_hms(2026, 11, 10, 12, 0, 0).unwrap();
+        let clock = Clock {
+            now,
+            today: local(now).date(),
+        };
+        let midnight = clock::parse_stored(&start_of_today(&clock)).unwrap();
+        drop(Database::open(store.database()).unwrap());
+        {
+            let conn = rusqlite::Connection::open(store.database()).unwrap();
+            log_at(&conn, midnight, "claude-code", "refused_off", None);
+            log_at(&conn, now, "codex", "refused_not_enabled", None);
+            log_at(&conn, now, "codex", "refused_level", None);
+            log_at(&conn, now, "pi", "refused_unavailable", Some(3));
+            log_at(&conn, now, "claude-code", "ok", None);
+            log_at(&conn, now, "claude-code", "error", None);
+            let yesterday = midnight - Duration::milliseconds(1);
+            log_at(&conn, yesterday, "claude-code", "refused_off", None);
+        }
+        let ai = store.load_ai(&clock).unwrap();
+        assert_eq!(ai.refused_today, 6, "1 + 1 + 1 + 3, none from yesterday");
+
+        // The log's Today starts at the same instant.
+        let today = LogFilter {
+            period: Period::Today,
+            ..LogFilter::default()
+        };
+        let log = store.load_log(&today, &clock, None).unwrap();
+        assert_eq!(log.rows.len(), 6, "today's six rows, not yesterday's");
     }
 
     #[test]

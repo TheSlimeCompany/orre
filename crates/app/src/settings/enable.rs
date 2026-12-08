@@ -9,24 +9,34 @@
 //! Composed for M3.15 (decided with the user): no Name field, since clients
 //! have no display name; a refusal from core is said in `danger` under the
 //! level's caption.
+//!
+//! Opened with [`EnableDialog::add`] ("Add a client…", "Add Pi with a local
+//! model…" on Settings · MCP; `docs/DESIGN.md` → "Settings", SLI-157), it is
+//! Add a client, stacked over Settings: the client chips ([`CHIPS`]), the
+//! `--client` name (empty, or filled in by a chip; editable; it isn't a
+//! password), and the same Level. "Add {name}" enables it, then Connect
+//! ([`super::setup`]) shows what to paste. A chip only fills in a name:
+//! Orre stores nothing about the chip, or where a client's model runs. A
+//! name that is already a client is refused, so adding never changes one.
 
 use chrono::NaiveDateTime;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, Entity, EventEmitter, FocusHandle, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Window, div,
+    AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
 };
 use orre_core::mcp_client::{AccessLevel, ClientName};
 
 use crate::accounts::DialogClosed;
 use crate::theme::tokens::{color, size, spacing, typography};
-use crate::ui::button::{Button, ButtonVariant};
+use crate::ui::button::{Button, ButtonVariant, Chip};
 use crate::ui::dialog::Dialog;
-use crate::ui::field::{FieldRow, SelectField, error_caption};
+use crate::ui::field::{FieldRow, SelectField, error_caption, text_input};
 use crate::ui::menu::{Select, SelectState};
 
 use super::SettingsView;
-use super::clients::{level_groups, level_hint, level_label, level_reads, level_writes};
+use super::clients::{CHIPS, PI, level_groups, level_hint, level_label, level_reads, level_writes};
 use super::table::{caption, mono, plain, rich};
 
 /// The Enable dialog.
@@ -40,11 +50,21 @@ pub struct EnableDialog {
     level_select: SelectState,
     focus: FocusHandle,
     error: Option<SharedString>,
+    /// Add a client: its name as typed.
+    adding: Option<Adding>,
+}
+
+/// Add a client's name field, and the name as typed.
+struct Adding {
+    input: Entity<InputState>,
+    typed: String,
+    _typing: Subscription,
 }
 
 impl EventEmitter<DialogClosed> for EnableDialog {}
 
 impl EnableDialog {
+    /// Enable, for `name`, a client that asked to connect.
     pub fn new(
         settings: Entity<SettingsView>,
         name: ClientName,
@@ -71,6 +91,65 @@ impl EnableDialog {
             level_select: SelectState::new(cx),
             focus,
             error: None,
+            adding: None,
+        }
+    }
+
+    /// Add a client: no name and no chip, or Pi's with `pi`. Focus is in
+    /// the name field.
+    pub fn add(
+        settings: Entity<SettingsView>,
+        pi: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let typed = if pi { PI } else { "" }.to_owned();
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(typed.clone()));
+        input.read(cx).focus_handle(cx).focus(window, cx);
+        let _typing = cx.subscribe(&input, |this: &mut Self, input, event, cx| {
+            if let (InputEvent::Change, Some(adding)) = (event, this.adding.as_mut()) {
+                adding.typed = input.read(cx).value().to_string();
+                cx.notify();
+            }
+        });
+        let today = settings.read(cx).clock().today;
+        Self {
+            settings,
+            name: ClientName::new(PI).expect("a client name"),
+            asked: None,
+            today,
+            level: AccessLevel::Aggregate,
+            level_select: SelectState::new(cx),
+            focus: cx.focus_handle(),
+            error: None,
+            adding: Some(Adding {
+                input,
+                typed,
+                _typing,
+            }),
+        }
+    }
+
+    /// Whether this is Add a client, for a name that didn't ask.
+    pub fn is_adding(&self) -> bool {
+        self.adding.is_some()
+    }
+
+    /// The name Add a client would add, as typed.
+    pub fn typed(&self) -> Option<&str> {
+        self.adding.as_ref().map(|adding| adding.typed.as_str())
+    }
+
+    /// Puts `name` in Add a client's name field: what a chip does.
+    pub fn fill_in(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(adding) = &mut self.adding {
+            // Setting the value doesn't report a change, so keep `typed` too.
+            adding.typed = name.to_owned();
+            let name = SharedString::from(name.to_owned());
+            adding
+                .input
+                .update(cx, |input, cx| input.set_value(name, window, cx));
+            cx.notify();
         }
     }
 
@@ -90,17 +169,40 @@ impl EnableDialog {
 
     /// Enables the client, or says why it can't.
     pub fn submit(&mut self, cx: &mut Context<Self>) {
-        let (name, level) = (self.name.clone(), self.level);
-        let result = self
-            .settings
-            .update(cx, |settings, cx| settings.enable(&name, level, cx));
+        let level = self.level;
+        let name = match &self.adding {
+            None => Ok(self.name.clone()),
+            Some(adding) => self.added_name(adding.typed.trim(), cx),
+        };
+        let result = name.and_then(|name| {
+            self.settings
+                .update(cx, |settings, cx| settings.enable(&name, level, cx))
+                .map(|()| name)
+        });
         match result {
-            Ok(()) => cx.emit(DialogClosed),
+            Ok(name) => {
+                cx.emit(DialogClosed);
+                if self.adding.is_some() {
+                    // Next, what to paste (`DESIGN.md` → "Connect pi").
+                    self.settings
+                        .update(cx, |settings, cx| settings.request_setup(name, cx));
+                }
+            }
             Err(error) => {
                 self.error = Some(error);
                 cx.notify();
             }
         }
+    }
+
+    /// The name Add a client adds: a valid name that isn't listed yet, so
+    /// adding never changes a client the user already has.
+    fn added_name(&self, typed: &str, cx: &Context<Self>) -> Result<ClientName, SharedString> {
+        let name = ClientName::new(typed).map_err(|error| super::sentence(&error.to_string()))?;
+        if self.settings.read(cx).ai().client(&name).is_some() {
+            return Err(format!("{name} is already a client. Change it from its row.").into());
+        }
+        Ok(name)
     }
 
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
@@ -123,7 +225,7 @@ impl EnableDialog {
             Some(chosen),
             &self.level_select,
         )
-        .menu_width(size::DIALOG - spacing::S4 * 2. - size::FIELD_LABEL - spacing::S2)
+        .menu_width(self.width() - spacing::S4 * 2. - size::FIELD_LABEL - spacing::S2)
         .on_toggle(move |open, window, cx| {
             let _ = view.update(cx, |this, cx| {
                 this.level_select
@@ -151,13 +253,58 @@ impl EnableDialog {
 impl EnableDialog {
     /// "Enable `my-agent`?"
     fn title(&self) -> Vec<super::table::Run> {
-        vec![plain("Enable "), mono(self.name.to_string()), plain("?")]
+        match self.adding {
+            Some(_) => vec![plain("Add a client")],
+            None => vec![plain("Enable "), mono(self.name.to_string()), plain("?")],
+        }
+    }
+
+    /// Enable is 0.1's dialog; Add a client stacks over Settings, wider.
+    fn width(&self) -> gpui_kit::Pixels {
+        match self.adding {
+            Some(_) => super::NARROW_DIALOG_WIDTH,
+            None => size::DIALOG,
+        }
+    }
+
+    /// The chip whose name is typed, if any.
+    fn chip(typed: &str) -> Option<&'static str> {
+        CHIPS
+            .iter()
+            .find(|(_, name)| *name == typed.trim())
+            .map(|(label, _)| *label)
+    }
+
+    /// Add a client's primary: "Add pi".
+    fn add_label(typed: &str) -> String {
+        format!("Add {}", typed.trim()).trim_end().to_owned()
     }
 
     /// What the dialog shows, as plain data (test-only, ROADMAP U.3).
     #[cfg(any(test, feature = "dev-driver"))]
     pub fn describe(&self) -> crate::ui::describe::Dialog {
         use crate::ui::describe::{Action, Dialog};
+        if let Some(adding) = &self.adding {
+            return Dialog {
+                title: super::table::Run::joined(&self.title()),
+                fields: vec![
+                    (
+                        "Client".to_owned(),
+                        Self::chip(&adding.typed).unwrap_or_default().to_owned(),
+                    ),
+                    ("Name".to_owned(), adding.typed.clone()),
+                    (
+                        "Level".to_owned(),
+                        format!("{} · {}", level_label(self.level), level_hint(self.level)),
+                    ),
+                ],
+                error: self.error.as_ref().map(ToString::to_string),
+                actions: vec![
+                    Action::button("Cancel", true),
+                    Action::button(Self::add_label(&adding.typed), true),
+                ],
+            };
+        }
         Dialog {
             title: super::table::Run::joined(&self.title()),
             fields: vec![(
@@ -214,9 +361,60 @@ impl Render for EnableDialog {
                 this.child(error_caption(error))
             });
         let on_cancel = cx.entity().downgrade();
+        let (intro, fields, confirm, lead) = match &self.adding {
+            None => (
+                rich(typography::CAPTION, color::TEXT_MUTED, intro),
+                fields,
+                "Enable".to_owned(),
+                None,
+            ),
+            Some(adding) => {
+                let chosen = Self::chip(&adding.typed);
+                let chips = div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(spacing::S2)
+                    .children(CHIPS.iter().map(|(label, name)| {
+                        Chip::new(format!("add-chip-{name}"), *label)
+                            .active(chosen == Some(*label))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.fill_in(name, window, cx)
+                            }))
+                    }));
+                let name = FieldRow::new("Name", text_input(&adding.input));
+                (
+                    rich(
+                        typography::CAPTION,
+                        color::TEXT_MUTED,
+                        vec![plain(
+                            "Choose the client, then what it can see. A new client starts at \
+                             totals only.",
+                        )],
+                    ),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(spacing::S2)
+                        .child(chips)
+                        .child(name)
+                        .child(div().pl(size::FIELD_LABEL + spacing::S2).child(caption(
+                            "The name after --client in its configuration. It isn't a password.",
+                        )))
+                        .child(fields),
+                    Self::add_label(&adding.typed),
+                    Some(match adding.typed.trim() {
+                        "" => "Next, Orre shows what to paste into the client.".to_owned(),
+                        name => format!("Next, Orre shows what to paste into {name}."),
+                    }),
+                )
+            }
+        };
         Dialog::with_title(title, &self.focus)
-            .body(rich(typography::CAPTION, color::TEXT_MUTED, intro))
+            .width(self.width())
+            .when(self.adding.is_some(), |dialog| dialog.layer(1))
+            .body(intro)
             .body(fields)
+            .when_some(lead, |dialog, lead| dialog.footer_lead(caption(lead)))
             .action(
                 Button::new("enable-cancel", "Cancel")
                     .with_variant(ButtonVariant::Secondary)
@@ -224,7 +422,7 @@ impl Render for EnableDialog {
                     .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
             )
             .action(
-                Button::new("enable-confirm", "Enable")
+                Button::new("enable-confirm", confirm)
                     .with_variant(ButtonVariant::Primary)
                     .with_surface(color::FLOAT)
                     .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),

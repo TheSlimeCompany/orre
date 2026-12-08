@@ -12,8 +12,8 @@ use orre_core::setting;
 use tempfile::TempDir;
 
 use super::describe::{
-    Action, Body, CallDescription, ClientDescription, ClientsDescription, Dialog, Header,
-    Inspector, LogDescription, RequestDescription, Section, SettingsDescription,
+    Action, Body, CallDescription, ClientDescription, ClientsDescription, Dialog, LogDescription,
+    RequestDescription, SettingsDescription,
 };
 use super::*;
 use crate::accounts::Accounts;
@@ -168,11 +168,11 @@ fn log(shown: &SettingsDescription) -> &LogDescription {
 }
 
 /// The clients listed, by name, with their level and switch.
-fn listed(shown: &SettingsDescription) -> Vec<(String, &'static str, bool)> {
+fn listed(shown: &SettingsDescription) -> Vec<(String, &str, bool)> {
     clients(shown)
         .clients
         .iter()
-        .map(|client| (client.name.clone(), client.level, client.on))
+        .map(|client| (client.name.clone(), client.level.as_str(), client.on))
         .collect()
 }
 
@@ -211,15 +211,16 @@ fn button(label: &str, enabled: bool) -> Action {
     Action::button(label, enabled)
 }
 
+/// Levels as a client's row shows them.
+const STANDARD: &str = "Rows with names · standard";
+const AGGREGATE: &str = "Totals only · aggregate";
+
 #[gpui_kit::test]
 fn the_kill_switch_and_a_clients_switch_refuse_without_forgetting(cx: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (shell, settings, cx) = open(cx, &scratch);
     let shown = describe(&shell, &settings, cx);
-    assert_eq!(
-        listed(&shown),
-        [("claude-code".to_owned(), "Standard", true)]
-    );
+    assert_eq!(listed(&shown), [("claude-code".to_owned(), STANDARD, true)]);
     assert_eq!(requests(&shown), ["my-agent"], "the request is listed");
     assert!(clients(&shown).ai_access);
 
@@ -229,11 +230,11 @@ fn the_kill_switch_and_a_clients_switch_refuse_without_forgetting(cx: &mut TestA
     assert!(!clients(&shown).ai_access);
     assert_eq!(
         clients(&shown).off_banner,
-        Some(("AI access is off", button("Turn on", true))),
+        Some("AI access is off"),
         "the off banner"
     );
     assert!(!cx.update(|_, cx| settings.read(cx).ai_on()));
-    click("ai-access-turn-on", cx);
+    click("ai-access", cx);
     assert!(setting::mcp_enabled(&scratch.db().reader().unwrap()).unwrap());
     assert_eq!(clients(&describe(&shell, &settings, cx)).off_banner, None);
 
@@ -241,7 +242,7 @@ fn the_kill_switch_and_a_clients_switch_refuse_without_forgetting(cx: &mut TestA
     assert_eq!(scratch.access("claude-code"), ClientAccess::Revoked);
     assert_eq!(
         listed(&describe(&shell, &settings, cx)),
-        [("claude-code".to_owned(), "Standard", false)],
+        [("claude-code".to_owned(), STANDARD, false)],
         "off, keeping its level"
     );
     click("client-on-claude-code", cx);
@@ -252,7 +253,7 @@ fn the_kill_switch_and_a_clients_switch_refuse_without_forgetting(cx: &mut TestA
     );
     assert_eq!(
         listed(&describe(&shell, &settings, cx)),
-        [("claude-code".to_owned(), "Standard", true)]
+        [("claude-code".to_owned(), STANDARD, true)]
     );
 }
 
@@ -300,14 +301,19 @@ fn a_request_is_enabled_at_aggregate_through_the_dialog(cx: &mut TestAppContext)
     assert_eq!(
         listed(&shown),
         [
-            ("claude-code".to_owned(), "Standard", true),
-            ("my-agent".to_owned(), "Aggregate", true),
+            ("claude-code".to_owned(), STANDARD, true),
+            ("my-agent".to_owned(), AGGREGATE, true),
         ],
         "now a client"
     );
     assert!(requests(&shown).is_empty());
-    let inspector = shown.inspector.expect("the new client is selected");
-    assert_eq!(inspector.header.title, "my-agent");
+    let selected: Vec<&str> = clients(&shown)
+        .clients
+        .iter()
+        .filter(|client| client.selected)
+        .map(|client| client.name.as_str())
+        .collect();
+    assert_eq!(selected, ["my-agent"], "the new client is selected");
 }
 
 #[gpui_kit::test]
@@ -318,8 +324,8 @@ fn ignore_hides_a_request_and_remove_forgets_a_client(cx: &mut TestAppContext) {
     assert_eq!(scratch.access("my-agent"), ClientAccess::Ignored);
     assert!(requests(&describe(&shell, &settings, cx)).is_empty());
 
-    click("client-claude-code", cx);
-    click("remove-client", cx);
+    click("client-menu-claude-code", cx);
+    click("option-remove-client", cx);
     assert_eq!(
         describe(&shell, &settings, cx).dialog,
         Some(Dialog {
@@ -397,8 +403,8 @@ fn the_access_log_shows_calls_and_filters_by_client(cx: &mut TestAppContext) {
 
     // "Open access log" from a client: its calls only.
     click("settings-clients", cx);
-    click("client-claude-code", cx);
-    click("open-access-log", cx);
+    click("client-menu-claude-code", cx);
+    click("option-open-log", cx);
     let shown = describe(&shell, &settings, cx);
     assert_eq!(shown.title, "Access log");
     assert_eq!(selected_tab(&shown), "MCP");
@@ -775,15 +781,13 @@ fn the_export_dialog_counts_and_follows_its_toggles(cx: &mut TestAppContext) {
 fn the_sample_clients_are_described_in_full(cx: &mut TestAppContext) {
     let settings = cx.new(SettingsView::fixture_off);
     let shown = cx.update(|cx| settings.read(cx).describe());
-    let client = |name: &str, level, last: &str, calls: &str, on, selected| ClientDescription {
+    let client = |name: &str, level: &str, last: &str, on, selected| ClientDescription {
         name: name.to_owned(),
-        level,
-        last_connected: last.to_owned(),
-        calls: calls.to_owned(),
+        level: level.to_owned(),
+        last_call: last.to_owned(),
         on,
         selected,
     };
-    let row = |label: &str, value: &str| (label.to_owned(), value.to_owned());
     let key = |label: &str, key: &'static str| Action::keyed(label, key, true);
     assert_eq!(
         shown,
@@ -800,18 +804,26 @@ fn the_sample_clients_are_described_in_full(cx: &mut TestAppContext) {
             error: None,
             body: Body::Clients(ClientsDescription {
                 ai_access: false,
-                off_banner: Some(("AI access is off", button("Turn on", true))),
+                footer_line: "Turn it on and claude-code and codex can call Orre again, at \
+                              their levels."
+                    .to_owned(),
+                add_client: button("Add a client…", true),
+                off_banner: Some("AI access is off"),
+                off_body: Some(
+                    "No client can read Orre. No calls refused so far today. Every switch and \
+                     level is kept."
+                        .to_owned()
+                ),
                 clients: vec![
-                    client("claude-code", "Standard", "Today, 10:42", "214", true, true),
-                    client("codex", "Pseudonymous", "3 Nov, 21:40", "12", true, false),
+                    client("claude-code", STANDARD, "Today, 10:42", true, true),
                     client(
-                        "claude-desktop",
-                        "Aggregate",
-                        "28 Oct, 08:15",
-                        "0",
-                        false,
+                        "codex",
+                        "Rows without names · pseudonymous",
+                        "3 Nov, 21:40",
+                        true,
                         false
                     ),
+                    client("claude-desktop", AGGREGATE, "28 Oct, 08:15", false, false),
                 ],
                 empty: None,
                 requests: vec![RequestDescription {
@@ -824,40 +836,12 @@ fn the_sample_clients_are_described_in_full(cx: &mut TestAppContext) {
                         .to_owned(),
                     actions: vec![button("Ignore", true), button("Enable…", true)],
                 }],
+                note: (
+                    "Orre answers only on this computer. The model decides where it goes next.",
+                    button("Add Pi with a local model…", true)
+                ),
             }),
-            inspector: Some(Inspector {
-                header: Header {
-                    title: "claude-code".to_owned(),
-                    figure: Some("214".to_owned()),
-                    caption: Some("Tool calls in 7 days · 1,906 rows returned".to_owned()),
-                },
-                sections: vec![
-                    Section {
-                        title: Some("Access".to_owned()),
-                        rows: vec![row("Level", "Standard")],
-                        actions: Vec::new(),
-                    },
-                    Section {
-                        title: Some("Connect".to_owned()),
-                        rows: vec![row("", "orre mcp --client claude-code")],
-                        actions: vec![button("Copy the command", true)],
-                    },
-                    Section {
-                        title: Some("Last 7 days".to_owned()),
-                        rows: vec![
-                            row("Read", "199 calls · 1,906 rows"),
-                            row("Wrote", "12 suggestions · 1 review"),
-                            row("Refused", "2 calls while AI access was off"),
-                        ],
-                        actions: vec![button("Open access log", true)],
-                    },
-                    Section {
-                        title: None,
-                        rows: Vec::new(),
-                        actions: vec![button("Remove client…", true)],
-                    },
-                ],
-            }),
+            inspector: None,
             notice: None,
             dialog: None,
             list_keys: vec![key("Move up", "up"), key("Move down", "down")],
@@ -917,8 +901,8 @@ fn an_unasked_reload_keeps_the_selected_client_and_an_open_dialog(cx: &mut TestA
     );
     assert!(requests(&after).contains(&"new-agent".to_owned()));
     assert_eq!(
-        after.inspector.map(|inspector| inspector.header.title),
-        Some("claude-code".to_owned())
+        cx.update(|_, cx| settings.read(cx).selected_client().cloned()),
+        Some(name("claude-code"))
     );
 }
 

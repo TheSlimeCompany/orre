@@ -1,5 +1,5 @@
-//! The Remove client dialog, opened by "Remove client…" in the client
-//! inspector.
+//! The Remove client dialog, opened by "Remove client…" in a client's …
+//! menu.
 //!
 //! Composed for M3.15 from the dialog spec (`DESIGN.md` → "Transactions
 //! additions" → **Dialogs**), as a destructive confirmation: "Remove

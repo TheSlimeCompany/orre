@@ -9,15 +9,21 @@
 //! colour for both states).
 //!
 //! Not built: the `motion-base` slide (the knob moves at once).
+//!
+//! [`Toggle::accent`] opts one toggle into 0.2's switch (`docs/DESIGN.md` →
+//! "Switch", SLI-157): a 32×18 track with a 14px knob and 2px inset. On:
+//! an `accent` track, `on-accent` knob at the end; hover `accent-hover`.
+//! Off: a `well` track with a `hairline-strong` ring, `muted` knob at the
+//! start; hover `track`. Only Settings · MCP uses it.
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, ElementId, IntoElement, ParentElement as _, RenderOnce, SharedString, Styled as _, Window,
-    div,
+    App, ElementId, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, SharedString, Styled as _, Window, div,
 };
 
 use crate::theme::focus::{FocusRingExt as _, FocusRingPlacement};
-use crate::theme::tokens::{color, opacity, radius, size, spacing};
+use crate::theme::tokens::{color, opacity, radius, size, spacing, v0_2};
 
 type Change = Box<dyn Fn(&bool, &mut Window, &mut App)>;
 
@@ -28,6 +34,8 @@ pub struct Toggle {
     on: bool,
     label: SharedString,
     disabled: bool,
+    accent: bool,
+    focus: Option<FocusHandle>,
     on_change: Option<Change>,
 }
 
@@ -40,6 +48,8 @@ impl Toggle {
             on,
             label: label.into(),
             disabled: false,
+            accent: false,
+            focus: None,
             on_change: None,
         }
     }
@@ -57,6 +67,19 @@ impl Toggle {
         self
     }
 
+    /// Draws it as 0.2's switch (see the module docs).
+    pub fn accent(mut self) -> Self {
+        self.accent = true;
+        self
+    }
+
+    /// Takes focus through `focus`, the owner's, so the owner can focus
+    /// it (Settings' kill switch, from the AI item).
+    pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
+    }
+
     pub fn is_on(&self) -> bool {
         self.on
     }
@@ -65,15 +88,35 @@ impl Toggle {
 impl RenderOnce for Toggle {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let on = self.on;
-        let focus = window
-            .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
-            .read(cx)
-            .clone();
+        let accent = self.accent;
+        let focus = self.focus.unwrap_or_else(|| {
+            window
+                .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
+                .read(cx)
+                .clone()
+        });
+        // 0.2: an 18px track, a 14px knob, and 14px of travel (32 wide).
+        let (knob_size, width, height) = if accent {
+            (v0_2::spacing::S3_5, v0_2::spacing::S8, v0_2::size::KEY_CAP)
+        } else {
+            (size::TOGGLE_KNOB, size::TOGGLE_WIDTH, size::CONTROL_XS)
+        };
+        let (track, knob_fill) = match (accent, on) {
+            (true, true) => (v0_2::color::ACCENT, v0_2::color::ON_ACCENT),
+            (true, false) => (v0_2::color::WELL, v0_2::color::MUTED),
+            (false, true) => (color::TEXT, color::CHROME),
+            (false, false) => (color::CONTROL_ACTIVE, color::TEXT_MUTED),
+        };
+        let track_hover = if on {
+            v0_2::color::ACCENT_HOVER
+        } else {
+            v0_2::color::TRACK
+        };
         let knob = div()
             .flex_none()
-            .size(size::TOGGLE_KNOB)
-            .rounded(radius::MD)
-            .bg(if on { color::CHROME } else { color::TEXT_MUTED });
+            .size(knob_size)
+            .rounded(if accent { knob_size } else { radius::MD })
+            .bg(knob_fill);
         let switch = gpui_kit::base::Switch::new(self.id)
             .checked(on)
             .disabled(self.disabled)
@@ -83,14 +126,19 @@ impl RenderOnce for Toggle {
             .flex_none()
             .items_center()
             .when(on, |this| this.justify_end())
-            .w(size::TOGGLE_WIDTH)
-            .h(size::CONTROL_XS)
+            .w(width)
+            .h(height)
             .p(spacing::S0_5)
-            .rounded(radius::SURFACE)
-            .bg(if on {
-                color::TEXT
-            } else {
-                color::CONTROL_ACTIVE
+            .rounded(if accent { height } else { radius::SURFACE })
+            .bg(track)
+            // The ring sits inside the 2px inset, so the knob doesn't move.
+            .when(accent && !on, |this| {
+                this.p(spacing::S0_5 - size::HAIRLINE)
+                    .border(size::HAIRLINE)
+                    .border_color(v0_2::color::HAIRLINE_STRONG)
+            })
+            .when(accent && !self.disabled, |this| {
+                this.hover(move |style| style.bg(track_hover))
             })
             .when(self.disabled, |this| this.opacity(opacity::DISABLED))
             .when_some(self.on_change, |this, handler| {
@@ -101,7 +149,7 @@ impl RenderOnce for Toggle {
         div()
             .flex()
             .flex_none()
-            .rounded(radius::SURFACE)
+            .rounded(if accent { height } else { radius::SURFACE })
             .child(switch)
             .focus_visible_ring(&focus, FocusRingPlacement::Outside, window)
     }

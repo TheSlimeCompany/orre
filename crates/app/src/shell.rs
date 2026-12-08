@@ -1479,11 +1479,20 @@ impl ShellView {
         let settings = self.settings.clone();
         match event {
             // A dialog opened from Settings takes its place in the scrim and
-            // gives it back when it closes; the Delete confirm stacks over
-            // it (`DESIGN.md` → "Dialog").
+            // gives it back when it closes; the Delete confirm, Add a client
+            // and its setup stack over it (`DESIGN.md` → "Dialog").
             SettingsEvent::EnableRequested(name) => {
                 let dialog = cx.new(|cx| EnableDialog::new(settings, name, window, cx));
                 self.replace_settings(dialog, window, cx);
+            }
+            SettingsEvent::AddClientRequested { pi } => {
+                let dialog = cx.new(|cx| EnableDialog::add(settings, pi, window, cx));
+                self.stack_dialog(dialog, window, cx);
+            }
+            SettingsEvent::SetupRequested(name) => {
+                let dialog = cx
+                    .new(|cx| crate::settings::setup::SetupDialog::new(settings, name, window, cx));
+                self.stack_dialog(dialog, window, cx);
             }
             SettingsEvent::RemoveRequested(name) => {
                 let dialog = cx.new(|cx| RemoveDialog::new(settings, name, window, cx));
@@ -1510,9 +1519,14 @@ impl ShellView {
         }
     }
 
-    /// Opens Settings on AI clients: the status bar's AI item.
+    /// Opens Settings on AI clients, with focus on the footer's kill
+    /// switch: the status bar's AI item (and SLI-160's sidebar line).
     pub fn show_ai_clients(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_settings(Some(Section::Clients), window, cx);
+        if self.settings_open() {
+            self.settings
+                .update(cx, |settings, cx| settings.focus_kill_switch(window, cx));
+        }
     }
 
     /// Opens the Settings dialog over the open view, on `section` or the
