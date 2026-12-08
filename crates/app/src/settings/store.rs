@@ -68,8 +68,20 @@ pub fn local(time: DateTime<Utc>) -> chrono::NaiveDateTime {
         .unwrap_or_else(|| time.naive_utc())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A fixed [`now`] for a test, so what it shows doesn't hang on the
+    /// date it runs.
+    pub(crate) static FIXED_NOW: std::cell::Cell<Option<Clock>> =
+        const { std::cell::Cell::new(None) };
+}
+
 /// The time now, and today's local date.
 pub fn now() -> Result<Clock, StoreError> {
+    #[cfg(test)]
+    if let Some(clock) = FIXED_NOW.with(std::cell::Cell::get) {
+        return Ok(clock);
+    }
     Ok(Clock {
         now: clock::now()?,
         today: schedule::local_today()?,

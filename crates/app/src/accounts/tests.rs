@@ -382,8 +382,8 @@ fn the_inspector_saves_a_rename_and_refuses_a_blank_name(cx: &mut TestAppContext
 }
 
 /// Enter in a dialog's field still submits through the field: the dialog
-/// leaves Enter to the focused element (`ui::dialog::init`, Argus PR #76),
-/// and the field's own Enter comes first.
+/// leaves Enter to the focused element (`ui::button::init`), and the
+/// field's own Enter comes first.
 #[gpui_kit::test]
 fn enter_in_a_dialogs_field_submits_it(cx: &mut TestAppContext) {
     let scratch = Scratch::new();

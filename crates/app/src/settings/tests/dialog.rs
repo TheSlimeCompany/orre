@@ -717,9 +717,9 @@ fn a_saved_files_name_is_escaped_in_the_footer(cx: &mut TestAppContext) {
 
 // Enter on a dialog's focused button ------------------------------------------------
 
-/// Argus (PR #76): when the checks pass Restore has focus, and Enter
-/// presses it, as Space and a click do: the restore runs and Settings comes
-/// back on Backups with the report.
+/// When the checks pass Restore has focus, and Enter presses it, as Space
+/// and a click do: the restore runs and Settings comes back on Backups with
+/// the report.
 #[gpui_kit::test]
 fn enter_on_the_focused_restore_button_restores(cx: &mut TestAppContext) {
     let scratch = Scratch::new();
@@ -765,14 +765,21 @@ fn enter_on_the_delete_confirms_cancel_cancels_once(cx: &mut TestAppContext) {
 
 // Recent and One a month ------------------------------------------------------------
 
-/// Argus (PR #76, AC1): Settings lists the last ten automatic backups under
-/// Recent and only the newest automatic backup of each earlier month under
-/// One a month. Of two from last month only the newer is listed, and one
-/// from 2024 isn't; the footer's total counts the rows shown, so neither
-/// of those is in it.
+/// Settings lists the last ten automatic backups under Recent and only the
+/// newest automatic backup of each earlier month under One a month. Of two
+/// from last month only the newer is listed, and one from 2024 isn't; the
+/// footer's total counts the rows shown, so neither of those is in it.
 #[gpui_kit::test]
 fn one_a_month_lists_only_each_earlier_months_newest_backup(cx: &mut TestAppContext) {
-    use chrono::{Datelike as _, TimeZone as _, Utc};
+    use chrono::{TimeZone as _, Utc};
+    // Mid-month, so the groups don't hang on the date the test runs.
+    let now = Utc.with_ymd_and_hms(2026, 12, 8, 12, 0, 0).unwrap();
+    super::super::store::FIXED_NOW.with(|fixed| {
+        fixed.set(Some(super::super::data::Clock {
+            now,
+            today: now.date_naive(),
+        }))
+    });
     let scratch = Scratch::new();
     let (shell, settings, cx) = open(cx, &scratch);
     let dir = backup::backups_dir(&scratch.path);
@@ -782,18 +789,13 @@ fn one_a_month_lists_only_each_earlier_months_newest_backup(cx: &mut TestAppCont
         std::fs::write(&path, "x").unwrap();
         path
     };
-    let now = Utc::now();
     for second in 1..=10 {
         plant(
             backup::Reason::Import,
             now - chrono::TimeDelta::seconds(second),
         );
     }
-    let (year, month) = match now.month() {
-        1 => (now.year() - 1, 12),
-        month => (now.year(), month - 1),
-    };
-    let last_month = |day| Utc.with_ymd_and_hms(year, month, day, 9, 0, 0).unwrap();
+    let last_month = |day| Utc.with_ymd_and_hms(2026, 11, day, 9, 0, 0).unwrap();
     let newer = plant(backup::Reason::Import, last_month(15));
     plant(backup::Reason::Import, last_month(2));
     plant(

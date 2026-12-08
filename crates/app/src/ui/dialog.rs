@@ -290,8 +290,7 @@ impl RenderOnce for Dialog {
                 }
                 true
             })
-            // Enter in a field submits through the field; Enter on a button
-            // presses it (`button::init` keeps it from the host's Confirm).
+            // Enter on a focused button: see `button::init`.
             .on_ok(|_, _, _| false)
             .popup(surface)
     }
@@ -404,9 +403,9 @@ mod tests {
         }
     }
 
-    /// Argus (PR #76): Enter on the focused button in a dialog presses it,
-    /// once, as Space does; the stock host's Enter binding no longer takes
-    /// the key first (`button::init`).
+    /// Enter on the focused button in a dialog presses it, once, as Space
+    /// does; the stock host's Enter binding doesn't take the key first
+    /// (`button::init`).
     #[gpui_kit::test]
     fn enter_presses_the_focused_button_once(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::test::TestWindowExt as _;

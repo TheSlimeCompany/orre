@@ -272,7 +272,7 @@ the build. Everything else follows `DESIGN.md` → "Settings" or the records abo
    current database's). "Since this backup" counts committed imports, applied change
    batches and suggestions created after it. "Recent" and "One a month" follow
    rotation: an automatic backup outside the 10 most recent automatic ones is a month's.
-   *Changed 2026-12-08 (SLI-162, Argus):* only when it's its month's newest within the
+   *Changed 2026-12-08 (SLI-162):* only when it's its month's newest within the
    window; see "Decision record: Settings as a dialog", 7.
    *Changed 2026-11-19 (R.12):* the Backups screen also shows the total size and has
    Delete backup… ("Decision record: backup retention and presets").
@@ -574,7 +574,7 @@ SLI-162 (`DESIGN.md` → "Settings: a dialog", "Backups and restore", "Dialog").
    when backups are taken, and how the failures of Back up now, Save a copy and Delete
    are shown. Restore can't report its steps one by one without a progress hook in
    core's restore; its fourth row says only that Orre opens the restored books.
-7. **The groups follow rotation's own rule** (Argus on PR #76, AC1; `DESIGN.md`: "Recent
+7. **The groups follow rotation's own rule** (SLI-162 AC1; `DESIGN.md`: "Recent
    holds the last 10 automatic backups and every one the user took; One a month the
    newest automatic backup of each earlier month, for a year"). `backup::kept` says, for
    each backup at a time, `Recent`, `Monthly` or `Not`; `backup::to_delete` is its
@@ -582,13 +582,13 @@ SLI-162 (`DESIGN.md` → "Settings: a dialog", "Backups and restore", "Dialog").
    automatic backup past the recent ten. **Core changed** (it was app-only before): the
    rule moved, retention didn't. A `Not` backup (a second one in a month, one older than
    the year, or a planted file) is in neither group and isn't in the footer's "N backups,
-   X MB in all" either, which counts the rows the groups show (Aris). It stays on disk
+   X MB in all" either, which counts the rows the groups show. It stays on disk
    until the next automatic backup's rotation, and `orre backup --list`, which lists
    files, still lists it. `DESIGN.md`'s footer line ("14 backups, 61.9 MB in all") doesn't
    say whether it means the rows or the files; if it means the files, the filter at the
    top of `settings::backups::total` is the one line to drop. A group of its own would need
    copy from Paper.
-8. **Enter presses the focused button** (Argus on PR #76, AC4/AC8). The stock button's
+8. **Enter presses the focused button** (SLI-162 AC4/AC8). The stock button's
    Enter and Space are a key-down listener that clicks on the key-up, and GPUI dispatches
    a key's bound action before key-down listeners. The stock `gpui-base` dialog binds
    Enter to its Confirm action in its `Dialog` context, and Orre's dialogs decline it

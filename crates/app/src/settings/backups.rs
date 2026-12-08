@@ -134,8 +134,7 @@ pub const CAPTION: &str =
 ///
 /// It counts the rows the groups show, Recent and One a month: a backup
 /// rotation deletes next ([`Kept::Not`]) is left out, as it is from the
-/// list (Aris, Argus round on PR #76). Counting every file on disk instead
-/// is this one filter.
+/// list. Counting every file on disk instead is this one filter.
 pub fn total(rows: &[BackupRow]) -> Option<String> {
     let rows: Vec<&BackupRow> = rows.iter().filter(|row| row.kept != Kept::Not).collect();
     if rows.is_empty() {
@@ -710,8 +709,8 @@ mod tests {
         runs.iter().map(|run| format!("{run:?}")).collect()
     }
 
-    /// Aris (Argus round on PR #76): the footer counts the rows the groups
-    /// show; a backup rotation deletes next is in neither, nor the total.
+    /// The footer counts the rows the groups show; a backup rotation
+    /// deletes next is in neither, nor the total.
     #[test]
     fn the_total_counts_only_the_rows_shown() {
         let mut rows = super::super::fixture::backups().rows;

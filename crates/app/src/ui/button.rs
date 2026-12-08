@@ -93,8 +93,8 @@ const CONTEXT: &str = "OrreButton";
 /// on the key-up, and GPUI runs a key's bound action before key-down
 /// listeners. So a container that binds Enter took it first: the stock
 /// dialog host binds it to Confirm, which Orre's dialogs decline without
-/// passing the key on, and Enter on a dialog's button did nothing (Argus,
-/// PR #76). `NoAction` in this context, deeper than any container's, outranks
+/// passing the key on, and Enter on a dialog's button did nothing.
+/// `NoAction` in this context, deeper than any container's, outranks
 /// those bindings while a button has focus and leaves Enter to the button's
 /// own activation. Elsewhere they apply as before.
 pub fn init(cx: &mut App) {
@@ -2155,10 +2155,10 @@ mod tests {
 
     gpui_kit::actions!(orre_button_test, [Outer]);
 
-    /// Argus (PR #76): a container that binds Enter (as the stock dialog
-    /// host does) keeps it while it has focus, but Enter on a focused
-    /// button inside it presses the button, once, and not the container's
-    /// action ([`init`]).
+    /// A container that binds Enter (as the stock dialog host does) keeps
+    /// it while it has focus, but Enter on a focused button inside it
+    /// presses the button, once, and not the container's action
+    /// ([`init`]).
     #[gpui_kit::test]
     fn enter_on_a_focused_button_beats_its_containers_binding(cx: &mut TestAppContext) {
         let (clicks, handler) = counter();

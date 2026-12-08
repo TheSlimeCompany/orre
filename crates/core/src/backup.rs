@@ -384,7 +384,7 @@ pub fn parse_file_name(name: &str) -> Option<(Reason, DateTime<Utc>)> {
 /// the files rotation couldn't delete are logged and tried again next time.
 pub fn create(db: &Database, reason: Reason) -> Result<Backup, Error> {
     let backup = snapshot(db.conn(), db.path(), reason)?;
-    rotate_after(db.path(), reason);
+    rotate_after(db.path(), reason, &backup.path);
     Ok(backup)
 }
 
@@ -406,7 +406,7 @@ pub fn create_from_path(db_path: &Path, reason: Reason) -> Result<Backup, Error>
     conn.pragma_update(None, "trusted_schema", false)?;
     let backup = snapshot(&conn, db_path, reason)?;
     drop(conn);
-    rotate_after(db_path, reason);
+    rotate_after(db_path, reason, &backup.path);
     Ok(backup)
 }
 
@@ -420,15 +420,18 @@ pub(crate) fn create_with_connection(
     reason: Reason,
 ) -> Result<Backup, Error> {
     let backup = snapshot(conn, db_path, reason)?;
-    rotate_after(db_path, reason);
+    rotate_after(db_path, reason, &backup.path);
     Ok(backup)
 }
 
-fn rotate_after(db_path: &Path, reason: Reason) {
+/// Rotates after an automatic backup, never deleting `new_backup`, the one
+/// just taken: with ten or more automatic backups dated after now (a clock
+/// set back, or planted files) it would rank past the recent ones.
+fn rotate_after(db_path: &Path, reason: Reason, new_backup: &Path) {
     if !reason.is_automatic() {
         return;
     }
-    if let Err(err) = rotate(db_path, now()) {
+    if let Err(err) = rotate_keeping(db_path, now(), Some(new_backup)) {
         tracing::warn!(error = %err, "couldn't rotate old backups");
     }
 }
@@ -571,10 +574,22 @@ fn month_number(at: DateTime<Utc>) -> i32 {
 /// skipped; if others can't be deleted, the rest still are and the first
 /// error is returned.
 pub fn rotate(db_path: &Path, now: DateTime<Utc>) -> Result<Vec<PathBuf>, Error> {
+    rotate_keeping(db_path, now, None)
+}
+
+/// [`rotate`], leaving `keep` in place even when [`to_delete`] selects it.
+fn rotate_keeping(
+    db_path: &Path,
+    now: DateTime<Utc>,
+    keep: Option<&Path>,
+) -> Result<Vec<PathBuf>, Error> {
     let backups = list(db_path)?;
     let mut deleted = Vec::new();
     let mut first_error = None;
     for backup in to_delete(&backups, now) {
+        if Some(backup.path.as_path()) == keep {
+            continue;
+        }
         match fs::remove_file(&backup.path) {
             Ok(()) => deleted.push(backup.path.clone()),
             Err(err) if err.kind() == io::ErrorKind::NotFound => {}
