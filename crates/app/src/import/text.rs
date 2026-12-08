@@ -535,7 +535,7 @@ fn mismatch_body(preview: &ImportPreview) -> Vec<Seg> {
 }
 
 /// The locked-period block (Paper `6NX-0`), when rows fall on or before
-/// the account's lock date. Unlocking is in Reviews (M3.12).
+/// the account's lock date. Unlocking is in the Inbox (M3.12).
 pub fn locked(preview: &ImportPreview) -> Option<Block> {
     let mut through = None;
     let mut rows = 0;
@@ -556,7 +556,7 @@ pub fn locked(preview: &ImportPreview) -> Option<Block> {
             plain(format!("{} is reconciled through ", preview.account().name)),
             day(through),
             plain(format!(
-                ". {} out unless you unlock it in Reviews; the other ",
+                ". {} out unless you unlock it in the Inbox; the other ",
                 if rows == 1 {
                     "This row stays"
                 } else {

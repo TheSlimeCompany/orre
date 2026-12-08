@@ -869,6 +869,13 @@ impl SettingsView {
         }
     }
 
+    /// Whether focus is on the open page's list, where [`Self::opened`]
+    /// puts it on Clients, the access log and Backups.
+    #[cfg(test)]
+    pub(crate) fn list_is_focused(&self, window: &Window) -> bool {
+        self.list_focus.is_focused(window)
+    }
+
     /// Moves the selection in the open list (the arrow keys,
     /// [`list::step`]).
     pub fn select_next(&mut self, to: Move, cx: &mut Context<Self>) {
