@@ -178,6 +178,8 @@ M1.20–M1.27 have no CLI commands yet.
 ## `crates/import`
 
 - `Importer` trait, `SourceFile` and detection (M1.6).
+- `outcome`: `check_file` refuses a file that can't be a statement (`NotAStatement`);
+  `has_no_rows` (SLI-167, SLI-93).
 - `csv`: `CsvImporter` over a `CsvMapping` (M1.7); `csv::MappingDraft`, `FileLayout`,
   `CsvFile::read`, `date_formats`, `CsvImporter::problem_text` (M3.4).
 - `preset`: `Preset`, `Presets::bundled` (M1.8); `Preset::to_toml`/`Preset::new`,

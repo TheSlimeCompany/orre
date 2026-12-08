@@ -652,6 +652,11 @@ pub fn corrections(preview: &ImportPreview) -> Option<Block> {
     })
 }
 
+/// What `orre import` says when the file has no rows and no balance
+/// ([`orre_import::has_no_rows`]), as with a CSV of only its header row
+/// (SLI-93): not that the account already has them.
+pub const NO_ROWS: &str = "The file has no rows to import.";
+
 /// Why a preview that [`ImportPreview::is_nothing_new`] has nothing to
 /// import, as a clause: `orre import` writes it after "Nothing new to
 /// import: ". Only when no row is flagged does the account have every row;

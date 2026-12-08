@@ -269,6 +269,43 @@ fn a_file_that_isnt_a_statement_stays_on_file(cx: &mut TestAppContext) {
     });
 }
 
+/// SLI-167: an image saved with a CSV name stays on the File step too.
+#[gpui_kit::test]
+fn an_image_named_as_a_csv_stays_on_file(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, cx) = open(cx, &scratch);
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("statement.csv");
+    std::fs::write(&path, b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR").unwrap();
+    shell.update_in(cx, |shell, window, cx| {
+        shell.open_import(Some(path), window, cx)
+    });
+    redraw(cx);
+    let dialog = dialog_of(&shell, cx);
+    cx.update(|_, cx| {
+        let dialog = dialog.read(cx);
+        assert_eq!(dialog.step(), Step::File);
+        assert_eq!(
+            dialog.problem().map(|p| p.to_string()).as_deref(),
+            Some("Orre imports CSV, OFX and QFX files, and statement.csv isn't one it can read.")
+        );
+    });
+}
+
+/// The File step's "Reading …" caption shows the file's name inert.
+#[test]
+fn the_reading_caption_shows_the_name_inert() {
+    assert_eq!(reading_caption("statement.csv"), "Reading statement.csv…");
+    assert_eq!(
+        reading_caption("x\nEvil\u{202E}fdp.exe\x1b[31m.csv"),
+        "Reading x Evil\\u{202e}fdp.exe\\u{1b}[31m.csv…"
+    );
+    assert_eq!(
+        reading_caption(&"a".repeat(70)),
+        format!("Reading {}……", "a".repeat(64))
+    );
+}
+
 /// The bank's corrections (R.4): the Review step counts them and says what
 /// importing does, its button names them, and pressing it accepts them.
 #[gpui_kit::test]

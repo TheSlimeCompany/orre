@@ -17,6 +17,7 @@
 use chrono::NaiveDate;
 use orre_core::account::{Account, AccountKind};
 use orre_core::id::AccountId;
+use orre_core::inert::{NAME_CAP, inert};
 use orre_core::money::Currency;
 use orre_core::statement::{RowProblem, SourceLocation, Statement, StatementLine};
 use orre_import::csv::{
@@ -132,14 +133,19 @@ pub fn can_import_into(account: &Account) -> bool {
 impl Session {
     /// Starts importing `file`: decides how to read it and, when it's clear,
     /// the account. `accounts` are the database's; `selected` is the account
-    /// selected in the accounts panel, preferred when it fits. Fails only
-    /// for a file that is neither OFX nor CSV Orre can split.
+    /// selected in the accounts panel, preferred when it fits. Fails for a
+    /// file that can't be a statement ([`orre_import::check_file`]: an
+    /// image, a PDF, a workbook, binary bytes with NULs), whatever it's
+    /// called, and for one that is neither OFX nor CSV Orre can split.
     pub fn open(
         file: SourceFile,
         presets: &Presets,
         accounts: &[Account],
         selected: Option<AccountId>,
     ) -> Result<Session, String> {
+        if orre_import::check_file(&file).is_err() {
+            return Err(unreadable(&file));
+        }
         let importable: Vec<&Account> = accounts.iter().filter(|a| can_import_into(a)).collect();
         if OfxImporter::new().detect(&file) >= Detection::Format {
             let parsed = OfxImporter::new().parse(&file).map_err(|error| {
@@ -215,10 +221,7 @@ impl Session {
                 let readable = parsed.as_ref().is_ok_and(|parsed| parsed.width() >= 2);
                 let csv_named = matches!(file.extension().as_deref(), Some("csv" | "tsv" | "txt"));
                 if !readable && !csv_named {
-                    return Err(format!(
-                        "Orre imports CSV, OFX and QFX files, and {} isn't one it can read.",
-                        file.name()
-                    ));
+                    return Err(unreadable(&file));
                 }
                 let draft = match &parsed {
                     Ok(parsed) => MappingDraft::suggest(parsed, layout),
@@ -609,6 +612,15 @@ fn default_account(
     }
 }
 
+/// Why a file Orre can't read is refused, here and by `orre import`. The
+/// name is shown [`inert`]: it's whatever the file is called.
+pub(crate) fn unreadable(file: &SourceFile) -> String {
+    format!(
+        "Orre imports CSV, OFX and QFX files, and {} isn't one it can read.",
+        inert(file.name(), NAME_CAP, false)
+    )
+}
+
 /// `text` with its first letter capitalised and a full stop: core's and the
 /// importers' messages are clauses.
 pub fn sentence(text: &str) -> String {
@@ -926,6 +938,120 @@ amount = { column = 3 }
         assert_eq!(
             error,
             "Orre imports CSV, OFX and QFX files, and notes.pdf isn't one it can read."
+        );
+    }
+
+    /// SLI-167: an image, a PDF, a workbook or bytes with NULs is refused
+    /// whatever it's called, so the dialog never reaches the Map step.
+    #[test]
+    fn a_file_with_a_binary_signature_or_nuls_is_refused_before_map() {
+        let accounts = [account(1, "Current", Currency::GBP, None)];
+        let files: [(&str, &[u8]); 8] = [
+            ("x.csv", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"),
+            ("x.csv", b"\xff\xd8\xff\xe0\0\x10JFIF"),
+            ("x.csv", b"GIF89a\x01\0\x01\0"),
+            ("x.csv", b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n"),
+            ("x.csv", b"PK\x03\x04\x14\0\x06\0[Content_Types].xml"),
+            ("x.csv", b"\x12\0\x34\0\0\x56"),
+            ("x.ofx", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"),
+            ("x.ofx", b"OFXHEADER:100\n\0\0DATA:OFXSGML\n"),
+        ];
+        for (name, bytes) in files {
+            let file = SourceFile::from_bytes(name, bytes.to_vec());
+            let error = Session::open(file, &presets(), &accounts, None).unwrap_err();
+            assert_eq!(
+                error,
+                format!("Orre imports CSV, OFX and QFX files, and {name} isn't one it can read."),
+                "{bytes:?}"
+            );
+        }
+    }
+
+    /// SLI-167: every CSV, TSV, OFX and QFX fixture still opens.
+    #[test]
+    fn every_fixture_still_opens() {
+        fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else {
+                    out.push(path);
+                }
+            }
+        }
+        let mut paths = Vec::new();
+        walk(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures"),
+            &mut paths,
+        );
+        let accounts = [account(1, "Current", Currency::GBP, None)];
+        let mut opened = 0;
+        for path in paths {
+            let file = SourceFile::read(&path).unwrap();
+            if !matches!(
+                file.extension().as_deref(),
+                Some("csv" | "tsv" | "ofx" | "qfx")
+            ) {
+                continue;
+            }
+            let opens = Session::open(file, &presets(), &accounts, None);
+            assert!(opens.is_ok(), "{}: {opens:?}", path.display());
+            opened += 1;
+        }
+        assert_eq!(opened, 20);
+    }
+
+    /// UTF-16 without a byte order mark has NULs on one side of each pair
+    /// only: it still opens, for the Encoding select on the Map step.
+    #[test]
+    fn a_bom_less_utf16_csv_still_opens() {
+        let text = "Date,Description,Amount\n01/11/2026,A,-1.00\n";
+        let le: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let be: Vec<u8> = text.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        for bytes in [le, be] {
+            let file = SourceFile::from_bytes("x.csv", bytes);
+            let session = Session::open(file, &presets(), &[], None).unwrap();
+            assert!(session.csv().is_some());
+        }
+
+        let mut with_mark = vec![0xff, 0xfe];
+        with_mark.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+        let file = SourceFile::from_bytes("x.csv", with_mark);
+        assert!(Session::open(file, &presets(), &[], None).is_ok());
+    }
+
+    #[test]
+    fn a_binary_with_scattered_nuls_is_refused() {
+        let file = SourceFile::from_bytes("x.csv", vec![0x12, 0x00, 0x34, 0x00, 0x00, 0x56]);
+        assert_eq!(
+            Session::open(file, &presets(), &[], None).unwrap_err(),
+            "Orre imports CSV, OFX and QFX files, and x.csv isn't one it can read."
+        );
+    }
+
+    /// The refusal shows the file's name inert: a line break, a terminal
+    /// escape or a bidi override in it can't add a line, colour or reorder
+    /// the caption (or a terminal, through `orre import`). A long name is
+    /// cut.
+    #[test]
+    fn a_refused_files_name_is_shown_inert() {
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        let file = SourceFile::from_bytes("x\nEvil\u{202E}fdp.exe\x1b[31m.csv", png.clone());
+        assert_eq!(
+            Session::open(file, &presets(), &[], None).unwrap_err(),
+            "Orre imports CSV, OFX and QFX files, and x Evil\\u{202e}fdp.exe\\u{1b}[31m.csv \
+             isn't one it can read."
+        );
+
+        let long = format!("{}.csv", "a".repeat(70));
+        let file = SourceFile::from_bytes(&long, png);
+        assert_eq!(
+            Session::open(file, &presets(), &[], None).unwrap_err(),
+            format!(
+                "Orre imports CSV, OFX and QFX files, and {}… isn't one it can read.",
+                "a".repeat(64)
+            )
         );
     }
 
