@@ -8,6 +8,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use orre_core::db::Database;
 use orre_core::reporting::Period;
+use orre_core::reporting::home_state::HomeState;
 use orre_core::reporting::overview::{OverviewQuery, overview as core_overview};
 use orre_core::reporting::period::MonthStart;
 use tempfile::TempDir;
@@ -595,4 +596,90 @@ fn a_stored_amount_beyond_the_cap_shows_the_failed_state(cx: &mut TestAppContext
         ),
         "{body}"
     );
+}
+
+// Home's read, through the store ---------------------------------------------------
+
+/// The database file's bytes, to show a read leaves them as they were.
+fn file_bytes(path: &std::path::Path) -> Vec<u8> {
+    std::fs::read(path).unwrap()
+}
+
+fn november_query() -> OverviewQuery {
+    OverviewQuery {
+        month: month(2026, 11),
+        account: None,
+        today: Scratch::today(),
+    }
+}
+
+#[test]
+fn load_home_returns_the_same_overview_as_load() {
+    let scratch = Scratch::new();
+    let store = OverviewStore::new(scratch.path.clone());
+    let cancel = orre_core::cancel::Cancel::never();
+    let query = november_query();
+    let read = store.load_home(&query, &cancel).unwrap();
+    assert_eq!(read.overview, store.load(&query, &cancel).unwrap());
+    assert_eq!(read.home.period, month(2026, 11));
+    let db = Database::open(&scratch.path).unwrap();
+    let reader = db.reader().unwrap();
+    let expected = orre_core::reporting::home_state::home_overview(&reader, &query).unwrap();
+    assert_eq!(read, expected);
+    assert_eq!(read.home.state, Some(HomeState::MidMonth));
+    assert!(!read.home.targets.is_empty());
+}
+
+#[test]
+fn land_home_uses_the_landing_month_and_its_home_matches() {
+    let scratch = Scratch::new();
+    let store = OverviewStore::new(scratch.path.clone());
+    let cancel = orre_core::cancel::Cancel::never();
+    // Two months on, January has no rows yet (as in the landing test).
+    let query = OverviewQuery {
+        month: month(2027, 1),
+        account: None,
+        today: NaiveDate::from_ymd_opt(2027, 1, 20).unwrap(),
+    };
+    let read = store.land_home(&query, &cancel).unwrap();
+    assert_eq!(read.overview, store.land(&query, &cancel).unwrap());
+    assert_eq!(read.overview.selected.period, month(2026, 11));
+    assert_eq!(read.home.period, month(2026, 11));
+    let landed = store
+        .load_home(
+            &OverviewQuery {
+                month: month(2026, 11),
+                ..query
+            },
+            &cancel,
+        )
+        .unwrap();
+    assert_eq!(read.home, landed.home);
+    assert_eq!(
+        read.home.state,
+        Some(orre_core::reporting::home_state::HomeState::MonthClose)
+    );
+}
+
+#[test]
+fn a_cancelled_home_read_is_an_error() {
+    let scratch = Scratch::new();
+    let store = OverviewStore::new(scratch.path.clone());
+    let cancel = orre_core::cancel::Cancel::new();
+    cancel.cancel();
+    assert!(store.load_home(&november_query(), &cancel).is_err());
+    assert!(store.land_home(&november_query(), &cancel).is_err());
+}
+
+#[test]
+fn a_home_read_writes_nothing_to_the_database_file() {
+    let scratch = Scratch::new();
+    let store = OverviewStore::new(scratch.path.clone());
+    let cancel = orre_core::cancel::Cancel::never();
+    // Open and close once first: opening may finish setting up the file.
+    store.load(&november_query(), &cancel).unwrap();
+    let before = file_bytes(&scratch.path);
+    store.load_home(&november_query(), &cancel).unwrap();
+    store.land_home(&november_query(), &cancel).unwrap();
+    assert!(file_bytes(&scratch.path) == before, "the file changed");
 }

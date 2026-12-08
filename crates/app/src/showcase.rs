@@ -11,6 +11,8 @@
 //!   keyboard.
 //! - **Stock components**: the `gpui-component` controls `docs/DESIGN.md`
 //!   uses unwrapped, as the stock theme map draws them.
+//! - **0.2**: the 0.2 tokens and the opt-in 0.2 primitives (nav item,
+//!   buttons, field, empty block), on `ground`.
 //!
 //! Development only: nothing here is product UI, and it shows synthetic data.
 //!
@@ -19,6 +21,7 @@
 mod components;
 mod foundations;
 mod stock;
+mod v0_2;
 
 use std::collections::BTreeSet;
 
@@ -75,6 +78,7 @@ pub struct Showcase {
     /// What the last live button, chip or agent action was, as feedback.
     last_action: SharedString,
     stock: stock::StockState,
+    v0_2: v0_2::State,
 }
 
 impl Showcase {
@@ -92,6 +96,7 @@ impl Showcase {
             ),
             last_action: "Nothing yet".into(),
             stock: stock::StockState::new(window, cx),
+            v0_2: v0_2::State::new(window, cx),
         }
         .with_initial_selection()
     }
@@ -163,6 +168,7 @@ impl Render for Showcase {
             .child(foundations::board())
             .child(components::board(self, window, cx))
             .child(stock::board(self, cx))
+            .child(v0_2::board(self, window, cx))
     }
 }
 

@@ -16,6 +16,7 @@
   --color-ink-2: #C3C9D1;
   --color-muted: #8A939D;
   --color-faint: #7C8590;
+  --color-shortcut-pressed: #808994;
   --color-indicator: #666E79;
   --color-accent: #2F6BE6;
   --color-accent-hover: #2862DA;
@@ -25,6 +26,7 @@
   --color-accent-tint: #2F6BE61F;
   --color-on-accent: #FFFFFF;
   --color-on-accent-key: #FFFFFF29;
+  --color-accent-key: #2357C4;
   --color-attention: #F2B04A;
   --color-broken: #F2645A;
   --color-broken-tint: #F2645A1F;

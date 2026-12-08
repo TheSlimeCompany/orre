@@ -434,7 +434,7 @@ fn a_bulk_categorise_can_be_undone(cx: &mut TestAppContext) {
     }
     assert_eq!(
         describe(&view, cx).undo_message(),
-        Some("Categorised 3 transactions as Clothing")
+        Some("3 set to Clothing")
     );
     assert!(shows("undo-change", cx));
 
@@ -1342,7 +1342,7 @@ fn a_click_on_the_undo_bar_does_not_reach_the_row_beneath(cx: &mut TestAppContex
         view.update(cx, |view, _| {
             view.undo = Some(Undo {
                 action: UndoAction::Include(keep),
-                message: "Categorised 3 transactions as Clothing".into(),
+                message: "3 set to Clothing".into(),
             });
         });
     });
@@ -1553,4 +1553,364 @@ fn space_types_in_the_search_field_and_clicks_a_toolbar_chip(cx: &mut TestAppCon
     redraw(cx);
     assert!(describe(&view, cx).toolbar.chips[3].active);
     assert_eq!(selected(&view, cx).len(), before.len());
+}
+
+// Two lanes for the bar over the rows (SLI-166) ------------------------------
+
+/// The shell on Transactions over `scratch`, in a real window `width` wide
+/// and 900 tall, as `orre` lays it out: the panel, the table, the inspector.
+fn open_shell_database(
+    cx: &mut TestAppContext,
+    scratch: &Scratch,
+    width: f32,
+) -> (Entity<TransactionsView>, VisualTestContext) {
+    use gpui_kit::{Bounds, WindowBounds, WindowOptions, point, px, size};
+
+    setup(cx);
+    cx.update(crate::shell::init);
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+            point(px(0.), px(0.)),
+            size(px(width), px(900.)),
+        ))),
+        ..Default::default()
+    };
+    let store = TransactionStore::new(scratch.path.clone());
+    let (window, shell) = cx
+        .update(|cx| {
+            gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| {
+                    let accounts = cx.new(|_| {
+                        crate::accounts::Accounts::fixture(crate::accounts::fixture::accounts())
+                    });
+                    crate::shell::ShellView::with_sources(
+                        crate::shell::View::Transactions,
+                        accounts,
+                        Source::Database(store),
+                        window,
+                        cx,
+                    )
+                })
+            })
+        })
+        .expect("open test window");
+    let mut cx = VisualTestContext::from_window(window, cx);
+    redraw(&mut cx);
+    let view = cx.update(|_, cx| shell.read(cx).transactions().clone());
+    (view, cx)
+}
+
+/// Selects the first three scratch rows and categorises them as Clothing
+/// from the bulk-action bar's menu, as a user does. Returns the three and
+/// the bounds of "Create rule" as they were before the change.
+fn bulk_categorise_three(
+    view: &Entity<TransactionsView>,
+    scratch: &Scratch,
+    cx: &mut VisualTestContext,
+) -> (Vec<TransactionId>, gpui_kit::Bounds<gpui_kit::Pixels>) {
+    let ids = scratch.rows[..3].to_vec();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.select(ids.clone(), cx)));
+    redraw(cx);
+    let rule = cx.update(|window, _| window.find("bulk-rule").bounds());
+
+    click("bulk-categorise", cx);
+    assert_eq!(open_menu(view, cx), Some(Menu::Bulk));
+    type_text("clothing", cx);
+    press("enter", cx);
+    for id in &ids {
+        assert_eq!(scratch.category(*id).as_deref(), Some("shopping.clothing"));
+    }
+    assert!(shows("undo-change", cx), "the undo bar shows");
+    (ids, rule)
+}
+
+fn still_categorised(scratch: &Scratch, ids: &[TransactionId]) -> bool {
+    ids.iter()
+        .all(|id| scratch.category(*id).as_deref() == Some("shopping.clothing"))
+}
+
+/// SLI-95/SLI-166: the undo bar used to take the bulk-action bar's place,
+/// its Undo where Create rule had been, so a second click aimed at Create
+/// rule undid the change. Undo now sits in the left lane only.
+#[gpui_kit::test]
+fn a_click_where_create_rule_was_after_a_bulk_categorise_does_not_undo(cx: &mut TestAppContext) {
+    use gpui_kit::MouseButton;
+    let scratch = Scratch::new();
+    let (view, mut cx) = open_shell_database(cx, &scratch, 1440.);
+    let cx = &mut cx;
+    let (ids, rule) = bulk_categorise_three(&view, &scratch, cx);
+    let at = rule.center();
+    let undo = cx.update(|window, _| window.find("undo-change").bounds());
+    eprintln!("bulk-rule before: {rule:?}; undo-change after: {undo:?}; click at {at:?}");
+    assert!(
+        !undo.contains(&at),
+        "Undo {undo:?} covers where Create rule was ({at:?})"
+    );
+
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    redraw(cx);
+
+    assert!(
+        still_categorised(&scratch, &ids),
+        "the click undid the change"
+    );
+    assert!(shows("undo-change", cx), "the undo bar still shows");
+}
+
+#[gpui_kit::test]
+fn enter_and_space_right_after_a_bulk_categorise_do_not_undo_and_focus_is_on_the_list(
+    cx: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let (view, mut cx) = open_shell_database(cx, &scratch, 1440.);
+    let cx = &mut cx;
+    let (ids, _) = bulk_categorise_three(&view, &scratch, cx);
+    let (rows, undo) = cx.update(|window, cx| {
+        (
+            view.read(cx).focus.is_focused(window),
+            window.find("undo-change").focused(),
+        )
+    });
+    assert!(rows, "focus is back on the rows");
+    assert_ne!(undo, Some(true), "Undo doesn't have focus");
+
+    press("enter", cx);
+    assert!(still_categorised(&scratch, &ids), "Enter undid the change");
+    // Enter may have opened the keyboard row's category menu: close it.
+    press("escape", cx);
+    press("space", cx);
+    assert!(still_categorised(&scratch, &ids), "Space undid the change");
+}
+
+#[gpui_kit::test]
+fn a_deliberate_undo_click_restores_the_transactions(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (view, mut cx) = open_shell_database(cx, &scratch, 1440.);
+    let cx = &mut cx;
+    let (ids, _) = bulk_categorise_three(&view, &scratch, cx);
+    click("undo-change", cx);
+    for id in &ids {
+        assert_eq!(scratch.category(*id), None);
+    }
+    assert!(!shows("undo-change", cx));
+}
+
+#[gpui_kit::test]
+fn dismissing_the_undo_bar_keeps_the_categorisation(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (view, mut cx) = open_shell_database(cx, &scratch, 1440.);
+    let cx = &mut cx;
+    let (ids, _) = bulk_categorise_three(&view, &scratch, cx);
+    click("undo-dismiss", cx);
+    assert!(!shows("undo-change", cx), "the bar is gone");
+    assert!(still_categorised(&scratch, &ids));
+}
+
+/// At `width`, with a long message, Undo (the left lane's last item) still
+/// ends before the bulk-action bar's right lane begins, and that lane fits
+/// the slot the undo bar keeps clear for it ([`ACTIONS_LANE`]).
+///
+/// [`ACTIONS_LANE`]: crate::ui::bulk_action_bar::ACTIONS_LANE
+fn undo_stays_out_of_the_actions_lane(width: f32, cx: &mut TestAppContext) {
+    use crate::theme::tokens::{size, spacing};
+    use crate::ui::bulk_action_bar::ACTIONS_LANE;
+
+    let scratch = Scratch::new();
+    let (view, mut cx) = open_shell_database(cx, &scratch, width);
+    let cx = &mut cx;
+    let ids = scratch.rows[..3].to_vec();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.select(ids.clone(), cx)));
+    redraw(cx);
+    let actions = cx.update(|window, _| {
+        [
+            "bulk-categorise",
+            "bulk-transfer",
+            "bulk-rule",
+            "bulk-clear",
+        ]
+        .map(|id| window.find(id).bounds())
+    });
+    // The pill around them: 4px padding and a 1px border each side.
+    let edge = spacing::S1 + size::HAIRLINE;
+    let lane_left = actions[0].left() - edge;
+    let lane = actions[3].right() + edge - lane_left;
+    assert!(
+        lane <= ACTIONS_LANE,
+        "the actions lane is {lane:?}, wider than the {ACTIONS_LANE:?} the undo bar keeps clear"
+    );
+
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.undo = Some(Undo {
+                action: UndoAction::Include(ids[0]),
+                message: "Marked as transfer: Joint household account → Rainy day savings pot"
+                    .into(),
+            });
+            cx.notify();
+        });
+    });
+    redraw(cx);
+    let undo = cx.update(|window, _| window.find("undo-change").bounds());
+    eprintln!("at {width}: bulk actions {actions:?}, lane {lane:?}; undo-change {undo:?}");
+    assert!(
+        undo.right() < lane_left,
+        "Undo {undo:?} reaches the actions lane, from {lane_left:?}"
+    );
+    for action in actions {
+        assert!(
+            !undo.intersects(&action),
+            "Undo {undo:?} overlaps an action that was at {action:?}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn at_the_minimum_width_undo_stays_out_of_the_actions_lane(cx: &mut TestAppContext) {
+    undo_stays_out_of_the_actions_lane(f32::from(crate::theme::tokens::size::WINDOW_MIN_WIDTH), cx);
+}
+
+#[gpui_kit::test]
+fn at_1440_a_long_message_keeps_undo_out_of_the_actions_lane(cx: &mut TestAppContext) {
+    undo_stays_out_of_the_actions_lane(1440., cx);
+}
+
+/// The bounds of the element tagged `selector` with a test-only
+/// `debug_selector`.
+fn tagged(
+    selector: &'static str,
+    cx: &mut VisualTestContext,
+) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+    cx.debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn"))
+}
+
+/// The width `text` takes set in the BODY role, unclipped.
+fn natural_body_width(text: &str, cx: &mut VisualTestContext) -> gpui_kit::Pixels {
+    use crate::theme::tokens::typography;
+    use gpui_kit::{Font, SharedString, TextRun};
+    let text = SharedString::from(text.to_owned());
+    cx.update(move |window, _| {
+        let role = typography::BODY;
+        let font = Font {
+            family: role.family.into(),
+            weight: role.weight,
+            ..window.text_style().font()
+        };
+        let run = TextRun {
+            len: text.len(),
+            font,
+            color: window.text_style().color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        window
+            .text_system()
+            .shape_line(text, role.size, &[run], None)
+            .width
+    })
+}
+
+/// Shows `message` in the undo bar at the minimum width, and returns the
+/// bounds of the message row, its prefix, its category, Undo and the right
+/// slot.
+fn undo_message_at_1280(
+    message: &'static str,
+    cx: &mut TestAppContext,
+) -> (VisualTestContext, [gpui_kit::Bounds<gpui_kit::Pixels>; 5]) {
+    let scratch = Scratch::new();
+    let (view, mut cx) = open_shell_database(
+        cx,
+        &scratch,
+        f32::from(crate::theme::tokens::size::WINDOW_MIN_WIDTH),
+    );
+    let id = scratch.rows[0];
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.undo = Some(Undo {
+                action: UndoAction::Include(id),
+                message: message.into(),
+            });
+            cx.notify();
+        });
+    });
+    redraw(&mut cx);
+    let row = tagged("undo-message", &mut cx);
+    let prefix = tagged("undo-message-prefix", &mut cx);
+    let category = tagged("undo-message-category", &mut cx);
+    let right = tagged("undo-right-lane", &mut cx);
+    let undo = cx.update(|window, _| window.find("undo-change").bounds());
+    let w = |b: gpui_kit::Bounds<gpui_kit::Pixels>| f32::from(b.size.width);
+    eprintln!(
+        "{message:?} at 1280: message row {}, prefix {}, category {}, Undo {} (x {}..{}), right slot from x {}",
+        w(row),
+        w(prefix),
+        w(category),
+        w(undo),
+        f32::from(undo.left()),
+        f32::from(undo.right()),
+        f32::from(right.left()),
+    );
+    (cx, [row, prefix, category, undo, right])
+}
+
+/// SLI-166 round 4: at the narrowest window the message takes what's left;
+/// "12 set to" always shows in full and only the category is cut short.
+#[gpui_kit::test]
+fn at_1280_a_long_category_keeps_the_count_and_set_to_visible(cx: &mut TestAppContext) {
+    let (mut cx, [_, prefix, category, undo, right]) =
+        undo_message_at_1280("12 set to Repairs and maintenance", cx);
+    let cx = &mut cx;
+    let prefix_natural = natural_body_width("12 set to ", cx);
+    let category_natural = natural_body_width("Repairs and maintenance", cx);
+    eprintln!("natural: prefix {prefix_natural:?}, category {category_natural:?}");
+    assert!(
+        (f32::from(prefix.size.width) - f32::from(prefix_natural)).abs() <= 1.,
+        "the prefix is {:?}, not its natural {prefix_natural:?}",
+        prefix.size.width
+    );
+    assert!(
+        category.size.width < category_natural,
+        "the category is cut short"
+    );
+    assert!(
+        category.right() <= undo.left(),
+        "the category ends before Undo"
+    );
+    assert!(
+        undo.right() < right.left(),
+        "Undo ends before the right slot"
+    );
+}
+
+/// The short message, for the record: nothing is cut.
+#[gpui_kit::test]
+fn at_1280_a_short_category_shows_in_full(cx: &mut TestAppContext) {
+    let (mut cx, [_, prefix, category, undo, right]) =
+        undo_message_at_1280("3 set to Clothing", cx);
+    let cx = &mut cx;
+    let prefix_natural = natural_body_width("3 set to ", cx);
+    let category_natural = natural_body_width("Clothing", cx);
+    eprintln!("natural: prefix {prefix_natural:?}, category {category_natural:?}");
+    assert!((f32::from(prefix.size.width) - f32::from(prefix_natural)).abs() <= 1.);
+    assert!((f32::from(category.size.width) - f32::from(category_natural)).abs() <= 1.);
+    assert!(undo.right() < right.left());
+}
+
+/// Hovering the message shows it in full, category and all.
+#[gpui_kit::test]
+fn hovering_the_undo_message_shows_it_in_full(cx: &mut TestAppContext) {
+    let (mut cx, [row, ..]) = undo_message_at_1280("12 set to Repairs and maintenance", cx);
+    let cx = &mut cx;
+    let shown = || crate::ui::undo_bar::SHOWN_TIP.with(|tip| tip.borrow().clone());
+    assert_eq!(shown(), None, "no tip yet");
+    cx.simulate_mouse_move(row.center(), None, Modifiers::none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    redraw(cx);
+    assert_eq!(
+        shown().as_deref(),
+        Some("12 set to Repairs and maintenance")
+    );
 }
