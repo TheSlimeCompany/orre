@@ -20,7 +20,7 @@ use orre_core::db::Database;
 use orre_core::exclusion::ExclusionReason;
 use orre_core::inbox::{self as core_inbox, Filter, NewSuggestion, SuggestionId, SuggestionKind};
 use orre_core::manual::{self, ManualTransaction};
-use orre_core::mcp_client::{self, AccessLevel, ClientName};
+use orre_core::mcp_client::{self, AccessLevel, ClientName, Enabling};
 use orre_core::merchant::{self, AliasDefinition, AliasKind, DisplayName};
 use orre_core::money::{Currency, Money};
 use orre_core::watch::Topic;
@@ -554,7 +554,13 @@ fn a_client_enabled_outside_shows_in_settings_and_the_status_bar(cx: &mut TestAp
     };
     let before = enabled(&shell, cx);
 
-    mcp_client::enable_at(&mut scratch.db(), &name, AccessLevel::Aggregate).unwrap();
+    mcp_client::enable_at(
+        &mut scratch.db(),
+        &name,
+        AccessLevel::Aggregate,
+        Enabling::Added,
+    )
+    .unwrap();
     assert_eq!(check(&shell, cx), topics(&[Topic::Settings]));
     assert_eq!(enabled(&shell, cx), before + 1);
     assert!(cx.update(|_, cx| {

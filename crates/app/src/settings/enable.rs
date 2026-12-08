@@ -17,7 +17,10 @@
 //! password), and the same Level. "Add {name}" enables it, then Connect
 //! ([`super::setup`]) shows what to paste. A chip only fills in a name:
 //! Orre stores nothing about the chip, or where a client's model runs. A
-//! name that is already a client is refused, so adding never changes one.
+//! name that is already a client is refused, so adding never changes one:
+//! core refuses any name with a row ([`Enabling::Added`]), including a
+//! request that arrived since the list was read and an ignored one, which
+//! isn't listed; a client listed here is refused before core is asked.
 
 use chrono::NaiveDateTime;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -26,7 +29,7 @@ use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
 };
-use orre_core::mcp_client::{AccessLevel, ClientName};
+use orre_core::mcp_client::{AccessLevel, ClientName, Enabling};
 
 use crate::accounts::DialogClosed;
 use crate::theme::tokens::{color, size, spacing, typography};
@@ -170,13 +173,13 @@ impl EnableDialog {
     /// Enables the client, or says why it can't.
     pub fn submit(&mut self, cx: &mut Context<Self>) {
         let level = self.level;
-        let name = match &self.adding {
-            None => Ok(self.name.clone()),
-            Some(adding) => self.added_name(adding.typed.trim(), cx),
+        let (name, how) = match &self.adding {
+            None => (Ok(self.name.clone()), Enabling::Asked),
+            Some(adding) => (self.added_name(adding.typed.trim(), cx), Enabling::Added),
         };
         let result = name.and_then(|name| {
             self.settings
-                .update(cx, |settings, cx| settings.enable(&name, level, cx))
+                .update(cx, |settings, cx| settings.enable(&name, level, how, cx))
                 .map(|()| name)
         });
         match result {
@@ -196,7 +199,9 @@ impl EnableDialog {
     }
 
     /// The name Add a client adds: a valid name that isn't listed yet, so
-    /// adding never changes a client the user already has.
+    /// adding never changes a client the user already has. Only the list
+    /// as last read: it says so in the row's terms, and core's check
+    /// ([`Enabling::Added`]) catches the names the list doesn't show.
     fn added_name(&self, typed: &str, cx: &Context<Self>) -> Result<ClientName, SharedString> {
         let name = ClientName::new(typed).map_err(|error| super::sentence(&error.to_string()))?;
         if self.settings.read(cx).ai().client(&name).is_some() {

@@ -250,7 +250,13 @@ the build. Everything else follows `DESIGN.md` → "Settings" or the records abo
    and a later call from that name is recorded as `requested` again. Enabling from a
    request is `mcp_client::enable_at`, which takes the level the dialog chose (starting
    at `aggregate`) in the same transaction. A request (or an ignored client) can't be
-   turned on, only enabled with a level (`Error::NeverEnabled`).
+   turned on, only enabled with a level (`Error::NeverEnabled`). `enable_at` is told
+   why it enables (`Enabling`): answering a request never overwrites the level of a
+   client already enabled (`Error::AlreadyEnabled`; that is `set_level`), and Add a
+   client refuses any name that has a row, whatever its status, ignored included
+   (`Error::AlreadyAClient`), compared case-sensitively (SLI-157 follow-up). The
+   check is in core, inside `enable_at`'s transaction; the dialog's check against the
+   list as last read is only the friendlier first answer.
 3. **The access log shows no more than `orre ai-access log` (user).** Never the
    result hash. The purpose and argument keys are cleaned of invisible characters as the
    CLI cleans them; a row cuts the purpose at the CLI's 60 characters, the inspector shows

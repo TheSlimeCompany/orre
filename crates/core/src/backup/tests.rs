@@ -1485,6 +1485,7 @@ fn permissive_backup(dir: &TempDir) -> PathBuf {
         &mut db,
         &client_name(),
         crate::mcp_client::AccessLevel::Standard,
+        crate::mcp_client::Enabling::Added,
     )
     .unwrap();
     path
