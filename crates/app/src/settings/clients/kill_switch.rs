@@ -442,6 +442,10 @@ fn add_a_client_opens_empty_over_settings_and_cancel_returns_to_it(cx: &mut Test
                 ("Client".to_owned(), String::new()),
                 ("Name".to_owned(), String::new()),
                 ("Level".to_owned(), "Aggregate · totals only".to_owned()),
+                (
+                    "footer".to_owned(),
+                    "Next, Orre shows what to paste into the client.".to_owned()
+                ),
             ],
             error: None,
             actions: vec![button("Cancel"), button("Add")],
@@ -472,6 +476,45 @@ fn add_a_client_opens_empty_over_settings_and_cancel_returns_to_it(cx: &mut Test
     let enable = top::<EnableDialog>(&shell, cx).expect("Enable on top");
     assert!(!enable.read_with(cx, |enable, _| enable.is_adding()));
     assert!(!settings_open(&shell, cx), "it replaces Settings");
+}
+
+/// SLI-157 I2: Add a client names the client in its button and footer
+/// only once the typed text is a valid name; until then they read as for
+/// an empty field, so text that can't be added is never echoed as a name.
+#[gpui_kit::test]
+fn add_a_client_names_only_a_valid_name(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, settings, cx) = open(cx, &scratch);
+    click("add-client", cx);
+    let add = top::<EnableDialog>(&shell, cx).expect("Add a client on top");
+    let shown = |typed: &str, cx: &mut VisualTestContext| {
+        let typed = typed.to_owned();
+        cx.update(|window, cx| {
+            add.update(cx, |add, cx| add.fill_in(&typed, window, cx));
+        });
+        redraw(cx);
+        let shown = dialog(&shell, &settings, cx).expect("Add a client");
+        let footer = shown
+            .fields
+            .iter()
+            .find(|(label, _)| label == "footer")
+            .map(|(_, line)| line.clone());
+        (shown.actions[1].clone(), footer)
+    };
+    let neutral = (
+        button("Add"),
+        Some("Next, Orre shows what to paste into the client.".to_owned()),
+    );
+    for invalid in ["my agent!", "my agent", "agent!", &"a".repeat(70)] {
+        assert_eq!(shown(invalid, cx), neutral, "{invalid:?}");
+    }
+    assert_eq!(
+        shown("pi", cx),
+        (
+            button("Add pi"),
+            Some("Next, Orre shows what to paste into pi.".to_owned())
+        )
+    );
 }
 
 #[gpui_kit::test]
