@@ -1,6 +1,6 @@
 //! What the whole window shows, as plain data, for the dev driver
-//! (ROADMAP U.5) and tests: the open view's description, the dialog open
-//! over it, and what has keyboard focus.
+//! (ROADMAP U.5) and tests: the open view's description, the sidebar, the
+//! dialog open over it, and what has keyboard focus.
 //!
 //! Compiled only for tests and the `dev-driver` feature, like every view's
 //! `describe()`: it isn't in a release build and `orre mcp` can't reach it
@@ -29,9 +29,11 @@ use super::{ShellView, View};
 /// What the window shows ([`ShellView::describe`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShellDescription {
-    /// The open view's tab label ("Settings" for Settings).
+    /// The open view's label ("Settings" for Settings).
     pub view: &'static str,
     pub screen: Screen,
+    /// The sidebar (SLI-160).
+    pub sidebar: SidebarDescription,
     /// The dialog open over the window, if any.
     pub dialog: Option<DialogShown>,
     /// What has keyboard focus: an observed control's label (or id), else
@@ -40,17 +42,34 @@ pub struct ShellDescription {
     /// The status bar's arrival line (LU.5): "3 suggestions from Claude
     /// Code".
     pub arrival: Option<String>,
-    /// The Inbox tab's badge: the count, and whether it's unseen (LU.5).
+    /// The Inbox's badge count, and whether it's unseen (LU.5). No nav
+    /// item draws it since SLI-160.
     pub inbox_badge: Option<(usize, bool)>,
+}
+
+/// What the sidebar shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SidebarDescription {
+    /// The places, in order: (label, whether it's current).
+    pub places: Vec<(&'static str, bool)>,
+    /// The foot's items: (label, whether it's current).
+    pub foot: Vec<(&'static str, bool)>,
+    /// The "AI access is off" row's accessible name, while it shows.
+    pub ai_access_off: Option<&'static str>,
+    /// The storage line.
+    pub storage: &'static str,
 }
 
 /// The open view's own description.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Screen {
-    /// The Overview.
-    Overview(Box<OverviewDescription>),
-    /// Transactions, with the accounts panel and the account inspector.
-    Transactions {
+    /// Home (the Overview).
+    Home(Box<OverviewDescription>),
+    /// Accounts: the accounts, as the accounts panel describes them.
+    Accounts(Box<AccountsDescription>),
+    /// The Ledger, with the account inspector (the accounts' description
+    /// without the panel, which is Home's).
+    Ledger {
         transactions: Box<TransactionsDescription>,
         accounts: Box<AccountsDescription>,
     },
@@ -59,8 +78,6 @@ pub enum Screen {
     Checks(Box<ChecksDescription>),
     Rules(Box<RulesDescription>),
     Settings(Box<SettingsDescription>),
-    /// A view not built yet: its tab shows a placeholder.
-    NotBuilt,
 }
 
 /// A dialog open over the window.
@@ -80,21 +97,33 @@ impl ShellView {
     /// shell's, with a frame drawn since the last change.
     pub fn describe(&self, window: &Window, cx: &App) -> ShellDescription {
         let screen = match self.view {
-            View::Overview => Screen::Overview(Box::new(self.overview.read(cx).describe(cx))),
-            View::Transactions => {
+            View::Home => Screen::Home(Box::new(self.overview.read(cx).describe(cx))),
+            View::Accounts => Screen::Accounts(Box::new(self.accounts.read(cx).describe(None, cx))),
+            View::Ledger => {
                 let transactions = self.transactions.read(cx);
                 let inspector = transactions
                     .selected()
                     .is_empty()
                     .then(|| transactions.account_inspector(cx))
                     .flatten();
-                Screen::Transactions {
+                let accounts = self
+                    .accounts
+                    .read(cx)
+                    .describe(inspector.as_ref().map(|inspector| inspector.read(cx)), cx);
+                // The Ledger draws the account inspector, not the panel
+                // (SLI-160): its rows, keys, menu and undo bar are Home's.
+                let accounts = AccountsDescription {
+                    net_worth: Vec::new(),
+                    sections: Vec::new(),
+                    error: None,
+                    undo_bar: None,
+                    context_menu: None,
+                    keys: Vec::new(),
+                    ..accounts
+                };
+                Screen::Ledger {
                     transactions: Box::new(transactions.describe(cx)),
-                    accounts: Box::new(
-                        self.accounts
-                            .read(cx)
-                            .describe(inspector.as_ref().map(|inspector| inspector.read(cx)), cx),
-                    ),
+                    accounts: Box::new(accounts),
                 }
             }
             View::Inbox if self.checks.read(cx).queue().is_some() => {
@@ -105,11 +134,17 @@ impl ShellView {
             }
             View::Rules => Screen::Rules(Box::new(self.rules.read(cx).describe())),
             View::Settings => Screen::Settings(Box::new(self.settings.read(cx).describe())),
-            _ => Screen::NotBuilt,
         };
+        let sidebar = self.sidebar_shown(cx);
         ShellDescription {
             view: self.view.label(),
             screen,
+            sidebar: SidebarDescription {
+                places: sidebar.places,
+                foot: sidebar.foot,
+                ai_access_off: sidebar.ai_access_off,
+                storage: super::sidebar::STORAGE,
+            },
             dialog: self.describe_dialog(window, cx),
             focus: focus(window, cx),
             arrival: self.arrived.arrivals().line().map(|line| line.text()),

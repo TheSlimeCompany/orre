@@ -36,8 +36,10 @@
 //! - `transactions-edit-failed`: a name typed on Vinted, then another row
 //!   clicked: the sample data refuses it and the failure bar says so
 //!   (composed, M3.10 review follow-up);
-//! - `rules`: the shell with the Rules tab active and its screen not built
-//!   yet (title bar: Paper `B8Y-0`);
+//! - `sidebar-ai-on` and `sidebar-ai-off`: the whole window on Home with
+//!   the 0.2 sidebar (SLI-160): the wordmark, the three places, the foot,
+//!   and the storage line; `-off` with AI access off, so the foot's "AI
+//!   access is off" row shows (SLI-175, board "Nav · AI access off");
 //! - `settings`: Settings · AI clients on sample data (Paper `AQ2-0`, title
 //!   bar `B08-0`); `settings-off`: the same with AI access off (`GR9-0`);
 //!   `settings-log` (`DC6-0`); `settings-backups` (`F63-0`);
@@ -195,7 +197,7 @@ fn main() -> Result<()> {
 
     snapshot(&mut cx, &out, "transactions", |window, cx| {
         cx.new(|cx| {
-            let shell = ShellView::new(View::Transactions, window, cx);
+            let shell = ShellView::new(View::Ledger, window, cx);
             // Paper's `JJY-0`: the sample's "3 new transactions" are marked.
             shell.transactions().update(cx, |view, cx| {
                 view.show_marks_drawn(
@@ -211,7 +213,7 @@ fn main() -> Result<()> {
     })?;
     snapshot(&mut cx, &out, "transactions-multi", |window, cx| {
         cx.new(|cx| {
-            let shell = ShellView::new(View::Transactions, window, cx);
+            let shell = ShellView::new(View::Ledger, window, cx);
             shell.transactions().update(cx, |view, cx| {
                 view.select(
                     ["txn-bluebottle-09", "txn-steam-07", "txn-vinted-06"].map(fixture::id),
@@ -224,7 +226,7 @@ fn main() -> Result<()> {
     })?;
     snapshot(&mut cx, &out, "overview", |window, cx| {
         cx.new(|cx| {
-            let shell = ShellView::new(View::Overview, window, cx);
+            let shell = ShellView::new(View::Home, window, cx);
             shell.overview().update(cx, |view, cx| {
                 view.select_month(overview_fixture::october(), cx)
             });
@@ -240,7 +242,7 @@ fn main() -> Result<()> {
             let accounts = cx.new(|_| Accounts::fixture(accounts_fixture::accounts()));
             let inbox = cx.new(|_| Inbox::from_store(InboxStore::new(database)));
             cx.new(|cx| {
-                let shell = ShellView::with_data(View::Overview, accounts, inbox, window, cx);
+                let shell = ShellView::with_data(View::Home, accounts, inbox, window, cx);
                 shell.overview().update(cx, |view, cx| {
                     view.select_month(overview_fixture::october(), cx)
                 });
@@ -250,9 +252,21 @@ fn main() -> Result<()> {
         })?;
         drop(dir);
     }
+    snapshot(&mut cx, &out, "sidebar-ai-on", |window, cx| {
+        let accounts = cx.new(|_| Accounts::fixture(accounts_fixture::accounts()));
+        let settings = cx.new(SettingsView::fixture);
+        cx.new(|cx| ShellView::with_settings(View::Home, accounts, settings, window, cx))
+            .into()
+    })?;
+    snapshot(&mut cx, &out, "sidebar-ai-off", |window, cx| {
+        let accounts = cx.new(|_| Accounts::fixture(accounts_fixture::accounts()));
+        let settings = cx.new(SettingsView::fixture_off);
+        cx.new(|cx| ShellView::with_settings(View::Home, accounts, settings, window, cx))
+            .into()
+    })?;
     snapshot(&mut cx, &out, "overview-empty", |window, cx| {
         cx.new(|cx| {
-            let mut shell = ShellView::new(View::Overview, window, cx);
+            let mut shell = ShellView::new(View::Home, window, cx);
             let overview = cx.new(|_| OverviewView::sample(overview_fixture::empty));
             shell.install_overview(overview, window, cx);
             shell
@@ -275,7 +289,7 @@ fn main() -> Result<()> {
         let built: Rc<RefCell<Option<Entity<ShellView>>>> = Rc::default();
         let keep = built.clone();
         let build = move |window: &mut Window, cx: &mut App| -> AnyView {
-            let shell = cx.new(|cx| ShellView::new(View::Transactions, window, cx));
+            let shell = cx.new(|cx| ShellView::new(View::Ledger, window, cx));
             *keep.borrow_mut() = Some(shell.clone());
             shell.into()
         };
@@ -466,9 +480,8 @@ fn main() -> Result<()> {
         let keep = built.clone();
         let build = move |window: &mut Window, cx: &mut App| -> AnyView {
             let accounts = cx.new(|_| Accounts::fixture(accounts_fixture::with_states()));
-            let shell = cx.new(|cx| {
-                ShellView::with_accounts(View::Transactions, accounts.clone(), window, cx)
-            });
+            let shell =
+                cx.new(|cx| ShellView::with_accounts(View::Ledger, accounts.clone(), window, cx));
             accounts.update(cx, |accounts, cx| {
                 accounts.select(Some(accounts_fixture::CURRENT), cx);
                 match step {
@@ -780,7 +793,7 @@ fn import_snapshots(cx: &mut HeadlessAppContext, out: &Path) -> Result<()> {
         let keep = built.clone();
         let build = move |window: &mut Window, cx: &mut App| -> AnyView {
             let shell = cx.new(|cx| {
-                let mut shell = ShellView::new(View::Transactions, window, cx);
+                let mut shell = ShellView::new(View::Ledger, window, cx);
                 if with_store {
                     shell.import_into(ImportStore::new(database.clone()), cx);
                 }
@@ -998,11 +1011,7 @@ fn links_snapshots(cx: &mut HeadlessAppContext, out: &Path) -> Result<()> {
             let accounts = cx.new(|_| Accounts::from_store(AccountStore::new(database.clone())));
             let source = Source::Database(TransactionStore::new(database.clone()));
             let owed = matches!(shot, LinksShot::Owed | LinksShot::OwedEmpty);
-            let view = if owed {
-                View::Inbox
-            } else {
-                View::Transactions
-            };
+            let view = if owed { View::Inbox } else { View::Ledger };
             let shell = cx.new(|cx| {
                 let mut shell = ShellView::with_sources(view, accounts, source, window, cx);
                 let checks = cx.new(|_| Checks::from_store(ChecksStore::new(database)));
@@ -1101,7 +1110,7 @@ fn rules_snapshots(cx: &mut HeadlessAppContext, out: &Path) -> Result<()> {
             let inbox = cx.new(|_| Inbox::empty());
             let settings = cx.new(SettingsView::fixture);
             let view = if shot == RulesShot::Prompt {
-                View::Transactions
+                View::Ledger
             } else {
                 View::Rules
             };
@@ -1330,9 +1339,8 @@ fn valued_snapshots(cx: &mut HeadlessAppContext, out: &Path) -> Result<()> {
                 ));
             }
             let accounts = cx.new(|_| fixture);
-            let shell = cx.new(|cx| {
-                ShellView::with_accounts(View::Transactions, accounts.clone(), window, cx)
-            });
+            let shell =
+                cx.new(|cx| ShellView::with_accounts(View::Ledger, accounts.clone(), window, cx));
             accounts.update(cx, |accounts, cx| match step {
                 ValuedStep::Select(id) => accounts.select(Some(id), cx),
                 ValuedStep::NewAccount => accounts.request_new_valued_account(cx),
@@ -1375,9 +1383,8 @@ fn cash_snapshots(cx: &mut HeadlessAppContext, out: &Path) -> Result<()> {
                 detail.cash_expected = None;
             }
             let accounts = cx.new(|_| Accounts::fixture(data));
-            let shell = cx.new(|cx| {
-                ShellView::with_accounts(View::Transactions, accounts.clone(), window, cx)
-            });
+            let shell =
+                cx.new(|cx| ShellView::with_accounts(View::Ledger, accounts.clone(), window, cx));
             accounts.update(cx, |accounts, cx| {
                 accounts.select(Some(CASH), cx);
                 if counted.is_some() {
@@ -1444,9 +1451,8 @@ fn exclusion_snapshots(cx: &mut HeadlessAppContext, out: &Path) -> Result<()> {
                 accounts_fixture::accounts()
             };
             let accounts = cx.new(|_| Accounts::fixture(data));
-            let shell = cx.new(|cx| {
-                ShellView::with_accounts(View::Transactions, accounts.clone(), window, cx)
-            });
+            let shell =
+                cx.new(|cx| ShellView::with_accounts(View::Ledger, accounts.clone(), window, cx));
             if manual {
                 // Cash selected first: selecting an account clears the
                 // transaction selection, which `then` makes.
@@ -1546,9 +1552,8 @@ fn transfer_snapshots(cx: &mut HeadlessAppContext, out: &Path) -> Result<()> {
         let keep = built.clone();
         let build = move |window: &mut Window, cx: &mut App| -> AnyView {
             let accounts = cx.new(|_| Accounts::fixture(accounts_fixture::accounts()));
-            let shell = cx.new(|cx| {
-                ShellView::with_accounts(View::Transactions, accounts.clone(), window, cx)
-            });
+            let shell =
+                cx.new(|cx| ShellView::with_accounts(View::Ledger, accounts.clone(), window, cx));
             *keep.borrow_mut() = Some(shell.clone());
             shell.into()
         };

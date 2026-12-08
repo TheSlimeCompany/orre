@@ -69,7 +69,7 @@ fn open_database<'a>(
     let store = ImportStore::new(path.to_owned());
     let (shell, cx) = cx.add_window_view(|window, cx| {
         let accounts = cx.new(|_| Accounts::fixture(crate::accounts::fixture::accounts()));
-        let mut shell = ShellView::with_accounts(View::Transactions, accounts, window, cx);
+        let mut shell = ShellView::with_accounts(View::Ledger, accounts, window, cx);
         shell.import_into(store, cx);
         shell
     });
@@ -650,7 +650,7 @@ fn open_with_accounts<'a>(
     let accounts_store = crate::accounts::store::AccountStore::new(path.to_owned());
     let (shell, cx) = cx.add_window_view(|window, cx| {
         let accounts = cx.new(|_| Accounts::from_store(accounts_store));
-        let mut shell = ShellView::with_accounts(View::Transactions, accounts, window, cx);
+        let mut shell = ShellView::with_accounts(View::Ledger, accounts, window, cx);
         shell.import_into(store, cx);
         shell
     });

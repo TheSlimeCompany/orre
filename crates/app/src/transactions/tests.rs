@@ -494,19 +494,16 @@ fn the_panels_account_filters_the_table(cx: &mut TestAppContext) {
     );
     let (shell, cx) = cx.add_window_view(move |window, cx| {
         let accounts = cx.new(|_| Accounts::from_store(accounts_store));
-        ShellView::with_sources(
-            View::Transactions,
-            accounts,
-            Source::Database(store),
-            window,
-            cx,
-        )
+        ShellView::with_sources(View::Home, accounts, Source::Database(store), window, cx)
     });
     redraw(cx);
     let view = cx.update(|_, cx| shell.read(cx).transactions().clone());
     assert_eq!(listed(&view, cx).len(), 4);
 
+    // The panel is Home's since SLI-160; the Ledger follows it.
     click(format!("account-{}", scratch.current), cx);
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.show(View::Ledger, window, cx)));
+    redraw(cx);
     let mut current: Vec<_> = scratch.rows[..2].to_vec();
     current.reverse();
     assert_eq!(listed(&view, cx), current);
@@ -1297,7 +1294,7 @@ fn a_click_on_the_bulk_bar_does_not_reach_the_row_beneath(cx: &mut TestAppContex
     setup(cx);
     cx.update(crate::shell::init);
     let (shell, cx) = cx.add_window_view(|window, cx| {
-        crate::shell::ShellView::new(crate::shell::View::Transactions, window, cx)
+        crate::shell::ShellView::new(crate::shell::View::Ledger, window, cx)
     });
     redraw(cx);
     let view = cx.update(|_, cx| shell.read(cx).transactions().clone());
@@ -1329,7 +1326,7 @@ fn a_click_on_the_undo_bar_does_not_reach_the_row_beneath(cx: &mut TestAppContex
     setup(cx);
     cx.update(crate::shell::init);
     let (shell, cx) = cx.add_window_view(|window, cx| {
-        crate::shell::ShellView::new(crate::shell::View::Transactions, window, cx)
+        crate::shell::ShellView::new(crate::shell::View::Ledger, window, cx)
     });
     redraw(cx);
     let view = cx.update(|_, cx| shell.read(cx).transactions().clone());
@@ -1376,7 +1373,7 @@ fn a_click_on_the_notification_bar_does_not_reach_the_row_beneath(cx: &mut TestA
     setup(cx);
     cx.update(crate::shell::init);
     let (shell, cx) = cx.add_window_view(|window, cx| {
-        crate::shell::ShellView::new(crate::shell::View::Transactions, window, cx)
+        crate::shell::ShellView::new(crate::shell::View::Ledger, window, cx)
     });
     redraw(cx);
     let view = cx.update(|_, cx| shell.read(cx).transactions().clone());
@@ -1584,7 +1581,7 @@ fn open_shell_database(
                         crate::accounts::Accounts::fixture(crate::accounts::fixture::accounts())
                     });
                     crate::shell::ShellView::with_sources(
-                        crate::shell::View::Transactions,
+                        crate::shell::View::Ledger,
                         accounts,
                         Source::Database(store),
                         window,

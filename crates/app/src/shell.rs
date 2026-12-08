@@ -1,31 +1,28 @@
 //! The app shell (ROADMAP M3.1; `docs/DESIGN.md` → "Finance screens"): the
 //! one window `orre` opens, and the frame every view sits in.
 //!
-//! Top to bottom: the title bar, with the eight view tabs (Overview,
-//! Transactions, Trends, Budgets, Net worth, Inbox, Reviews, Rules) and the
-//! Settings button; the body, with the view's left panel and its canvas (and
-//! inspector); the status bar. Navigation is the title bar's, as Paper draws
-//! it (Rules `B1J-0`, Settings · AI clients `AQ2-0`), not a sidebar: the
-//! left panel belongs to the view. The five views of the money share the
-//! accounts panel ([`crate::accounts::panel`]); Inbox, Reviews, Rules and
-//! Settings get their own lists with their screens.
+//! Navigation is three places in a sidebar (SLI-160, `DESIGN.md` →
+//! "Layout" and "Nav"; [`sidebar`]): Home, the Ledger and Accounts, with
+//! "Import a file" and Settings at its foot. Beside it, top to bottom: the
+//! title bar (the drag area and window controls), and the body, with the
+//! view's left panel and its canvas (and inspector); the status bar runs
+//! under both. Home has the accounts panel ([`crate::accounts::panel`]);
+//! Accounts draws the same content as its canvas. The Inbox and Rules
+//! aren't places: the status bar, Home and the views open them, with their
+//! own lists.
 //!
-//! Keyboard: ⌘1–⌘8 open the views in tab order and ⌘, opens Settings
-//! (Ctrl on Linux and Windows). Clicking the Settings button while Settings
-//! is open goes back to the view it was opened from.
-//!
-//! Transactions (D5; on the database since M3.3), the Inbox (M3.6) and
-//! Settings (M3.15, M3.16), both from the database, are built. The others
-//! show the shell around an [`EmptyState`] that says so, until their roadmap
-//! items land.
+//! Keyboard: ⌘1–⌘3 open the places and ⌘, opens Settings (Ctrl on Linux
+//! and Windows); in the sidebar ↑ ↓ move and ↵ opens. The Settings item
+//! while Settings is open goes back to the view it was opened from.
 //!
 //! The shell owns which view is open and the window's saved state
 //! ([`window_state`]): [`open`] restores the bounds and the view from the
 //! database, and the shell saves them again shortly after they change and
 //! when the window closes.
 //!
-//! Importing (M3.4): ⌘I, the Transactions toolbar's Import, or a file
-//! dropped anywhere on the window opens the Import dialog
+//! Importing (M3.4): ⌘I, the sidebar's "Import a file", the Transactions
+//! toolbar's Import, or a file dropped anywhere on the window opens the
+//! Import dialog
 //! ([`crate::import::dialog`]); after an import the accounts panel and
 //! Transactions read the database again, and the notification offers Undo.
 //!
@@ -50,6 +47,7 @@ pub mod arrivals;
 #[cfg(any(test, feature = "dev-driver"))]
 pub mod describe;
 pub mod live;
+pub mod sidebar;
 mod status;
 pub mod window_state;
 
@@ -111,15 +109,14 @@ use crate::transactions::new_transaction::NewTransactionDialog;
 use crate::transactions::store::TransactionStore;
 use crate::transactions::{self, TransactionsView};
 use crate::transactions::{Counts, RegisterChanged, TransactionsEvent};
-use crate::ui::button::IconButton;
-use crate::ui::empty_state::EmptyState;
 use crate::ui::icon::Glyph;
 use crate::ui::status_bar::{StatusBar, StatusItem};
 use crate::ui::text::TextRoleExt as _;
-use crate::ui::title_bar::{self, TitleBar, ViewTab};
+use crate::ui::title_bar::{self, TitleBar};
 
 use arrivals::{ArrivalLine, Phase};
 use live::{Live, Shown, Wrote};
+use sidebar::Sidebar;
 use status::{Ai, ChecksStatus, Status};
 use window_state::WindowStore;
 
@@ -136,89 +133,53 @@ const CLOCK_TICK: Duration = Duration::from_secs(30);
 gpui_kit::actions!(
     orre_shell,
     [
-        /// ⌘ and its tab's number ([`View::TABS`]; ⌘1): open Overview.
-        ShowOverview,
-        /// ⌘2: open Transactions.
-        ShowTransactions,
-        /// Open Trends: a tab, with a shortcut, only in tests and
-        /// `dev-samples` builds (it isn't built).
-        ShowTrends,
-        /// Open Budgets: as Trends.
-        ShowBudgets,
-        /// Open Net worth: as Trends.
-        ShowNetWorth,
-        /// ⌘ and its tab's number: open the Inbox (⌘3; ⌘6 with every tab).
-        ShowInbox,
-        /// Open Reviews: as Trends.
-        ShowReviews,
-        /// ⌘ and its tab's number: open Rules (⌘4; ⌘8 with every tab).
-        ShowRules,
+        /// ⌘ and its place's number ([`View::PLACES`]; ⌘1): open Home.
+        ShowHome,
+        /// ⌘2: open the Ledger.
+        ShowLedger,
+        /// ⌘3: open Accounts.
+        ShowAccounts,
         /// ⌘,: open Settings.
         OpenSettings,
         /// ⌘I: import a statement (M3.4).
         ImportStatement,
-        /// ⌘N on Transactions: add a transaction by hand (M3.10).
+        /// ⌘N on the Ledger: add a transaction by hand (M3.10).
         NewTransaction,
     ]
 );
 
-/// One of Orre's views: a tab in the title bar, or Settings.
+/// One of Orre's views: a place in the sidebar, the Inbox or Rules (opened
+/// from the status bar and the views), or Settings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum View {
-    /// The view a first launch opens, the first tab: how the month is going.
+    /// The view a first launch opens, the first place: how the month is
+    /// going.
     #[default]
-    Overview,
-    Transactions,
-    Trends,
-    Budgets,
-    NetWorth,
+    Home,
+    Ledger,
+    /// The accounts, net worth and categories, as the view's own canvas.
+    Accounts,
+    /// Not a place: the status bar, Home's review line and the checks open
+    /// it.
     Inbox,
-    Reviews,
+    /// Not a place: the Ledger's rule prompts and the categories open it.
     Rules,
-    /// Not a tab: the title bar's Settings button opens it, and while it's
-    /// open no tab is active (`DESIGN.md` → "Settings").
+    /// Not a place: the sidebar foot's Settings item opens it, and while
+    /// it's open no place is current (`DESIGN.md` → "Settings").
     Settings,
 }
 
 impl View {
-    /// The title bar's tabs, in order, each opened by ⌘ and its number:
-    /// the shipped ones ([`View::SHIPPED_TABS`]) in a release or default
-    /// build; all eight ([`View::ALL_TABS`]) in tests and `dev-samples`
-    /// builds, so the shell tests and the snapshots keep Paper's title bar.
-    #[cfg(any(test, feature = "dev-samples"))]
-    pub const TABS: [View; 8] = View::ALL_TABS;
-    /// The title bar's tabs, in order, each opened by ⌘ and its number:
-    /// the shipped ones ([`View::SHIPPED_TABS`]).
-    #[cfg(not(any(test, feature = "dev-samples")))]
-    pub const TABS: [View; 4] = View::SHIPPED_TABS;
+    /// The sidebar's places, in order, each opened by ⌘ and its number
+    /// (SLI-160, `DESIGN.md` → "Nav").
+    pub const PLACES: [View; 3] = [View::Home, View::Ledger, View::Accounts];
 
-    /// The tabs v0.1 ships: the built screens. Trends, Budgets, Net worth
-    /// and Reviews (M4.2–M4.7) are v0.2, so a release build has no tab or
-    /// shortcut for them (W1-3).
-    pub const SHIPPED_TABS: [View; 4] =
-        [View::Overview, View::Transactions, View::Inbox, View::Rules];
-
-    /// Every tab Paper draws, built or not.
-    pub const ALL_TABS: [View; 8] = [
-        View::Overview,
-        View::Transactions,
-        View::Trends,
-        View::Budgets,
-        View::NetWorth,
+    /// Every view: the places, the Inbox, Rules, then Settings.
+    pub const ALL: [View; 6] = [
+        View::Home,
+        View::Ledger,
+        View::Accounts,
         View::Inbox,
-        View::Reviews,
-        View::Rules,
-    ];
-
-    /// Every view: the tabs, then Settings.
-    pub const ALL: [View; 9] = [
-        View::Overview,
-        View::Transactions,
-        View::Trends,
-        View::Budgets,
-        View::NetWorth,
-        View::Inbox,
-        View::Reviews,
         View::Rules,
         View::Settings,
     ];
@@ -227,96 +188,82 @@ impl View {
     /// reopens saved windows on the default view.
     pub fn key(self) -> &'static str {
         match self {
-            View::Overview => "overview",
-            View::Transactions => "transactions",
-            View::Trends => "trends",
-            View::Budgets => "budgets",
-            View::NetWorth => "net_worth",
+            View::Home => "home",
+            View::Ledger => "ledger",
+            View::Accounts => "accounts",
             View::Inbox => "inbox",
-            View::Reviews => "reviews",
             View::Rules => "rules",
             View::Settings => "settings",
         }
     }
 
-    /// The view saved under `key`, if this build has it.
+    /// The view saved under `key`, if this build has it. Windows saved
+    /// before SLI-160 named Home "overview" and the Ledger "transactions".
     pub fn from_key(key: &str) -> Option<View> {
-        View::ALL.into_iter().find(|view| view.key() == key)
+        match key {
+            "overview" => Some(View::Home),
+            "transactions" => Some(View::Ledger),
+            key => View::ALL.into_iter().find(|view| view.key() == key),
+        }
     }
 
-    /// The name on its tab and in its title.
+    /// The name on its nav item and in its title.
     pub fn label(self) -> &'static str {
         match self {
-            View::Overview => "Overview",
-            View::Transactions => "Transactions",
-            View::Trends => "Trends",
-            View::Budgets => "Budgets",
-            View::NetWorth => "Net worth",
+            View::Home => "Home",
+            View::Ledger => "Ledger",
+            View::Accounts => "Accounts",
             View::Inbox => "Inbox",
-            View::Reviews => "Reviews",
             View::Rules => "Rules",
             View::Settings => "Settings",
         }
     }
 
-    /// The element id of its tab, or of the Settings button.
-    pub fn element_id(self) -> &'static str {
+    /// The element id of its sidebar item: a place's, or the foot's
+    /// Settings. The Inbox and Rules have none.
+    pub fn element_id(self) -> Option<&'static str> {
         match self {
-            View::Overview => "view-overview",
-            View::Transactions => "view-transactions",
-            View::Trends => "view-trends",
-            View::Budgets => "view-budgets",
-            View::NetWorth => "view-net-worth",
-            View::Inbox => "view-inbox",
-            View::Reviews => "view-reviews",
-            View::Rules => "view-rules",
-            View::Settings => "open-settings",
+            View::Home => Some("nav-home"),
+            View::Ledger => Some("nav-ledger"),
+            View::Accounts => Some("nav-accounts"),
+            View::Settings => Some("nav-settings"),
+            View::Inbox | View::Rules => None,
         }
+    }
+
+    /// Whether it's one of the sidebar's [`View::PLACES`].
+    pub fn is_place(self) -> bool {
+        View::PLACES.contains(&self)
+    }
+
+    /// Whether a saved window reopens on it: a place, or Settings.
+    pub fn is_restored(self) -> bool {
+        self.is_place() || self == View::Settings
     }
 
     /// Whether the view filters by account, and so has the accounts panel
-    /// on its left (`DESIGN.md` → "Accounts panel").
+    /// on its left (`DESIGN.md` → "Accounts panel"): Home only. Accounts
+    /// draws the same content as its canvas instead.
     pub fn has_accounts_panel(self) -> bool {
-        matches!(
-            self,
-            View::Overview | View::Transactions | View::Trends | View::Budgets | View::NetWorth
-        )
+        self == View::Home
     }
 
-    /// Whether this build shows it: one of its [`View::TABS`], or Settings.
-    /// A saved window on any other view opens on the default.
-    pub fn is_shown(self) -> bool {
-        self == View::Settings || View::TABS.contains(&self)
-    }
-
-    /// The action that opens it, as its shortcut does.
-    fn show_action(self) -> Box<dyn Action> {
+    /// The action its shortcut dispatches: places only.
+    fn show_action(self) -> Option<Box<dyn Action>> {
         match self {
-            View::Overview => Box::new(ShowOverview),
-            View::Transactions => Box::new(ShowTransactions),
-            View::Trends => Box::new(ShowTrends),
-            View::Budgets => Box::new(ShowBudgets),
-            View::NetWorth => Box::new(ShowNetWorth),
-            View::Inbox => Box::new(ShowInbox),
-            View::Reviews => Box::new(ShowReviews),
-            View::Rules => Box::new(ShowRules),
-            View::Settings => Box::new(OpenSettings),
+            View::Home => Some(Box::new(ShowHome)),
+            View::Ledger => Some(Box::new(ShowLedger)),
+            View::Accounts => Some(Box::new(ShowAccounts)),
+            View::Inbox | View::Rules | View::Settings => None,
         }
-    }
-
-    /// Whether its screen exists yet.
-    pub fn is_built(self) -> bool {
-        matches!(
-            self,
-            View::Overview | View::Transactions | View::Inbox | View::Rules | View::Settings
-        )
     }
 }
 
-/// Each of `tabs` with its shortcut: ⌘ and its number from 1, in order, so
-/// the numbers have no holes whatever the tab set.
-pub fn tab_shortcuts(tabs: &[View]) -> Vec<(String, View)> {
-    tabs.iter()
+/// Each of `places` with its shortcut: ⌘ and its number from 1, in order,
+/// so the numbers have no holes.
+pub fn place_shortcuts(places: &[View]) -> Vec<(String, View)> {
+    places
+        .iter()
         .enumerate()
         .map(|(index, view)| (format!("secondary-{}", index + 1), *view))
         .collect()
@@ -329,15 +276,15 @@ pub const IMPORT_KEYS: &str = "secondary-i";
 /// Binds the shell's shortcuts and the Transactions table's keys. Call once,
 /// before [`open`] or the first [`ShellView`].
 pub fn init(cx: &mut App) {
-    let tabs = tab_shortcuts(&View::TABS)
+    let places = place_shortcuts(&View::PLACES)
         .into_iter()
-        .map(|(keys, view)| (keys, view.show_action()));
+        .filter_map(|(keys, view)| Some((keys, view.show_action()?)));
     let others: [(String, Box<dyn Action>); 3] = [
         ("secondary-,".to_owned(), Box::new(OpenSettings)),
         (IMPORT_KEYS.to_owned(), Box::new(ImportStatement)),
         ("secondary-n".to_owned(), Box::new(NewTransaction)),
     ];
-    let bindings: Vec<_> = tabs.chain(others).collect();
+    let bindings: Vec<_> = places.chain(others).collect();
     let context = Rc::new(
         KeyBindingContextPredicate::parse(SHELL_CONTEXT).expect("the shell's key context parses"),
     );
@@ -351,6 +298,7 @@ pub fn init(cx: &mut App) {
         })
         .collect();
     cx.bind_keys(bindings);
+    sidebar::init(cx);
     transactions::init(cx);
     accounts::init(cx);
     inbox::init(cx);
@@ -365,7 +313,7 @@ pub const WINDOW_FAILED_EXIT_CODE: i32 = 1;
 
 /// Opens Orre's window as it was last left: the saved bounds and view
 /// from the database in the data dir, or 1440×900 (the size it's designed
-/// at, where the screen allows) on Transactions.
+/// at, where the screen allows) on Home.
 ///
 /// The window opens once the live-updates baseline is taken, on a
 /// background thread, so it comes before any view's first read ([`live`]).
@@ -497,6 +445,8 @@ pub struct ShellView {
     /// The accounts panel's focus: a Tab stop where the arrow keys move the
     /// selected account.
     panel_focus: FocusHandle,
+    /// The sidebar's items' focus, for ↑ ↓ and ↵ ([`sidebar`]).
+    sidebar: Sidebar,
     focus: FocusHandle,
     persistence: Option<Persistence>,
     /// The time the status bar's "Imported 2 min ago" counts from, and
@@ -685,12 +635,6 @@ impl ShellView {
             imports,
             overview,
         } = parts;
-        // A view this build doesn't show opens as the default.
-        let view = if view.is_shown() {
-            view
-        } else {
-            View::default()
-        };
         let focus = cx.focus_handle();
         // Focused from the start, so the shortcuts work before any click.
         focus.focus(window, cx);
@@ -799,6 +743,7 @@ impl ShellView {
             imports,
             import_dialog: None,
             panel_focus: cx.focus_handle(),
+            sidebar: Sidebar::new(cx),
             focus,
             persistence: None,
             now: clock::now().unwrap_or_default(),
@@ -1208,13 +1153,19 @@ impl ShellView {
     }
 
     /// ⌘N: opens the New-transaction dialog with the selected account
-    /// preset, on Transactions only. Another dialog keeps the window.
+    /// preset, on the Ledger; from the accounts panel or Accounts, it goes
+    /// to the Ledger first, as the panel's "New transaction…" does. Another
+    /// dialog keeps the window.
     pub fn open_new_transaction(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<NewTransactionDialog>> {
-        if self.view != View::Transactions || self.dialog.is_some() {
+        if self.view != View::Ledger && self.dialog.is_none() && self.panel_focus.is_focused(window)
+        {
+            self.show(View::Ledger, window, cx);
+        }
+        if self.view != View::Ledger || self.dialog.is_some() {
             return None;
         }
         let transactions = self.transactions.clone();
@@ -1333,7 +1284,7 @@ impl ShellView {
                 self.open_import(None, window, cx);
             }
             AccountsEvent::CategoryShowRequested(pick) => {
-                self.show(View::Transactions, window, cx);
+                self.show(View::Ledger, window, cx);
                 self.transactions.update(cx, |transactions, cx| {
                     transactions.pick_category(pick, false, cx)
                 });
@@ -1363,8 +1314,8 @@ impl ShellView {
             // From another view a row shows its transactions; on
             // Transactions, the picked row again clears the filter.
             AccountsEvent::CategoryPicked(pick) => {
-                let toggle = self.view == View::Transactions;
-                self.show(View::Transactions, window, cx);
+                let toggle = self.view == View::Ledger;
+                self.show(View::Ledger, window, cx);
                 self.transactions.update(cx, |transactions, cx| {
                     transactions.pick_category(pick, toggle, cx)
                 });
@@ -1389,7 +1340,7 @@ impl ShellView {
     ) {
         self.accounts
             .update(cx, |accounts, cx| accounts.select(Some(account), cx));
-        self.show(View::Transactions, window, cx);
+        self.show(View::Ledger, window, cx);
         self.transactions
             .update(cx, |transactions, cx| transactions.clear_selection(cx));
     }
@@ -1471,8 +1422,7 @@ impl ShellView {
     /// Transactions table) may have left the window, and a focus outside the
     /// window would leave the shortcuts nowhere to go.
     pub fn show(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
-        // An unbuilt view has no tab in a release build, so nothing shows it.
-        if self.view == view || !view.is_shown() {
+        if self.view == view {
             return;
         }
         if view == View::Inbox {
@@ -1491,7 +1441,7 @@ impl ShellView {
         } else {
             self.focus.focus(window, cx);
         }
-        if view == View::Overview {
+        if view == View::Home {
             // The day may have moved on since the last read (a new month).
             self.overview.update(cx, |overview, cx| overview.reload(cx));
         }
@@ -1517,8 +1467,8 @@ impl ShellView {
         cx.notify();
     }
 
-    /// The Settings button: opens Settings, or while it's open goes back to
-    /// the view open before it (Transactions when the window opened on
+    /// The sidebar's Settings item: opens Settings, or while it's open goes
+    /// back to the view open before it (Home when the window opened on
     /// Settings). ⌘, only opens it.
     pub fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let view = if self.view == View::Settings {
@@ -1600,55 +1550,6 @@ impl ShellView {
         {
             persistence.store.save(&state);
         }
-    }
-
-    fn render_title_bar(&self, cx: &mut Context<Self>) -> TitleBar {
-        let bar = View::TABS.into_iter().fold(TitleBar::new(), |bar, view| {
-            let mut tab = ViewTab::new(view.element_id(), view.label())
-                .active(self.view == view)
-                .on_click(cx.listener(move |this, _, window, cx| this.show(view, window, cx)));
-            if view == View::Inbox {
-                // Pending suggestions from AI clients; Orre's own
-                // don't count (`DESIGN.md` → "Inbox impact preview").
-                let pending = self.inbox.read(cx).badge();
-                if pending > 0 {
-                    // Unseen while it went up out of sight (LU.5).
-                    let unseen = self.arrived.arrivals().inbox_badge_unseen().is_some();
-                    tab = tab
-                        .badge(SharedString::from(pending.to_string()))
-                        .badge_unseen(unseen);
-                }
-            }
-            bar.tab(tab)
-        });
-        bar.settings(
-            IconButton::new(
-                View::Settings.element_id(),
-                Glyph::Settings,
-                View::Settings.label(),
-            )
-            .active(self.view == View::Settings)
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx))),
-        )
-    }
-
-    /// The canvas of a view whose screen isn't built yet: the empty state,
-    /// centred (`DESIGN.md` → "Review queues": an empty canvas centres its
-    /// message).
-    fn render_unbuilt(&self) -> impl IntoElement {
-        let view = self.view;
-        div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .items_center()
-            .justify_center()
-            .bg(color::CANVAS)
-            .child(
-                EmptyState::new(format!("{} isn't built yet", view.label()))
-                    .body("It comes in a later version of Orre. Transactions works now.")
-                    .shortcut("⌘2", "Open Transactions"),
-            )
     }
 }
 
@@ -1741,9 +1642,9 @@ impl Render for ShellView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = self.view;
         let notice = import::notice_layer(&self.imports, cx);
-        // After closing an account: its undo bar (M3.17).
-        let closed = view
-            .has_accounts_panel()
+        // After closing an account: its undo bar (M3.17), wherever the
+        // accounts are drawn.
+        let closed = (view.has_accounts_panel() || view == View::Accounts)
             .then(|| accounts::notice_layer(&self.accounts, cx))
             .flatten();
         let body = div()
@@ -1767,50 +1668,49 @@ impl Render for ShellView {
                 this.child(rules::panel::render(&self.rules, cx))
             })
             .map(|this| match view {
-                View::Overview => this.child(self.overview.clone()),
-                View::Transactions => this.child(self.transactions.clone()),
+                View::Home => this.child(self.overview.clone()),
+                View::Ledger => this.child(self.transactions.clone()),
+                // Today's accounts content, as the view's canvas.
+                View::Accounts => {
+                    this.child(div().flex().flex_1().min_w_0().bg(color::CANVAS).child(
+                        accounts::panel::render(
+                            &self.accounts,
+                            &self.panel_categories,
+                            &self.panel_focus,
+                            window,
+                            cx,
+                        ),
+                    ))
+                }
                 View::Inbox if self.checks.read(cx).queue().is_some() => {
                     this.child(self.checks_view.clone())
                 }
                 View::Inbox => this.child(self.inbox_view.clone()),
                 View::Rules => this.child(self.rules_view.clone()),
                 View::Settings => this.child(self.settings.clone()),
-                _ => this.child(self.render_unbuilt()),
             })
             .children(notice)
             .children(closed);
+        let main = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(TitleBar::new())
+            .child(body);
         window_border().child(
             div()
                 .key_context(SHELL_CONTEXT)
                 .track_focus(&self.focus)
-                .on_action(cx.listener(|this, _: &ShowOverview, window, cx| {
-                    this.show(View::Overview, window, cx)
-                }))
-                .on_action(cx.listener(|this, _: &ShowTransactions, window, cx| {
-                    this.show(View::Transactions, window, cx)
-                }))
-                .on_action(cx.listener(|this, _: &ShowTrends, window, cx| {
-                    this.show(View::Trends, window, cx)
-                }))
-                .on_action(cx.listener(|this, _: &ShowBudgets, window, cx| {
-                    this.show(View::Budgets, window, cx)
-                }))
-                .on_action(cx.listener(|this, _: &ShowNetWorth, window, cx| {
-                    this.show(View::NetWorth, window, cx)
-                }))
                 .on_action(
-                    cx.listener(|this, _: &ShowInbox, window, cx| {
-                        this.show(View::Inbox, window, cx)
-                    }),
+                    cx.listener(|this, _: &ShowHome, window, cx| this.show(View::Home, window, cx)),
                 )
-                .on_action(cx.listener(|this, _: &ShowReviews, window, cx| {
-                    this.show(View::Reviews, window, cx)
+                .on_action(cx.listener(|this, _: &ShowLedger, window, cx| {
+                    this.show(View::Ledger, window, cx)
                 }))
-                .on_action(
-                    cx.listener(|this, _: &ShowRules, window, cx| {
-                        this.show(View::Rules, window, cx)
-                    }),
-                )
+                .on_action(cx.listener(|this, _: &ShowAccounts, window, cx| {
+                    this.show(View::Accounts, window, cx)
+                }))
                 .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
                     this.show(View::Settings, window, cx)
                 }))
@@ -1830,8 +1730,14 @@ impl Render for ShellView {
                 .bg(color::CHROME)
                 .text_role(typography::BODY)
                 .text_color(color::TEXT)
-                .child(self.render_title_bar(cx))
-                .child(body)
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.render_sidebar(cx))
+                        .child(main),
+                )
                 .child(status_bar(
                     &self.status(cx),
                     self.arrived.line_generation(),

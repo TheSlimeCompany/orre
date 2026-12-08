@@ -211,13 +211,14 @@ per call through its own store and changes data only through core.
 
 ### Shell and components
 
-- `shell.rs` (M3.1): the title bar's view tabs (`View::TABS`: the four shipped ones,
-  ⌘1–⌘4, in a release build; Paper's eight, ⌘1–⌘8, in tests and `dev-samples`
-  builds) and Settings button (⌘,), the
-  view's left panel (the accounts panel on the five money views), the status bar, and
+- `shell.rs` (M3.1, SLI-160): the sidebar (`shell::sidebar`: the wordmark, the places
+  `View::PLACES` Home, Ledger and Accounts on ⌘1–⌘3, the foot's "Import a file" and
+  Settings ⌘,, the "AI access is off" row and the storage line; ↑ ↓ ↵), the title bar
+  (drag area and window controls), the view's left panel (the accounts panel on Home;
+  Accounts draws it as its canvas), the status bar, and
   the window state (bounds, mode, open view) restored on launch
   (`shell::window_state`). Actions such as `shell::ImportStatement` (⌘I) and
-  `shell::NewTransaction` (⌘N). Views without a screen yet show `ui::empty_state`.
+  `shell::NewTransaction` (⌘N).
   `ShellView::from_database` builds the shell over a database as `orre` opens it (the
   dev driver's tests use it too). `shell::describe` (tests and `dev-driver` only):
   `ShellView::describe`, the open view's description, the dialog over it and focus.
@@ -243,8 +244,8 @@ per call through its own store and changes data only through core.
   `SelectField::private`/`amount`, `CategoryCell::suffix`/`repays`, `Glyph::Owed`.
 - 0.2 beside 0.1 (SLI-171): `theme::tokens::v0_2` holds the 0.2 tokens from
   `design/0.2/` (and `v0_2::typography`, `v0_2::shadow`), pinned by a drift test.
-  Opt-in 0.2 looks, not yet wired into any screen: `ui::nav_item::NavItem` (the sidebar
-  item), `ButtonVariant::V0_2*` and `IconButtonSize::V0_2`, `field::text_input_v0_2`
+  The sidebar draws `ui::nav_item::NavItem` and `ui::status_row::StatusRow` (SLI-160,
+  SLI-175). Opt-in 0.2 looks, not yet wired into any screen: `ButtonVariant::V0_2*` and `IconButtonSize::V0_2`, `field::text_input_v0_2`
   with `FieldWell`, and `EmptyState::v0_2`. JetBrains Mono is bundled for 0.2 code and
   the wordmark; the theme's mono stays Geist Mono.
 - `ui::list` (U.6): the keyboard behaviour every list shares. A view declares its

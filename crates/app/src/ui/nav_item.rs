@@ -3,14 +3,21 @@
 //!
 //! One place in the sidebar (Home ⌘1, Ledger ⌘2, Accounts ⌘3), or a foot item
 //! with the same anatomy ("Import a file" ⌘I, "Settings" ⌘,). Drawn with
-//! [`tokens::v0_2`](crate::theme::tokens::v0_2) only. Not wired into the app
-//! yet: the 0.1 shell still draws its view tabs.
+//! [`tokens::v0_2`](crate::theme::tokens::v0_2) only. The shell's sidebar
+//! draws them (`crate::shell::sidebar`, SLI-160).
+//!
+//! Accessibility: a place is a [`Role::Link`] (it goes somewhere, like a
+//! link in a site's navigation) and reports itself selected while current;
+//! a foot item that acts rather than goes ([`NavItem::action`]: "Import a
+//! file" opens a dialog, Settings toggles) is a [`Role::Button`]. Either is
+//! named by its label. A tab role would promise a tab list with roving
+//! focus, which the sidebar isn't.
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, ClickEvent, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, Rgba, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div,
+    ParentElement as _, RenderOnce, Rgba, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _, Window, div,
 };
 
 use crate::theme::tokens::typography::TextRole;
@@ -97,6 +104,7 @@ pub struct NavItem {
     label: SharedString,
     shortcut: Option<SharedString>,
     current: bool,
+    action: bool,
     focus: Option<FocusHandle>,
     on_click: Option<ClickHandler>,
     preview: Option<PreviewState>,
@@ -112,6 +120,7 @@ impl NavItem {
             label: label.into(),
             shortcut: None,
             current: false,
+            action: false,
             focus: None,
             on_click: None,
             preview: None,
@@ -128,6 +137,13 @@ impl NavItem {
     /// Marks the item as the place the user is in.
     pub fn current(mut self, current: bool) -> Self {
         self.current = current;
+        self
+    }
+
+    /// Marks the item as one that acts rather than goes somewhere: a
+    /// button to assistive technology, not a link.
+    pub fn action(mut self) -> Self {
+        self.action = true;
         self
     }
 
@@ -181,8 +197,19 @@ impl RenderOnce for NavItem {
             ..typography::BODY
         };
 
+        let role = if self.action {
+            Role::Button
+        } else {
+            Role::Link
+        };
+
         div()
             .id(self.id)
+            // Lets UI tests find it; a no-op outside them.
+            .test_support()
+            .role(role)
+            .aria_label(self.label.clone())
+            .aria_selected(self.current)
             .group(GROUP)
             .flex()
             .flex_none()

@@ -26,7 +26,11 @@ pub fn act(
     window.render_frame(cx);
     match command {
         Command::Describe => Ok(format!("{:#?}", shell.read(cx).describe(window, cx))),
-        Command::Show(view) => click_id(view.element_id(), window, cx),
+        // Inbox and Rules have no sidebar item to click (SLI-160).
+        Command::Show(view) => {
+            shell.update(cx, |shell, cx| shell.show(*view, window, cx));
+            Ok(DONE.to_owned())
+        }
         Command::Press(keys) => {
             for key in keys {
                 Keystroke::parse_with_os(key, cx.platform_info().os)

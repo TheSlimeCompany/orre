@@ -1,67 +1,64 @@
-//! W1-3: a build without `dev-samples` (the release build, and
-//! `cargo test` without features) has no sample data, no `--showcase` and
-//! no tab or shortcut for an unbuilt screen. Integration tests link the
+//! W1-3 and SLI-160: a build without `dev-samples` (the release build, and
+//! `cargo test` without features) has no sample data and no `--showcase`,
+//! and its nav is the three places with ⌘1–⌘3. Integration tests link the
 //! library as that build compiles it, not under `cfg(test)`, so these see
 //! what a release `orre` ships. With `--all-features` they check the
-//! inverse: a `dev-samples` build keeps all three.
+//! inverse for the samples: a `dev-samples` build keeps them; the places
+//! are the same in every build.
 
 use std::process::Command;
 
 use orre_app::shell::window_state::restored_view;
-use orre_app::shell::{View, tab_shortcuts};
+use orre_app::shell::{View, place_shortcuts};
 use orre_core::setting::{WindowMode, WindowState};
-
-const UNBUILT: [View; 4] = [View::Trends, View::Budgets, View::NetWorth, View::Reviews];
 
 fn samples() -> bool {
     cfg!(feature = "dev-samples")
 }
 
 #[test]
-fn the_tabs_are_the_shipped_screens() {
-    if samples() {
-        assert_eq!(View::TABS.to_vec(), View::ALL_TABS.to_vec());
-        return;
-    }
-    assert_eq!(View::TABS.to_vec(), View::SHIPPED_TABS.to_vec());
-    for view in UNBUILT {
-        assert!(!View::TABS.contains(&view), "{view:?} has a tab");
-        assert!(!view.is_shown(), "{view:?} is shown");
-    }
+fn the_places_are_home_ledger_and_accounts() {
+    assert_eq!(
+        View::PLACES.to_vec(),
+        [View::Home, View::Ledger, View::Accounts]
+    );
 }
 
 #[test]
-fn shortcuts_are_numbered_without_holes_and_skip_unbuilt_screens() {
-    let shortcuts = tab_shortcuts(&View::TABS);
-    for (index, (keys, view)) in shortcuts.iter().enumerate() {
-        assert_eq!(*keys, format!("secondary-{}", index + 1));
-        assert!(samples() || !UNBUILT.contains(view), "{view:?} has {keys}");
-    }
-    if !samples() {
-        let views: Vec<_> = shortcuts.into_iter().map(|(_, view)| view).collect();
-        assert_eq!(
-            views,
-            [View::Overview, View::Transactions, View::Inbox, View::Rules]
-        );
-    }
+fn shortcuts_are_numbered_without_holes() {
+    let shortcuts = place_shortcuts(&View::PLACES);
+    assert_eq!(
+        shortcuts,
+        [
+            ("secondary-1".to_owned(), View::Home),
+            ("secondary-2".to_owned(), View::Ledger),
+            ("secondary-3".to_owned(), View::Accounts),
+        ]
+    );
 }
 
-/// A window saved on an unbuilt view (by a dev build) reopens on the
-/// default; the keys still parse, so the saved state isn't refused.
+/// A window saved on a view this build no longer has (Trends, Budgets, Net
+/// worth, Reviews), or on the Inbox or Rules, reopens on Home; the keys
+/// still parse, so the saved state isn't refused.
 #[test]
-fn a_saved_unbuilt_view_reopens_on_the_default() {
-    for view in UNBUILT {
+fn a_saved_window_off_the_places_reopens_on_home() {
+    for key in [
+        "trends",
+        "budgets",
+        "net_worth",
+        "reviews",
+        "inbox",
+        "rules",
+    ] {
         let saved = WindowState {
             mode: WindowMode::Windowed,
             x: 0,
             y: 0,
             width: 1440,
             height: 900,
-            view: Some(view.key().to_owned()),
+            view: Some(key.to_owned()),
         };
-        assert_eq!(View::from_key(view.key()), Some(view));
-        let expected = if samples() { view } else { View::default() };
-        assert_eq!(restored_view(Some(&saved)), expected, "{view:?}");
+        assert_eq!(restored_view(Some(&saved)), View::Home, "{key}");
     }
 }
 

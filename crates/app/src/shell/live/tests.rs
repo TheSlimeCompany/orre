@@ -193,7 +193,7 @@ fn rows(shell: &Entity<ShellView>, cx: &mut VisualTestContext) -> usize {
 #[gpui_kit::test]
 fn the_overview_reloads_on_a_ledger_change(cx: &mut TestAppContext) {
     let scratch = Scratch::seeded();
-    let (shell, cx) = open(cx, &scratch, View::Overview);
+    let (shell, cx) = open(cx, &scratch, View::Home);
     let overview = cx.update(|_, cx| shell.read(cx).overview().clone());
     let november = orre_core::reporting::Period::new(2026, 11).unwrap();
     // The row added below is on 12 November: read as of the 14th, not the
@@ -233,7 +233,7 @@ fn a_new_month_start_recuts_the_overview_and_the_date_chip(cx: &mut TestAppConte
     use orre_core::reporting::period::{DateRange, MonthStart, StartDay, Weekends};
 
     let scratch = Scratch::seeded();
-    let (shell, cx) = open(cx, &scratch, View::Transactions);
+    let (shell, cx) = open(cx, &scratch, View::Ledger);
     let (overview, transactions, settings) = cx.update(|_, cx| {
         let shell = shell.read(cx);
         (
@@ -442,7 +442,7 @@ fn a_suggestion_filed_by_a_client_shows_with_the_badge(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn a_row_added_outside_shows_in_transactions_and_the_status_bar(cx: &mut TestAppContext) {
     let scratch = Scratch::seeded();
-    let (shell, cx) = open(cx, &scratch, View::Transactions);
+    let (shell, cx) = open(cx, &scratch, View::Ledger);
     let transactions = cx.update(|_, cx| shell.read(cx).transactions().clone());
     let first = cx.update(|_, cx| transactions.read(cx).register().rows()[0].id);
     cx.update(|_, cx| transactions.update(cx, |view, cx| view.select([first], cx)));
@@ -495,7 +495,7 @@ fn a_ledger_change_reloads_rules_only_while_it_is_on_show(cx: &mut TestAppContex
     };
 
     let scratch = Scratch::seeded();
-    let (shell, cx) = open(cx, &scratch, View::Transactions);
+    let (shell, cx) = open(cx, &scratch, View::Ledger);
     scratch.rename_outside("Savings", "Renamed outside");
     assert_eq!(check(&shell, cx), topics(&[Topic::Ledger]));
     assert!(account_names(&shell, cx).contains(&"Renamed outside".to_owned()));
@@ -513,7 +513,7 @@ fn a_ledger_change_reloads_rules_only_while_it_is_on_show(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn a_merchant_name_added_outside_shows_in_transactions(cx: &mut TestAppContext) {
     let scratch = Scratch::seeded();
-    let (shell, cx) = open(cx, &scratch, View::Transactions);
+    let (shell, cx) = open(cx, &scratch, View::Ledger);
     let named = |shell: &Entity<ShellView>, cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             shell
@@ -570,6 +570,40 @@ fn a_client_enabled_outside_shows_in_settings_and_the_status_bar(cx: &mut TestAp
     );
 }
 
+/// The sidebar's "AI access is off" row (SLI-175) follows the kill switch
+/// when another process flips it (`orre ai-access off`), with no restart:
+/// the check reports Settings, and Settings reads the switch again.
+#[gpui_kit::test]
+fn it_follows_the_switch_live_without_a_restart(cx: &mut TestAppContext) {
+    let scratch = Scratch::seeded();
+    orre_core::setting::set_mcp_enabled(&mut scratch.db(), true).unwrap();
+    let (shell, cx) = open(cx, &scratch, View::Home);
+    let row = |shell: &Entity<ShellView>, cx: &mut VisualTestContext| {
+        let drawn = cx.update(|window, _| {
+            gpui_kit::test::TestWindowExt::try_find(window, super::super::sidebar::AI_OFF_ID)
+                .is_some()
+        });
+        let described =
+            cx.update(|window, cx| shell.read(cx).describe(window, cx).sidebar.ai_access_off);
+        assert_eq!(drawn, described.is_some(), "drawn as described");
+        drawn
+    };
+    assert!(!row(&shell, cx), "on: no row");
+
+    orre_core::setting::set_mcp_enabled(&mut scratch.db(), false).unwrap();
+    assert_eq!(check(&shell, cx), topics(&[Topic::Settings]));
+    assert!(row(&shell, cx), "off: the row");
+    assert_eq!(
+        cx.update(|_, cx| shell.read(cx).view()),
+        View::Home,
+        "nothing else moved"
+    );
+
+    orre_core::setting::set_mcp_enabled(&mut scratch.db(), true).unwrap();
+    assert_eq!(check(&shell, cx), topics(&[Topic::Settings]));
+    assert!(!row(&shell, cx), "on again: gone");
+}
+
 // The app's own writes ---------------------------------------------------------------
 
 /// After the app's own approval or rejection, the next check reports
@@ -601,7 +635,7 @@ fn the_apps_own_decisions_are_not_reported_again(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_rebase_never_drops_another_processs_write(cx: &mut TestAppContext) {
     let scratch = Scratch::seeded();
-    let (shell, cx) = open(cx, &scratch, View::Transactions);
+    let (shell, cx) = open(cx, &scratch, View::Ledger);
     assert_eq!(check(&shell, cx), topics(&[]));
 
     scratch.rename_outside("Savings", "Renamed outside");
@@ -639,7 +673,7 @@ fn a_rebase_never_drops_another_processs_write(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_created_account_is_selected_with_a_read_in_flight(cx: &mut TestAppContext) {
     let scratch = Scratch::seeded();
-    let (shell, cx) = open(cx, &scratch, View::Transactions);
+    let (shell, cx) = open(cx, &scratch, View::Ledger);
     let accounts = cx.update(|_, cx| shell.read(cx).accounts().clone());
     let created = cx
         .update(|_, cx| {
@@ -698,7 +732,7 @@ fn typing_after_a_rules_save_is_kept_when_the_read_lands(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn a_restore_pauses_the_checks_and_every_view_reads_the_restored_data(cx: &mut TestAppContext) {
     let scratch = Scratch::seeded();
-    let (shell, cx) = open(cx, &scratch, View::Transactions);
+    let (shell, cx) = open(cx, &scratch, View::Ledger);
     let store = SettingsStore::new(scratch.path.clone());
     let (backup, _) = store.back_up().unwrap();
     let filed = scratch.file_outside("AFTERTHEBACKUP");
@@ -731,7 +765,7 @@ fn a_restore_pauses_the_checks_and_every_view_reads_the_restored_data(cx: &mut T
 #[gpui_kit::test]
 fn a_failed_restore_resumes_the_checks(cx: &mut TestAppContext) {
     let scratch = Scratch::seeded();
-    let (shell, cx) = open(cx, &scratch, View::Transactions);
+    let (shell, cx) = open(cx, &scratch, View::Ledger);
     let settings = cx.update(|_, cx| shell.read(cx).settings().clone());
     cx.update(|_, cx| settings.update(cx, |settings, cx| settings.restoring(cx)));
     settle(cx);
@@ -772,7 +806,7 @@ fn paused(shell: &Entity<ShellView>, cx: &mut VisualTestContext) -> bool {
 #[gpui_kit::test]
 fn a_restore_the_dialog_could_not_do_leaves_the_checks_running(cx: &mut TestAppContext) {
     let scratch = Scratch::seeded();
-    let (shell, cx) = open(cx, &scratch, View::Transactions);
+    let (shell, cx) = open(cx, &scratch, View::Ledger);
     let (backup, _) = SettingsStore::new(scratch.path.clone()).back_up().unwrap();
     let dialog = restore_dialog(&shell, &backup.path, cx);
     std::fs::write(&backup.path, b"not a database").unwrap();
@@ -796,7 +830,7 @@ fn a_restore_the_dialog_could_not_do_leaves_the_checks_running(cx: &mut TestAppC
 #[gpui_kit::test]
 fn a_restore_through_the_dialog_leaves_the_checks_running(cx: &mut TestAppContext) {
     let scratch = Scratch::seeded();
-    let (shell, cx) = open(cx, &scratch, View::Transactions);
+    let (shell, cx) = open(cx, &scratch, View::Ledger);
     let (backup, _) = SettingsStore::new(scratch.path.clone()).back_up().unwrap();
     let dialog = restore_dialog(&shell, &backup.path, cx);
     let filed = scratch.file_outside("AFTERTHEBACKUP");
@@ -985,12 +1019,12 @@ fn add_row_outside(
 #[gpui_kit::test]
 fn suggestions_filed_out_of_sight_wait_until_the_inbox_is_shown(cx: &mut TestAppContext) {
     let scratch = Scratch::seeded();
-    let (shell, cx) = open(cx, &scratch, View::Transactions);
+    let (shell, cx) = open(cx, &scratch, View::Ledger);
     let start = std::time::Instant::now();
     at(&shell, start, cx);
     // The Inbox shows its pending list, so the new row's id is known.
     show(&shell, View::Inbox, cx);
-    show(&shell, View::Transactions, cx);
+    show(&shell, View::Ledger, cx);
 
     let filed = scratch.file_outside("FROMOUTSIDE");
     check(&shell, cx);
@@ -1044,7 +1078,7 @@ fn suggestions_filed_out_of_sight_wait_until_the_inbox_is_shown(cx: &mut TestApp
 #[gpui_kit::test]
 fn a_row_added_outside_is_marked_and_said_once(cx: &mut TestAppContext) {
     let scratch = Scratch::seeded();
-    let (shell, cx) = open(cx, &scratch, View::Transactions);
+    let (shell, cx) = open(cx, &scratch, View::Ledger);
     let start = std::time::Instant::now();
     at(&shell, start, cx);
     let transactions = cx.update(|_, cx| shell.read(cx).transactions().clone());
@@ -1096,7 +1130,7 @@ fn a_row_deleted_outside_is_said_removed(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn clicking_the_line_opens_the_inbox_on_its_pending_list(cx: &mut TestAppContext) {
     let scratch = Scratch::seeded();
-    let (shell, cx) = open(cx, &scratch, View::Transactions);
+    let (shell, cx) = open(cx, &scratch, View::Ledger);
     let inbox = cx.update(|_, cx| shell.read(cx).inbox().clone());
     cx.update(|_, cx| {
         inbox.update(cx, |inbox, cx| {
@@ -1140,7 +1174,7 @@ fn the_apps_own_writes_are_not_arrivals(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_window_shows_what_arrived_and_keeps_what_the_user_was_doing(cx: &mut TestAppContext) {
     let scratch = Scratch::seeded();
-    let (shell, cx) = open(cx, &scratch, View::Transactions);
+    let (shell, cx) = open(cx, &scratch, View::Ledger);
     let transactions = cx.update(|_, cx| shell.read(cx).transactions().clone());
     let first = cx.update(|_, cx| transactions.read(cx).register().rows()[0].id);
     cx.update(|window, cx| {
@@ -1167,7 +1201,7 @@ fn the_window_shows_what_arrived_and_keeps_what_the_user_was_doing(cx: &mut Test
     assert!(after.arrival.is_some());
     let (_, unseen) = after.inbox_badge.expect("pending suggestions");
     assert!(unseen, "filed while the Inbox wasn't on show");
-    let crate::shell::describe::Screen::Transactions { transactions, .. } = after.screen else {
+    let crate::shell::describe::Screen::Ledger { transactions, .. } = after.screen else {
         panic!("still on Transactions");
     };
     assert_eq!(transactions.toolbar.search, "SHOP");
@@ -1196,7 +1230,7 @@ fn the_window_shows_what_arrived_and_keeps_what_the_user_was_doing(cx: &mut Test
 #[gpui_kit::test]
 fn the_apps_own_background_import_is_not_an_arrival(cx: &mut TestAppContext) {
     let scratch = Scratch::seeded();
-    let (shell, cx) = open(cx, &scratch, View::Transactions);
+    let (shell, cx) = open(cx, &scratch, View::Ledger);
     let imports = cx.update(|_, cx| shell.read(cx).imports().clone());
     let reported = last_reported(&shell, cx);
 
@@ -1227,7 +1261,7 @@ fn the_apps_own_background_import_is_not_an_arrival(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_failed_own_import_resumes_the_checks(cx: &mut TestAppContext) {
     let scratch = Scratch::seeded();
-    let (shell, cx) = open(cx, &scratch, View::Transactions);
+    let (shell, cx) = open(cx, &scratch, View::Ledger);
     let imports = cx.update(|_, cx| shell.read(cx).imports().clone());
     cx.update(|_, cx| imports.update(cx, |imports, cx| imports.writing(cx)));
     cx.update(|_, cx| imports.update(cx, |imports, cx| imports.write_failed(cx)));
@@ -1242,7 +1276,7 @@ fn a_failed_own_import_resumes_the_checks(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_check_overlapping_an_own_write_shows_nothing(cx: &mut TestAppContext) {
     let scratch = Scratch::seeded();
-    let (shell, cx) = open(cx, &scratch, View::Transactions);
+    let (shell, cx) = open(cx, &scratch, View::Ledger);
     add_row_outside(&scratch, &shell, cx);
     cx.update(|_, cx| {
         shell.update(cx, |shell, cx| {
@@ -1262,7 +1296,7 @@ fn a_check_overlapping_an_own_write_shows_nothing(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn an_outside_read_overlapping_an_own_import_shows_nothing(cx: &mut TestAppContext) {
     let scratch = Scratch::seeded();
-    let (shell, cx) = open(cx, &scratch, View::Transactions);
+    let (shell, cx) = open(cx, &scratch, View::Ledger);
     let imports = cx.update(|_, cx| shell.read(cx).imports().clone());
     // What the import commits, seen by the outside read.
     add_row_outside(&scratch, &shell, cx);
@@ -1282,7 +1316,7 @@ fn an_outside_read_overlapping_an_own_import_shows_nothing(cx: &mut TestAppConte
 #[gpui_kit::test]
 fn an_outside_read_overlapping_an_own_undo_notes_no_removal(cx: &mut TestAppContext) {
     let scratch = Scratch::seeded();
-    let (shell, cx) = open(cx, &scratch, View::Transactions);
+    let (shell, cx) = open(cx, &scratch, View::Ledger);
     let imports = cx.update(|_, cx| shell.read(cx).imports().clone());
     let transactions = cx.update(|_, cx| shell.read(cx).transactions().clone());
     let added = add_row_outside(&scratch, &shell, cx);
@@ -1324,10 +1358,10 @@ fn restore(
 #[gpui_kit::test]
 fn a_restore_clears_a_suggestion_line_it_took_away(cx: &mut TestAppContext) {
     let scratch = Scratch::seeded();
-    let (shell, cx) = open(cx, &scratch, View::Transactions);
+    let (shell, cx) = open(cx, &scratch, View::Ledger);
     // The Inbox shows its pending list, so the new row's id is known.
     show(&shell, View::Inbox, cx);
-    show(&shell, View::Transactions, cx);
+    show(&shell, View::Ledger, cx);
     let badge = cx.update(|_, cx| shell.read(cx).inbox().read(cx).badge());
     let store = SettingsStore::new(scratch.path.clone());
     let (backup, _) = store.back_up().unwrap();
@@ -1472,7 +1506,7 @@ fn notice(
 #[gpui_kit::test]
 fn undoing_the_import_from_source_takes_its_toast_away(cx: &mut TestAppContext) {
     let scratch = Scratch::seeded();
-    let (shell, cx) = open(cx, &scratch, View::Transactions);
+    let (shell, cx) = open(cx, &scratch, View::Ledger);
     let batch = import_through_the_dialog(&scratch, &shell, "toast-november.csv", -4200, cx);
     assert!(matches!(
         notice(&shell, cx),
@@ -1488,7 +1522,7 @@ fn undoing_the_import_from_source_takes_its_toast_away(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn undoing_another_import_from_source_keeps_the_toast(cx: &mut TestAppContext) {
     let scratch = Scratch::seeded();
-    let (shell, cx) = open(cx, &scratch, View::Transactions);
+    let (shell, cx) = open(cx, &scratch, View::Ledger);
     let earlier = import_through_the_dialog(&scratch, &shell, "earlier-november.csv", -1800, cx);
     let batch = import_through_the_dialog(&scratch, &shell, "toast-november.csv", -4200, cx);
     assert_ne!(earlier, batch);
@@ -1509,7 +1543,7 @@ fn undoing_another_import_from_source_keeps_the_toast(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn undo_on_the_toast_of_an_import_undone_outside(cx: &mut TestAppContext) {
     let scratch = Scratch::seeded();
-    let (shell, cx) = open(cx, &scratch, View::Transactions);
+    let (shell, cx) = open(cx, &scratch, View::Ledger);
     let batch = import_through_the_dialog(&scratch, &shell, "toast-november.csv", -4200, cx);
     // The import's own round releases the hold it took.
     check(&shell, cx);

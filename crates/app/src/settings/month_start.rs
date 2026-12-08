@@ -831,12 +831,13 @@ mod tests {
     /// screen this build doesn't have (PR #16 review, N2).
     #[test]
     fn the_copy_names_no_screen_that_isnt_built() {
-        use crate::shell::View;
+        const NOT_BUILT: [&str; 4] = ["Trends", "Budgets", "Net worth", "Reviews"];
 
         for (name, _) in FOLLOWS {
-            if let Some(view) = View::ALL.into_iter().find(|view| view.label() == name) {
-                assert!(view.is_built(), "{name} follows it, but isn't built");
-            }
+            assert!(
+                !NOT_BUILT.contains(&name),
+                "{name} follows it, but isn't built"
+            );
         }
         let today = day(2026, 11, 10);
         let helpers = [
@@ -848,11 +849,10 @@ mod tests {
         .map(|start| Run::joined(&helper(today, start)));
         for text in helpers.iter().map(String::as_str).chain([CAPTION]) {
             let lower = text.to_lowercase();
-            for unbuilt in View::ALL.into_iter().filter(|view| !view.is_built()) {
+            for unbuilt in NOT_BUILT {
                 assert!(
-                    !lower.contains(&unbuilt.label().to_lowercase()),
-                    "{text:?} names {}",
-                    unbuilt.label()
+                    !lower.contains(&unbuilt.to_lowercase()),
+                    "{text:?} names {unbuilt}"
                 );
             }
             assert!(!lower.contains("budget"), "{text:?} names budgets");
