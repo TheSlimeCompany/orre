@@ -29,7 +29,7 @@ land. Until then:
 | Tool | [Paper](https://paper.design), read and written via the Paper MCP server |
 | File | **Orre 0.2**: <https://app.paper.design/file/01M96BW4NX5DV7265JGQA72AN6> (file ID `01M96BW4NX5DV7265JGQA72AN6`). Created 2026-12-06 for SLI-142; all 0.2 design work happens here |
 | Pages | **Design system** (`p-1-0`): Foundations, Category row · budget target tick, Nav · three items, Buttons, Inputs, Ledger row, Review sheet, Empty state, Nav · AI access off (SLI-175), each 1440 wide. Screen pages, each with its state artboards and a rules sheet: **Home** (`p-2-0`, SLI-143), **Ledger** (`p-3-0`, SLI-144), **Review** (`p-4-0`, SLI-145), **Accounts** (`p-5-0`, SLI-146), **Settings · MCP** (`p-6-0`, SLI-147), **Import** (`p-7-0`, SLI-148, SLI-177), **Empty & errors** (`p-8-0`, SLI-149), **Since 0.1** (`p-9-0`, SLI-150), **Backups** (`p-A-0`, SLI-161), **Categories & names** (`p-B-0`, SLI-176) |
-| Tokens | 126, content hash `29569a40` (see "Tokens") |
+| Tokens | 128, content hash `29569a40` (see "Tokens") |
 | Token snapshot | [`design/0.2/tokens.json`](../design/0.2/tokens.json) and [`design/0.2/tokens.css`](../design/0.2/tokens.css), exported from the Orre 0.2 file on 2026-12-06 (hash `29569a40`). `tokens.json` keeps each token's Paper description |
 | Reference | **Monetu — Interface** (`01M90YVHKJ9PDCN2PXGFBKKBH7`), the language 0.2 is drawn from. Read it for detail; never edit it |
 | v0.1 record | The **Orre** file (`01M6YH440YAX6H5H322ZX4JYC9`, page "Old Design") and [`DESIGN-0.1.md`](DESIGN-0.1.md). Never add 0.2 tokens to the old file: Paper tokens are file-wide and the names clash |
@@ -91,7 +91,7 @@ updated. Accepted by Lorre on 7 Dec 2026.
 
 ## Tokens
 
-The Orre 0.2 file holds 126 tokens (hash `29569a40`), exported to
+The Orre 0.2 file holds 128 tokens (hash `29569a40`), exported to
 [`design/0.2/`](../design/0.2/). The descriptions below are Paper's; `tokens.json` keeps them
 word for word. Contrast ratios are against `surface-hover`, the lightest place text sits:
 text needs 4.5:1, a non-text indicator 3:1.
@@ -122,6 +122,7 @@ text needs 4.5:1, a non-text indicator 3:1.
 | `--color-ink-2` | `#C3C9D1` | 10.4:1 | Secondary text: nav labels, unselected values, icons in their active state, the target tick |
 | `--color-muted` | `#8A939D` | 5.5:1 | Supporting text: dates, account names, subtitles, idle icons |
 | `--color-faint` | `#7C8590` | 4.62:1 | Least text: column heads, key hints, meta. (Monetu's `#7A838E` was 4.49:1, below AA) |
+| `--color-shortcut-pressed` | `#808994` | 4.87:1 | A plain shortcut on a pressed secondary or quiet button: 4.51:1 on `hairline`, where `faint` is 4.28:1 |
 | `--color-indicator` | `#666E79` | 3.35:1 | Non-text idle indicators only: open checklist ring, empty select box, "not checked" dash. Never text. (Monetu's `#3A3F47` was 1.7:1) |
 | `--color-pence` | `#5C646E` | 3.5:1 on ground | Pence in the hero number. Large text (24px and up) only, never body text |
 
@@ -138,7 +139,8 @@ One meaning each, always with a shape or words beside the colour.
 | `--color-accent-soft` | `#2F6BE638` | Glow around a focused text field (`0 0 0 3px`) |
 | `--color-accent-tint` | `#2F6BE61F` | Fill of selected rows; badge fill behind `accent-text` (Closed) |
 | `--color-on-accent` | `#FFFFFF` | Text and icons on a solid accent fill. 4.8:1 |
-| `--color-on-accent-key` | `#FFFFFF29` | Key-cap fill inside a primary button, and its 1px top highlight |
+| `--color-on-accent-key` | `#FFFFFF29` | A primary button's 1px top highlight |
+| `--color-accent-key` | `#2357C4` | Key-cap fill inside a primary button: the step darker than `accent-hover`, so `on-accent` keys are 6.5:1 at rest and hovered |
 | `--color-attention` | `#F2B04A` | Needs the user: uncategorised rows, the open checklist item, spend past a target, a restore that swapped but couldn't open. Always paired with a shape or words |
 | `--color-broken` | `#F2645A` | Something failed or will be destroyed: refused restore, unreadable file, failed read or save, destructive action |
 | `--color-broken-hover` | `#E5594F` | Hovered destructive button. `on-broken` stays above 5.5:1 |
@@ -436,7 +438,8 @@ Nov"). ‹ is disabled before the first period with rows, › on the current per
 ### Buttons
 
 One primary per surface, and only for the next step. Most actions are quiet. All are
-`radius-md`, `spacing-control` (30) tall unless stated, label `text-label`.
+`radius-md`, `spacing-control` (30) tall unless stated, label `text-label`. All button
+labels: 500.
 
 | Variant | Use | Default | Hover | Pressed |
 |---|---|---|---|---|
@@ -461,7 +464,7 @@ One primary per surface, and only for the next step. Most actions are quiet. All
 ### Key cap
 
 18px tall and at least 18 wide (`spacing-key-cap`), 5px inline padding, `radius-sm`, glyph
-in `text-key-cap` / `leading-key-cap`, 500. In a primary button: `on-accent-key` fill,
+in `text-key-cap` / `leading-key-cap`, 500. In a primary button: `accent-key` fill,
 `on-accent` glyph. Elsewhere: no fill, `inset 0 0 0 1px hairline-strong`, `ink-2` glyph.
 In a large button: 20px, glyph at 400.
 
