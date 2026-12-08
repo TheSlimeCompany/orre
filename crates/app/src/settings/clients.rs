@@ -22,7 +22,8 @@
 //!   that failed says why in `danger`;
 //! - a client turned off shows its kept level as text, not a select: turn
 //!   it on to change it;
-//! - while AI access is off the clients stay usable, faded as drawn.
+//! - while AI access is off the clients stay usable at full contrast:
+//!   the off banner and the footer line are the only signal (SLI-179).
 
 use chrono::NaiveDateTime;
 use gpui_kit::base::TestSupportExt as _;
@@ -33,7 +34,7 @@ use gpui_kit::{
 };
 use orre_core::mcp_client::{AccessLevel, ClientName};
 
-use crate::theme::tokens::{color, opacity, radius, size, spacing, typography, v0_2};
+use crate::theme::tokens::{color, radius, size, spacing, typography, v0_2};
 use crate::ui::button::{Button, ButtonVariant};
 use crate::ui::field::SelectField;
 use crate::ui::icon::Glyph;
@@ -195,6 +196,13 @@ pub const KILL_SWITCH_NAME: &str = "AI access";
 /// off (`DESIGN.md` → "Nav", SLI-175).
 pub fn kill_switch_label(on: bool) -> &'static str {
     if on { "AI access is on" } else { OFF_TITLE }
+}
+
+/// The Clients group's opacity: none, whether AI access is on or off. Off,
+/// the rows stay usable at full contrast and the off banner and the footer
+/// line alone say so (SLI-179). Render and `describe` both read it.
+pub(super) fn clients_opacity(_on: bool) -> Option<f32> {
+    None
 }
 
 /// The footer lane's line on MCP: which clients can read Orre, by the
@@ -687,7 +695,7 @@ impl SettingsView {
             .map(|client| self.client_row(client, cx))
             .collect();
         let clients = group(false)
-            .when(!on, |this| this.opacity(opacity::DISABLED))
+            .when_some(clients_opacity(on), |this, opacity| this.opacity(opacity))
             .child(clients_header)
             .children(rows)
             .when(
