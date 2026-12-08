@@ -13,6 +13,16 @@ earlier one, only the current rule is stated, with the record that set it.
 
 ### The shell and navigation
 
+**Superseded by SLI-160:** navigation is three places (Home, Ledger, Accounts) in a
+sidebar (`shell::sidebar`, ⌘1–⌘3 from `shell::place_shortcuts`), with "Import a file"
+and Settings at its foot; the title bar has no tabs or Settings button. Trends,
+Budgets, Net worth and Reviews are gone from the enum; a window saved on one, or on the
+Inbox or Rules (views, not places), reopens on Home. Settings isn't a view either: it's
+a dialog over the open view (`ShellView::open_settings`), opened by the sidebar's
+Settings item, ⌘, and the "AI access is off" row, and closed by Done or Esc; the view
+under it doesn't change, and a window saved on Settings (key `settings`) reopens on
+Home with no dialog. The paragraph below is the 0.1 shell.
+
 `orre_app::shell` (M3.1; "the app shell and window state", points 1 and 6; "sample data
 and unbuilt tabs stay out of release builds"). `orre` with no subcommand opens one
 window: the title bar with the shipped view tabs (`View::SHIPPED_TABS`: Overview,
@@ -975,7 +985,8 @@ not show invented money as if it were real.
    says why instead of Paper's choices), accounts, checks, rules and the Inbox as
    before. Where the local date can't be read, views fall back to the UTC date
    (`orre_app::today`) with a warning, not the fixture's day.
-3. **The tab set is the shipped screens.** In a release or default build `View::TABS`
+3. **The tab set is the shipped screens.** (Superseded by SLI-160: the places are
+   `View::PLACES` in every build.) In a release or default build `View::TABS`
    is `View::SHIPPED_TABS` and the shortcuts are numbered from it with no holes (⌘1
    Overview, ⌘2 Transactions, ⌘3 Inbox, ⌘4 Rules, ⌘, Settings). The enum keeps every
    view, so a saved `app.window` key still parses, but `restored_view` and `show` treat a

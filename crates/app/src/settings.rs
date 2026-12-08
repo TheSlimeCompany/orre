@@ -2,9 +2,10 @@
 //! `AQ2-0`, `DC6-0`, `F63-0`, states `GQA-0`): AI access and the data.
 //!
 //! A dialog over the window (SLI-162; `docs/DESIGN.md` → "Settings: a
-//! dialog"), opened by the title bar's Settings button (⌘,): the title, the
-//! close control, the tabs ([`tabs`]: MCP · Backups · Export · Month
-//! start), the open page, and the footer. The footer's left lane says what
+//! dialog"), opened by the sidebar's Settings item, ⌘, and the AI access
+//! items (the status bar's and the sidebar's): the title, the close
+//! control, the tabs ([`tabs`]: MCP · Backups · Export · Month start), the
+//! open page, and the footer. The footer's left lane says what
 //! just happened (Back up now, a restore, a saved copy, a deletion, a
 //! failure), or the page's own line when nothing has; it stays until the
 //! next or until Settings closes, and never takes a button's place. Then

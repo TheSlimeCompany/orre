@@ -72,7 +72,7 @@ fn open<'a>(
     let store = AccountStore::new(scratch.path.clone());
     let (shell, cx) = cx.add_window_view(|window, cx| {
         let accounts = cx.new(|_| Accounts::from_store(store));
-        ShellView::with_accounts(View::Transactions, accounts, window, cx)
+        ShellView::with_accounts(View::Home, accounts, window, cx)
     });
     let accounts = cx.update(|_, cx| shell.read(cx).accounts().clone());
     redraw(cx);
@@ -84,15 +84,54 @@ fn redraw(cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
-fn shows(id: &str, cx: &mut VisualTestContext) -> bool {
+fn drawn(id: &str, cx: &mut VisualTestContext) -> bool {
     let id = gpui_kit::SharedString::from(id.to_owned());
     cx.update(move |window, _| window.try_find(id).is_some())
 }
 
+/// Whether `id` is drawn on Home (the panel) or the Ledger (the account
+/// inspector), whichever draws it ([`reach`]).
+fn shows(id: &str, cx: &mut VisualTestContext) -> bool {
+    reach(id, cx);
+    drawn(id, cx)
+}
+
 fn click(id: &str, cx: &mut VisualTestContext) {
+    reach(id, cx);
     let id = gpui_kit::SharedString::from(id.to_owned());
     cx.update(move |window, cx| window.click(id, cx));
     redraw(cx);
+}
+
+/// The panel is on Home and the account inspector on the Ledger: shows
+/// whichever of the two draws `id`, if it isn't drawn. Where it's drawn
+/// nowhere, the view and focus are put back.
+fn reach(id: &str, cx: &mut VisualTestContext) {
+    if drawn(id, cx) {
+        return;
+    }
+    let show = |place: View, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let shell = window.root::<ShellView>().flatten().expect("the shell");
+            shell.update(cx, |shell, cx| shell.show(place, window, cx));
+        });
+        redraw(cx);
+    };
+    let (was, focus) = cx.update(|window, cx| {
+        let shell = window.root::<ShellView>().flatten().expect("the shell");
+        (shell.read(cx).view(), window.focused(cx))
+    });
+    for place in [View::Home, View::Ledger] {
+        show(place, cx);
+        if drawn(id, cx) {
+            return;
+        }
+    }
+    show(was, cx);
+    if let Some(focus) = focus {
+        cx.update(|window, cx| window.focus(&focus, cx));
+        redraw(cx);
+    }
 }
 
 /// Clicks the field `id` and types `text` into it.
@@ -1230,7 +1269,7 @@ fn open_flagged(
     });
     let (shell, cx) = cx.add_window_view(|window, cx| {
         let accounts = cx.new(|_| Accounts::fixture(fixture::with_states()));
-        ShellView::with_accounts(View::Transactions, accounts, window, cx)
+        ShellView::with_accounts(View::Home, accounts, window, cx)
     });
     let accounts = cx.update(|_, cx| shell.read(cx).accounts().clone());
     redraw(cx);
@@ -1294,7 +1333,7 @@ fn enter_on_an_account_that_isnt_flagged_does_nothing(cx: &mut TestAppContext) {
 
     press("enter", cx);
     assert_eq!(seen.borrow().len(), before, "nothing asked for");
-    assert_eq!(cx.update(|_, cx| shell.read(cx).view()), View::Transactions);
+    assert_eq!(cx.update(|_, cx| shell.read(cx).view()), View::Home);
     assert_eq!(selected(&accounts, cx), Some(fixture::CURRENT));
 
     // The arrows go on to Joint, and there Enter opens its check.
@@ -1468,6 +1507,7 @@ fn account_names_are_shown_and_described_plain(cx: &mut TestAppContext) {
         Some(name),
         "the Name field holds the stored name"
     );
+    reach("account-name", cx);
     let drawn = cx.update(|window, _| window.find("account-name").value().map(ToString::to_string));
     assert_eq!(drawn.as_deref(), Some(name), "the field holds it as typed");
 
@@ -1521,7 +1561,7 @@ fn open_unloaded<'a>(
         unread.read(cx).describe(None, cx)
     });
     let (shell, cx) = cx.add_window_view(|window, cx| {
-        ShellView::with_accounts(View::Transactions, unread.clone(), window, cx)
+        ShellView::with_accounts(View::Home, unread.clone(), window, cx)
     });
     (before, shell, unread, cx)
 }
@@ -2039,6 +2079,7 @@ fn a_value_on_the_valuations_table_opens_its_edit_dialog(cx: &mut TestAppContext
 // Context menus on the accounts panel (M3.P10) -----------------------------------
 
 fn right_click(id: &str, cx: &mut VisualTestContext) {
+    reach(id, cx);
     let id = gpui_kit::SharedString::from(id.to_owned());
     cx.update(move |window, cx| window.right_click(id, cx));
     redraw(cx);

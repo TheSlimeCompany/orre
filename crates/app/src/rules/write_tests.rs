@@ -440,7 +440,7 @@ fn open_rule_on_a_rule_made_elsewhere_selects_it_when_the_read_lands(cx: &mut Te
     let (shell, rules, cx) = open(cx, &scratch);
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
-            shell.show(crate::shell::View::Transactions, window, cx)
+            shell.show(crate::shell::View::Ledger, window, cx)
         })
     });
     redraw(cx);

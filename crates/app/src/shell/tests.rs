@@ -1,4 +1,4 @@
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{TestAppContext, VisualTestContext};
 use orre_core::setting::WindowMode;
 use tempfile::TempDir;
@@ -50,27 +50,100 @@ fn secondary(key: &str) -> String {
     }
 }
 
+/// The nav's three places, in order, with ⌘1–⌘3 (`DESIGN.md` → "Nav").
+/// Inbox and Rules aren't places, and Settings is a dialog, not a view.
 #[test]
-fn the_tabs_are_papers_eight_views_in_order() {
-    // Paper `B8Y-0` (Rules), the first artboard with the eighth tab.
-    let labels: Vec<_> = View::TABS.into_iter().map(View::label).collect();
+fn the_nav_is_exactly_home_ledger_and_accounts() {
+    let labels: Vec<_> = View::PLACES.into_iter().map(View::label).collect();
+    assert_eq!(labels, ["Home", "Ledger", "Accounts"]);
     assert_eq!(
-        labels,
+        place_shortcuts(&View::PLACES),
         [
-            "Overview",
-            "Transactions",
-            "Trends",
-            "Budgets",
-            "Net worth",
-            "Inbox",
-            "Reviews",
-            "Rules"
+            ("secondary-1".to_owned(), View::Home),
+            ("secondary-2".to_owned(), View::Ledger),
+            ("secondary-3".to_owned(), View::Accounts),
         ]
     );
+    for gone in [
+        "Overview",
+        "Transactions",
+        "Trends",
+        "Budgets",
+        "Net worth",
+        "Reviews",
+        "Inbox",
+        "Rules",
+        "Settings",
+    ] {
+        assert!(!labels.contains(&gone), "{gone} is a place");
+    }
+    for view in [View::Inbox, View::Rules] {
+        assert!(!view.is_place(), "{view:?}");
+    }
+    assert_eq!(View::default(), View::Home);
+}
+
+#[gpui_kit::test]
+fn the_nav_items_open_their_places_and_mark_the_current_one(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx, View::Ledger);
+    assert!(shows(&a_row(), cx), "the Ledger shows its table");
+    assert_eq!(current_places(cx), [View::Ledger]);
+
+    cx.update(|window, cx| window.click("nav-home", cx));
+    assert_eq!(view(&shell, cx), View::Home);
+    redraw(cx);
+    assert!(!shows(&a_row(), cx), "Home isn't the table");
+    assert_eq!(current_places(cx), [View::Home]);
+
+    cx.update(|window, cx| window.click("nav-accounts", cx));
+    assert_eq!(view(&shell, cx), View::Accounts);
+    redraw(cx);
+    assert_eq!(current_places(cx), [View::Accounts]);
+
+    cx.update(|window, cx| window.click("nav-ledger", cx));
+    redraw(cx);
+    assert!(shows(&a_row(), cx));
+}
+
+/// The places the sidebar draws as current, as assistive technology reads
+/// them.
+fn current_places(cx: &mut VisualTestContext) -> Vec<View> {
+    cx.update(|window, _| {
+        View::PLACES
+            .into_iter()
+            .filter(|view| {
+                let item = window.find(view.element_id().expect("a place has an item"));
+                item.selected() == Some(true)
+            })
+            .collect()
+    })
+}
+
+#[gpui_kit::test]
+fn the_tab_row_is_gone(cx: &mut TestAppContext) {
+    let (_shell, cx) = open_shell(cx, View::Ledger);
+    if cfg!(target_os = "linux") {
+        assert!(shows("window-close", cx), "the title bar's controls stay");
+    }
+    assert!(!shows("view-tabs", cx), "no tab row");
     assert!(
-        !View::TABS.contains(&View::Settings),
-        "Settings isn't a tab"
+        !shows("open-settings", cx),
+        "no Settings button in the title bar"
     );
+    let tabs = cx.update(|window, _| window.find_all_by_role(gpui_kit::Role::Tab).len());
+    assert_eq!(tabs, 0, "nothing reads as a tab");
+    for old in [
+        "view-overview",
+        "view-transactions",
+        "view-trends",
+        "view-budgets",
+        "view-net-worth",
+        "view-inbox",
+        "view-reviews",
+        "view-rules",
+    ] {
+        assert!(!shows(old, cx), "{old}");
+    }
 }
 
 #[test]
@@ -87,80 +160,68 @@ fn every_view_round_trips_through_its_key() {
                 .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
         );
     }
+    let keys: Vec<_> = View::ALL.into_iter().map(View::key).collect();
+    assert_eq!(keys, ["home", "ledger", "accounts", "inbox", "rules"]);
     assert_eq!(View::from_key("forecast"), None);
 }
 
 #[test]
-fn the_money_views_share_the_accounts_panel() {
+fn old_saved_keys_overview_and_transactions_map_to_home_and_ledger() {
+    assert_eq!(View::from_key("overview"), Some(View::Home));
+    assert_eq!(View::from_key("transactions"), Some(View::Ledger));
+    for gone in ["trends", "budgets", "net_worth", "reviews"] {
+        assert_eq!(View::from_key(gone), None, "{gone}");
+    }
+    // Saved again under the new key.
+    let state = window_state::snapshot(
+        gpui_kit::WindowBounds::Windowed(Bounds::default()),
+        View::from_key("transactions").unwrap(),
+    );
+    assert_eq!(state.view.as_deref(), Some("ledger"));
+}
+
+#[test]
+fn the_accounts_panel_is_on_home_only() {
     let with_panel: Vec<_> = View::ALL
         .into_iter()
         .filter(|view| view.has_accounts_panel())
         .collect();
-    assert_eq!(
-        with_panel,
-        [
-            View::Overview,
-            View::Transactions,
-            View::Trends,
-            View::Budgets,
-            View::NetWorth
-        ]
+    assert_eq!(with_panel, [View::Home]);
+}
+
+#[gpui_kit::test]
+fn the_accounts_panel_shows_on_home_only(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx, View::Home);
+    assert!(shows(ACCOUNTS_PANEL, cx), "Home has the panel");
+    for view in [View::Ledger, View::Inbox, View::Rules] {
+        cx.update(|window, cx| shell.update(cx, |shell, cx| shell.show(view, window, cx)));
+        redraw(cx);
+        assert!(!shows(ACCOUNTS_PANEL, cx), "{view:?} has the panel");
+    }
+}
+
+/// Accounts draws today's accounts content (net worth, the accounts,
+/// categories) as its own canvas, not in the panel slot.
+#[gpui_kit::test]
+fn the_accounts_view_shows_the_accounts_content(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx, View::Accounts);
+    assert!(!View::Accounts.has_accounts_panel());
+    assert!(shows(ACCOUNTS_PANEL, cx), "the accounts' Add account");
+    let current = crate::accounts::fixture::CURRENT;
+    assert!(shows(&format!("account-{current}"), cx), "an account row");
+    assert!(shows(accounts::panel::UNCATEGORISED_ROW, cx), "categories");
+    assert!(!shows(&a_row(), cx), "not the Ledger");
+    let screen = cx.update(|window, cx| shell.read(cx).describe(window, cx).screen);
+    assert!(
+        matches!(screen, describe::Screen::Accounts(_)),
+        "{screen:?}"
     );
 }
 
 #[gpui_kit::test]
-fn clicking_a_tab_opens_its_view(cx: &mut TestAppContext) {
-    let (shell, cx) = open_shell(cx, View::Transactions);
-    assert!(shows(&a_row(), cx), "Transactions shows its table");
-    assert!(shows(ACCOUNTS_PANEL, cx));
-
-    cx.update(|window, cx| window.click("view-rules", cx));
-    assert_eq!(view(&shell, cx), View::Rules);
-    redraw(cx);
-    assert!(!shows(&a_row(), cx), "Rules isn't the table");
-    assert!(!shows(ACCOUNTS_PANEL, cx), "Rules has no accounts panel");
-
-    cx.update(|window, cx| window.click("view-budgets", cx));
-    assert_eq!(view(&shell, cx), View::Budgets);
-    redraw(cx);
-    assert!(shows(ACCOUNTS_PANEL, cx), "Budgets filters by account");
-
-    cx.update(|window, cx| window.click("view-transactions", cx));
-    redraw(cx);
-    assert!(shows(&a_row(), cx));
-}
-
-/// The tabs that report themselves selected to assistive technology.
-fn selected_tabs(cx: &mut VisualTestContext) -> Vec<View> {
-    cx.update(|window, _| {
-        View::TABS
-            .into_iter()
-            .filter(|view| {
-                let tab = window.find(view.element_id());
-                assert_eq!(tab.role(), Some(gpui_kit::Role::Tab), "{view:?}");
-                tab.selected() == Some(true)
-            })
-            .collect()
-    })
-}
-
-#[gpui_kit::test]
-fn the_open_view_is_the_selected_tab(cx: &mut TestAppContext) {
-    let (_shell, cx) = open_shell(cx, View::Transactions);
-    assert_eq!(selected_tabs(cx), [View::Transactions]);
-    cx.update(|window, cx| window.click("view-reviews", cx));
-    redraw(cx);
-    assert_eq!(selected_tabs(cx), [View::Reviews]);
-}
-
-fn settings_open(shell: &Entity<ShellView>, cx: &mut VisualTestContext) -> bool {
-    cx.update(|_, cx| shell.read(cx).settings_open())
-}
-
-#[gpui_kit::test]
-fn the_settings_button_opens_settings_over_the_view(cx: &mut TestAppContext) {
+fn settings_opens_from_the_sidebar_foot_and_cmd_comma(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx, View::Inbox);
-    cx.update(|window, cx| window.click("open-settings", cx));
+    cx.update(|window, cx| window.click("nav-settings", cx));
     assert!(settings_open(&shell, cx));
     assert_eq!(view(&shell, cx), View::Inbox, "the view stays under it");
     redraw(cx);
@@ -169,30 +230,39 @@ fn the_settings_button_opens_settings_over_the_view(cx: &mut TestAppContext) {
         cx.update(|window, cx| shell.read(cx).describe(window, cx).view),
         "Settings"
     );
+    cx.update(|window, cx| window.click("settings-done", cx));
+    assert!(!settings_open(&shell, cx));
+
+    // ⌘, opens the same dialog over the view; Esc closes it.
+    cx.simulate_keystrokes(&secondary(","));
+    assert!(settings_open(&shell, cx));
+    assert_eq!(view(&shell, cx), View::Inbox, "the view stays under it");
+    redraw(cx);
+    cx.simulate_keystrokes("escape");
+    assert!(!settings_open(&shell, cx), "esc closes it");
+    assert_eq!(view(&shell, cx), View::Inbox);
+}
+
+fn settings_open(shell: &Entity<ShellView>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|_, cx| shell.read(cx).settings_open())
 }
 
 #[gpui_kit::test]
-fn done_and_esc_close_settings_and_the_button_toggles(cx: &mut TestAppContext) {
-    let (shell, cx) = open_shell(cx, View::Budgets);
-    cx.update(|window, cx| window.click("open-settings", cx));
+fn done_and_esc_close_settings_and_cmd_comma_only_opens_it(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx, View::Ledger);
+    cx.update(|window, cx| window.click("nav-settings", cx));
     redraw(cx);
     cx.update(|window, cx| window.click("settings-done", cx));
     assert!(!settings_open(&shell, cx));
-    assert_eq!(view(&shell, cx), View::Budgets, "where it was opened");
+    assert_eq!(view(&shell, cx), View::Ledger, "where it was opened");
     redraw(cx);
-    assert!(shows(ACCOUNTS_PANEL, cx));
 
-    cx.update(|window, cx| window.click("open-settings", cx));
+    cx.update(|window, cx| window.click("nav-settings", cx));
     redraw(cx);
     cx.simulate_keystrokes("escape");
     assert!(!settings_open(&shell, cx), "esc closes it");
 
-    // The button closes it while it's open (the scrim covers the button, so
-    // through the shell); ⌘, only opens it.
-    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.toggle_settings(window, cx)));
-    assert!(settings_open(&shell, cx));
-    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.toggle_settings(window, cx)));
-    assert!(!settings_open(&shell, cx));
+    // ⌘, only opens it: pressed again while it's open, it stays open.
     cx.simulate_keystrokes(&secondary(","));
     redraw(cx);
     cx.simulate_keystrokes(&secondary(","));
@@ -200,7 +270,31 @@ fn done_and_esc_close_settings_and_the_button_toggles(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_first_launch_opens_the_overview(cx: &mut TestAppContext) {
+fn import_opens_from_the_sidebar_foot(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx, View::Home);
+    cx.update(|window, cx| window.click("nav-import", cx));
+    redraw(cx);
+    let open = cx.update(|_, cx| {
+        shell
+            .read(cx)
+            .import_dialog
+            .as_ref()
+            .and_then(WeakEntity::upgrade)
+            .is_some()
+    });
+    assert!(open, "the Import dialog");
+    assert_eq!(view(&shell, cx), View::Home, "Import isn't a place");
+
+    // ⌘I opens the same dialog.
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.close_dialog(window, cx)));
+    redraw(cx);
+    cx.simulate_keystrokes(&secondary("i"));
+    redraw(cx);
+    assert!(cx.update(|_, cx| shell.read(cx).dialog().is_some()));
+}
+
+#[gpui_kit::test]
+fn a_first_launch_opens_home(cx: &mut TestAppContext) {
     // A new database: no window state saved yet.
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("orre.db");
@@ -208,7 +302,7 @@ fn a_first_launch_opens_the_overview(cx: &mut TestAppContext) {
     let saved = window_state::WindowStore::new(path.clone()).load();
     assert_eq!(saved, None);
     let launched = window_state::restored_view(saved.as_ref());
-    assert_eq!(launched, View::Overview);
+    assert_eq!(launched, View::Home);
 
     cx.update(|cx| {
         gpui_kit::init(cx);
@@ -220,7 +314,7 @@ fn a_first_launch_opens_the_overview(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     redraw(cx);
-    assert_eq!(view(&shell, cx), View::Overview);
+    assert_eq!(view(&shell, cx), View::Home);
     // The Overview's own empty state, read from the database, not a
     // placeholder or the sample data.
     let shown = cx.update(|_, cx| shell.read(cx).overview().read(cx).describe(cx).shown);
@@ -236,21 +330,45 @@ fn a_first_launch_opens_the_overview(cx: &mut TestAppContext) {
     );
 }
 
+/// Settings isn't a view: a window saved on it before (key "settings")
+/// opens on Home, with no dialog over it.
 #[gpui_kit::test]
-fn a_window_opened_on_settings_opens_it_over_the_default(cx: &mut TestAppContext) {
-    let (shell, cx) = open_shell(cx, View::Settings);
-    assert!(settings_open(&shell, cx));
-    assert_eq!(view(&shell, cx), View::default());
+fn the_old_settings_key_opens_home(cx: &mut TestAppContext) {
+    assert_eq!(View::from_key("settings"), Some(View::Home));
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("orre.db");
+    orre_core::db::Database::open(&path).unwrap();
+    let store = window_state::WindowStore::new(path.clone());
+    store.save(&orre_core::setting::WindowState {
+        mode: WindowMode::Windowed,
+        x: 0,
+        y: 0,
+        width: 1440,
+        height: 900,
+        view: Some("settings".to_owned()),
+    });
+    let launched = window_state::restored_view(store.load().as_ref());
+    assert_eq!(launched, View::Home);
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::component::install(cx);
+        init(cx);
+    });
+    let (shell, cx) = cx.add_window_view(move |window, cx| {
+        ShellView::from_database(launched, Ok(path), window, cx)
+    });
+    cx.run_until_parked();
     redraw(cx);
-    cx.update(|window, cx| window.click("settings-done", cx));
-    assert!(!settings_open(&shell, cx));
-    assert_eq!(view(&shell, cx), View::default());
+    assert_eq!(view(&shell, cx), View::Home);
+    assert!(!settings_open(&shell, cx), "no dialog over it");
+    assert!(cx.update(|_, cx| shell.read(cx).dialog().is_none()));
 }
 
 #[gpui_kit::test]
-fn shortcuts_open_the_views(cx: &mut TestAppContext) {
-    let (shell, cx) = open_shell(cx, View::Transactions);
-    for (key, expected) in View::TABS.into_iter().enumerate() {
+fn shortcuts_open_the_places(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx, View::Rules);
+    for (key, expected) in View::PLACES.into_iter().enumerate() {
         cx.simulate_keystrokes(&secondary(&(key + 1).to_string()));
         assert_eq!(
             view(&shell, cx),
@@ -261,23 +379,27 @@ fn shortcuts_open_the_views(cx: &mut TestAppContext) {
     }
     cx.simulate_keystrokes(&secondary(","));
     assert!(settings_open(&shell, cx));
+    assert_eq!(view(&shell, cx), View::Accounts, "the view stays under it");
+    // No fourth place, so no ⌘4.
+    cx.simulate_keystrokes(&secondary("4"));
+    assert_eq!(view(&shell, cx), View::Accounts);
 }
 
 #[gpui_kit::test]
 fn shortcuts_work_from_inside_the_table(cx: &mut TestAppContext) {
-    let (shell, cx) = open_shell(cx, View::Transactions);
+    let (shell, cx) = open_shell(cx, View::Ledger);
     // A click focuses the table; its keys still reach the shell.
     cx.update(|window, cx| window.click(a_row(), cx));
-    cx.simulate_keystrokes(&secondary("8"));
-    assert_eq!(view(&shell, cx), View::Rules);
+    cx.simulate_keystrokes(&secondary("3"));
+    assert_eq!(view(&shell, cx), View::Accounts);
     // The focused table has left the window; the next shortcut still lands.
     redraw(cx);
     cx.simulate_keystrokes(&secondary("2"));
-    assert_eq!(view(&shell, cx), View::Transactions);
+    assert_eq!(view(&shell, cx), View::Ledger);
 }
 
 #[gpui_kit::test]
-fn command_n_opens_new_transaction_on_transactions_only(cx: &mut TestAppContext) {
+fn command_n_opens_new_transaction_on_the_ledger_only(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx, View::Rules);
     cx.simulate_keystrokes(&secondary("n"));
     assert!(cx.update(|_, cx| shell.read(cx).dialog().is_none()));
@@ -295,7 +417,7 @@ fn command_n_opens_new_transaction_on_transactions_only(cx: &mut TestAppContext)
 /// account, a transaction (a valuation account's is the accounts' own test).
 #[gpui_kit::test]
 fn command_n_in_the_accounts_panel_opens_new_transaction(cx: &mut TestAppContext) {
-    let (shell, cx) = open_shell(cx, View::Transactions);
+    let (shell, cx) = open_shell(cx, View::Home);
     let current = crate::accounts::fixture::CURRENT;
     cx.update(|window, cx| window.click(format!("account-{current}"), cx));
     redraw(cx);
@@ -306,13 +428,13 @@ fn command_n_in_the_accounts_panel_opens_new_transaction(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-fn the_transactions_selection_survives_a_switch(cx: &mut TestAppContext) {
-    let (shell, cx) = open_shell(cx, View::Transactions);
+fn the_ledgers_selection_survives_a_switch(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx, View::Ledger);
     let pret = crate::transactions::fixture::id("txn-pret-09");
     cx.update(|window, cx| window.click(format!("txn-{pret}"), cx));
-    cx.update(|window, cx| window.click("view-overview", cx));
+    cx.update(|window, cx| window.click("nav-home", cx));
     redraw(cx);
-    cx.update(|window, cx| window.click("view-transactions", cx));
+    cx.update(|window, cx| window.click("nav-ledger", cx));
     let selected = cx.update(|_, cx| {
         let transactions = shell.read(cx).transactions().read(cx);
         transactions
@@ -342,7 +464,7 @@ fn open_kept(
     });
     let kept = store.clone();
     let (shell, cx) = cx.add_window_view(move |window, cx| {
-        let mut shell = ShellView::new(View::Transactions, window, cx);
+        let mut shell = ShellView::new(View::Ledger, window, cx);
         shell.keep_window_state(kept, window, cx);
         shell
     });
@@ -353,8 +475,8 @@ fn open_kept(
 #[gpui_kit::test]
 fn a_view_change_is_saved_after_a_pause(cx: &mut TestAppContext) {
     let (_dir, store, shell, cx) = open_kept(cx);
-    cx.update(|window, cx| window.click("view-net-worth", cx));
-    assert_eq!(view(&shell, cx), View::NetWorth);
+    cx.update(|window, cx| window.click("nav-accounts", cx));
+    assert_eq!(view(&shell, cx), View::Accounts);
 
     cx.run_until_parked();
     assert_eq!(store.load(), None, "nothing is written straight away");
@@ -362,34 +484,34 @@ fn a_view_change_is_saved_after_a_pause(cx: &mut TestAppContext) {
     cx.executor().advance_clock(SAVE_DELAY);
     cx.run_until_parked();
     let saved = store.load().expect("saved after the delay");
-    assert_eq!(saved.view.as_deref(), Some("net_worth"));
+    assert_eq!(saved.view.as_deref(), Some("accounts"));
     assert_eq!(saved.mode, WindowMode::Windowed);
 }
 
 #[gpui_kit::test]
 fn changes_in_quick_succession_save_once_with_the_last(cx: &mut TestAppContext) {
     let (_dir, store, _shell, cx) = open_kept(cx);
-    cx.update(|window, cx| window.click("view-trends", cx));
+    cx.update(|window, cx| window.click("nav-home", cx));
     cx.executor().advance_clock(SAVE_DELAY / 2);
-    cx.update(|window, cx| window.click("view-reviews", cx));
+    cx.update(|window, cx| window.click("nav-accounts", cx));
     cx.executor().advance_clock(SAVE_DELAY / 2);
     cx.run_until_parked();
     assert_eq!(store.load(), None, "the first save was put off");
 
     cx.executor().advance_clock(SAVE_DELAY);
     cx.run_until_parked();
-    assert_eq!(store.load().unwrap().view.as_deref(), Some("reviews"));
+    assert_eq!(store.load().unwrap().view.as_deref(), Some("accounts"));
 }
 
 #[gpui_kit::test]
 fn closing_the_window_saves_at_once(cx: &mut TestAppContext) {
     let (_dir, store, shell, cx) = open_kept(cx);
-    cx.update(|window, cx| window.click("view-inbox", cx));
+    cx.update(|window, cx| window.click("nav-home", cx));
     // The window holds the last handle, as in the app.
     drop(shell);
     cx.update(|window, _| window.remove_window());
     cx.run_until_parked();
-    assert_eq!(store.load().unwrap().view.as_deref(), Some("inbox"));
+    assert_eq!(store.load().unwrap().view.as_deref(), Some("home"));
 }
 
 /// The panel's CATEGORIES, as the shell last read them from Transactions.
@@ -402,7 +524,7 @@ fn panel_categories(
 
 #[gpui_kit::test]
 fn the_panel_lists_the_registers_categories(cx: &mut TestAppContext) {
-    let (shell, cx) = open_shell(cx, View::Overview);
+    let (shell, cx) = open_shell(cx, View::Home);
     let categories = panel_categories(&shell, cx);
     let counts = cx.update(|_, cx| {
         let transactions = shell.read(cx).transactions().read(cx);
@@ -434,7 +556,7 @@ fn the_panel_lists_the_registers_categories(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn clicking_a_category_shows_its_transactions(cx: &mut TestAppContext) {
     use accounts::CategoryPick;
-    let (shell, cx) = open_shell(cx, View::Overview);
+    let (shell, cx) = open_shell(cx, View::Home);
     let group = panel_categories(&shell, cx).groups[0].clone();
     let row = accounts::panel::category_row_id(group.id);
     let filtered = |shell: &Entity<ShellView>, cx: &mut VisualTestContext| {
@@ -450,40 +572,26 @@ fn clicking_a_category_shows_its_transactions(cx: &mut TestAppContext) {
 
     cx.update(|window, cx| window.click(row.clone(), cx));
     redraw(cx);
-    assert_eq!(view(&shell, cx), View::Transactions);
+    assert_eq!(view(&shell, cx), View::Ledger);
     assert_eq!(filtered(&shell, cx), (Some(group.id), false, group.rows));
     assert_eq!(
         panel_categories(&shell, cx).picked,
         Some(CategoryPick::Category(group.id))
     );
 
-    // Uncategorised replaces the category.
+    // Uncategorised replaces the category, from Accounts' list too.
     let uncategorised = panel_categories(&shell, cx).uncategorised;
+    cx.update(|window, cx| window.click("nav-accounts", cx));
+    redraw(cx);
     cx.update(|window, cx| window.click(accounts::panel::UNCATEGORISED_ROW, cx));
     redraw(cx);
+    assert_eq!(view(&shell, cx), View::Ledger);
     assert_eq!(filtered(&shell, cx), (None, true, uncategorised));
-
-    // On Transactions, the picked row again clears it.
-    cx.update(|window, cx| window.click(accounts::panel::UNCATEGORISED_ROW, cx));
-    redraw(cx);
-    assert_eq!(filtered(&shell, cx).0, None);
-    assert!(!filtered(&shell, cx).1);
-    assert_eq!(panel_categories(&shell, cx).picked, None);
-
-    // From another view the same row shows it rather than clearing it.
-    cx.update(|window, cx| window.click(row.clone(), cx));
-    redraw(cx);
-    cx.update(|window, cx| window.click("view-budgets", cx));
-    redraw(cx);
-    cx.update(|window, cx| window.click(row, cx));
-    redraw(cx);
-    assert_eq!(view(&shell, cx), View::Transactions);
-    assert_eq!(filtered(&shell, cx).0, Some(group.id));
 }
 
 #[gpui_kit::test]
 fn the_categories_plus_opens_a_new_category_in_rules(cx: &mut TestAppContext) {
-    let (shell, cx) = open_shell(cx, View::Transactions);
+    let (shell, cx) = open_shell(cx, View::Home);
     cx.update(|window, cx| window.click(accounts::panel::ADD_CATEGORY, cx));
     redraw(cx);
     assert_eq!(view(&shell, cx), View::Rules);
@@ -497,39 +605,13 @@ fn the_categories_plus_opens_a_new_category_in_rules(cx: &mut TestAppContext) {
 
 // W1-3: what a release build ships ------------------------------------------------
 
-/// The shipped tabs are the built screens: Trends, Budgets, Net worth and
-/// Reviews are v0.2. A release build's `View::TABS` is this set
-/// (`tests/release_gating.rs` checks that build).
+/// The shortcuts are ⌘1–⌘3, with no holes (`tests/release_gating.rs`
+/// checks the release build has the same).
 #[test]
-fn the_shipped_tabs_are_the_built_screens() {
-    let built: Vec<_> = View::ALL_TABS
-        .into_iter()
-        .filter(|view| view.is_built())
-        .collect();
-    assert_eq!(View::SHIPPED_TABS.to_vec(), built);
-    for unbuilt in [View::Trends, View::Budgets, View::NetWorth, View::Reviews] {
-        assert!(!View::SHIPPED_TABS.contains(&unbuilt), "{unbuilt:?}");
-    }
-}
-
-/// With the shipped tabs the shortcuts are ⌘1–⌘4, with no holes and none
-/// for an unbuilt screen; with every tab, Paper's ⌘1–⌘8.
-#[test]
-fn tab_shortcuts_are_numbered_without_holes() {
-    let shipped = tab_shortcuts(&View::SHIPPED_TABS);
-    assert_eq!(
-        shipped,
-        [
-            ("secondary-1".to_owned(), View::Overview),
-            ("secondary-2".to_owned(), View::Transactions),
-            ("secondary-3".to_owned(), View::Inbox),
-            ("secondary-4".to_owned(), View::Rules),
-        ]
-    );
-    let all = tab_shortcuts(&View::ALL_TABS);
-    assert_eq!(all.len(), 8);
-    assert_eq!(all[2], ("secondary-3".to_owned(), View::Trends));
-    assert_eq!(all[7], ("secondary-8".to_owned(), View::Rules));
+fn place_shortcuts_are_numbered_without_holes() {
+    let shortcuts = place_shortcuts(&View::PLACES);
+    let keys: Vec<_> = shortcuts.iter().map(|(keys, _)| keys.as_str()).collect();
+    assert_eq!(keys, ["secondary-1", "secondary-2", "secondary-3"]);
 }
 
 /// No data folder: every view says so. Transactions and the Overview show
@@ -544,7 +626,7 @@ fn without_a_data_folder_no_view_shows_sample_data(cx: &mut TestAppContext) {
     });
     let (shell, cx) = cx.add_window_view(|window, cx| {
         ShellView::from_database(
-            View::Transactions,
+            View::Ledger,
             Err("no home directory".to_owned()),
             window,
             cx,
@@ -603,18 +685,96 @@ fn without_a_data_folder_no_view_shows_sample_data(cx: &mut TestAppContext) {
     });
 }
 
-/// A view this build doesn't show can't be opened, and opens as the
-/// default when the shell is built on it. Under `cfg(test)` every tab is
-/// shown, so this checks `is_shown` on the shipped set's terms.
+/// A saved window opens on a place; one saved on Settings (a dialog), on
+/// the Inbox or Rules, which aren't places, or on a view this build
+/// doesn't have, opens on Home.
 #[test]
-fn only_shown_views_are_restored() {
-    for view in View::ALL {
-        assert_eq!(
-            view.is_shown(),
-            view == View::Settings || View::TABS.contains(&view),
-            "{view:?}"
-        );
+fn a_saved_window_on_a_removed_or_unlisted_view_opens_on_home() {
+    let saved = |key: &str| orre_core::setting::WindowState {
+        mode: WindowMode::Windowed,
+        x: 0,
+        y: 0,
+        width: 1440,
+        height: 900,
+        view: Some(key.to_owned()),
+    };
+    let restored = |key: &str| window_state::restored_view(Some(&saved(key)));
+    assert_eq!(restored("home"), View::Home);
+    assert_eq!(restored("ledger"), View::Ledger);
+    assert_eq!(restored("accounts"), View::Accounts);
+    assert_eq!(restored("settings"), View::Home);
+    assert_eq!(restored("overview"), View::Home);
+    assert_eq!(restored("transactions"), View::Ledger);
+    for key in [
+        "inbox",
+        "rules",
+        "trends",
+        "budgets",
+        "net_worth",
+        "reviews",
+        "forecast",
+    ] {
+        assert_eq!(restored(key), View::Home, "{key}");
     }
+}
+
+/// The Inbox and Rules aren't places but stay views: the status bar's
+/// failing checks open the Inbox, and the dev driver's `show inbox` and
+/// `show rules` reach both.
+#[gpui_kit::test]
+fn inbox_and_rules_open_from_the_status_bar_and_dev_driver(cx: &mut TestAppContext) {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("orre.db");
+    crate::checks::fixture::seed(&mut orre_core::db::Database::open(&path).unwrap());
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::component::install(cx);
+        init(cx);
+    });
+    let (shell, cx) = cx.add_window_view(move |window, cx| {
+        ShellView::from_database(View::Home, Ok(path), window, cx)
+    });
+    cx.run_until_parked();
+    redraw(cx);
+    assert!(
+        shows("status-balance-checks", cx),
+        "the fixture has a failing check"
+    );
+    cx.update(|window, cx| window.click("status-balance-checks", cx));
+    cx.run_until_parked();
+    assert_eq!(view(&shell, cx), View::Inbox);
+
+    for (key, expected) in [("rules", View::Rules), ("inbox", View::Inbox)] {
+        cx.update(|window, cx| shell.update(cx, |shell, cx| shell.show(View::Home, window, cx)));
+        redraw(cx);
+        let shown = View::from_key(key).expect("a view");
+        cx.update(|window, cx| shell.update(cx, |shell, cx| shell.show(shown, window, cx)));
+        assert_eq!(view(&shell, cx), expected, "show {key}");
+    }
+}
+
+/// The status bar keeps its items: with AI access off, its "AI access
+/// off" item is still there, beside the sidebar's row.
+#[gpui_kit::test]
+fn the_status_bar_is_unchanged(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::component::install(cx);
+        init(cx);
+    });
+    let (shell, cx) = cx.add_window_view(|window, cx| {
+        let accounts = cx.new(|_| Accounts::fixture(accounts::fixture::accounts()));
+        let settings = cx.new(SettingsView::fixture_off);
+        ShellView::with_settings(View::Home, accounts, settings, window, cx)
+    });
+    redraw(cx);
+    assert_eq!(cx.update(|_, cx| shell.read(cx).status(cx).ai), Ai::Off);
+    assert!(shows("status-ai-access", cx));
+    cx.update(|window, cx| window.click("status-ai-access", cx));
+    assert!(settings_open(&shell, cx));
+    assert_eq!(view(&shell, cx), View::Home, "the view stays under it");
+    let section = cx.update(|_, cx| shell.read(cx).settings().read(cx).section());
+    assert_eq!(section, Section::Clients);
 }
 
 /// A dialog that only closes: for the dialog slot's tests.
@@ -643,7 +803,7 @@ fn top_is(
 
 #[gpui_kit::test]
 fn a_stacked_dialog_needs_a_base(cx: &mut TestAppContext) {
-    let (shell, cx) = open_shell(cx, View::Transactions);
+    let (shell, cx) = open_shell(cx, View::Ledger);
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             let probe = cx.new(|_| Probe);
@@ -658,7 +818,7 @@ fn a_stacked_dialog_needs_a_base(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn closing_a_stacked_dialog_goes_back_to_its_base(cx: &mut TestAppContext) {
-    let (shell, cx) = open_shell(cx, View::Transactions);
+    let (shell, cx) = open_shell(cx, View::Ledger);
     cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_settings(None, window, cx)));
     let settings = cx.update(|_, cx| shell.read(cx).settings.entity_id());
     assert!(top_is(&shell, settings, cx), "Settings alone");
@@ -681,7 +841,7 @@ fn closing_a_stacked_dialog_goes_back_to_its_base(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_dialog_that_replaces_settings_gives_it_back(cx: &mut TestAppContext) {
-    let (shell, cx) = open_shell(cx, View::Transactions);
+    let (shell, cx) = open_shell(cx, View::Ledger);
     cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_settings(None, window, cx)));
     let probe = cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
@@ -702,7 +862,7 @@ fn a_dialog_that_replaces_settings_gives_it_back(cx: &mut TestAppContext) {
 /// one goes back to its base, one in Settings' place gives Settings back.
 #[gpui_kit::test]
 fn close_dialog_closes_the_top_one_as_its_cancel_would(cx: &mut TestAppContext) {
-    let (shell, cx) = open_shell(cx, View::Transactions);
+    let (shell, cx) = open_shell(cx, View::Ledger);
     cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_settings(None, window, cx)));
     let close = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| shell.update(cx, |shell, cx| shell.close_dialog(window, cx)));

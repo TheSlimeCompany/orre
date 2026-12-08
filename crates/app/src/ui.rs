@@ -34,6 +34,7 @@ pub mod ranked_bars;
 pub mod section_label;
 pub mod segmented;
 pub mod status_bar;
+pub mod status_row;
 pub mod tag;
 pub mod text;
 pub mod title_bar;
