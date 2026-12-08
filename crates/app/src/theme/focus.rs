@@ -14,7 +14,7 @@
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AbsoluteLength, Corners, Edges, FocusHandle, InteractiveElement as _, ParentElement, Pixels,
-    Styled, Window, div, px,
+    Rgba, Styled, Window, div, px,
 };
 
 use super::tokens::{color, size};
@@ -131,7 +131,36 @@ pub trait FocusRingExt: Styled + ParentElement + Sized {
     /// [`size::FOCUS_RING_OFFSET`] + [`size::FOCUS_RING`] of room: an ancestor
     /// that clips its content cuts it off, which is what
     /// [`Inset`](FocusRingPlacement::Inset) is for.
-    fn show_focus_ring(mut self, placement: FocusRingPlacement, window: &Window) -> Self {
+    fn show_focus_ring(self, placement: FocusRingPlacement, window: &Window) -> Self {
+        self.show_focus_ring_in(color::IRIS, placement, window)
+    }
+
+    /// [`focus_visible_ring`](Self::focus_visible_ring) in `ring` instead of
+    /// `iris`: the 0.2 controls draw it in
+    /// [`v0_2::color::ACCENT_TEXT`](super::tokens::v0_2::color::ACCENT_TEXT)
+    /// (`DESIGN.md` → "Interaction states"), at the same width and gap.
+    fn focus_visible_ring_in(
+        self,
+        focus: &FocusHandle,
+        ring: Rgba,
+        placement: FocusRingPlacement,
+        window: &Window,
+    ) -> Self {
+        if focus.is_focused(window) && window.last_input_was_keyboard() {
+            self.show_focus_ring_in(ring, placement, window)
+        } else {
+            self
+        }
+    }
+
+    /// [`show_focus_ring`](Self::show_focus_ring) in `ring` instead of
+    /// `iris`.
+    fn show_focus_ring_in(
+        mut self,
+        ring_color: Rgba,
+        placement: FocusRingPlacement,
+        window: &Window,
+    ) -> Self {
         let rem_size = window.rem_size();
         let pixels = |length: Option<AbsoluteLength>| {
             length.map_or(Pixels::ZERO, |length| length.to_pixels(rem_size))
@@ -164,7 +193,7 @@ pub trait FocusRingExt: Styled + ParentElement + Sized {
                 .bottom(-(ring.outset + border.bottom))
                 .left(-(ring.outset + border.left))
                 .border(ring.width)
-                .border_color(color::IRIS)
+                .border_color(ring_color)
                 .rounded_tl(ring.radii.top_left)
                 .rounded_tr(ring.radii.top_right)
                 .rounded_br(ring.radii.bottom_right)

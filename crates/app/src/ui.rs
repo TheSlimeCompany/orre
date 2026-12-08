@@ -27,6 +27,7 @@ pub mod list;
 pub mod list_row;
 pub mod marker;
 pub mod menu;
+pub mod nav_item;
 pub mod notification;
 pub mod panel_cursor;
 pub mod ranked_bars;
@@ -108,7 +109,7 @@ pub fn faded(color: Rgba, surface: Rgba) -> Rgba {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// `color` as an 8-bit `#RRGGBB`, as a screen shows it.
@@ -138,7 +139,7 @@ mod tests {
 
     /// `color` over the opaque `surface`, by its own alpha, blended on
     /// sRGB-encoded values as [`faded`] blends (without its group fade).
-    fn over(color: Rgba, surface: Rgba) -> Rgba {
+    pub(crate) fn over(color: Rgba, surface: Rgba) -> Rgba {
         let mix = |channel: f32, under: f32| channel * color.a + under * (1. - color.a);
         Rgba {
             r: mix(color.r, surface.r),
@@ -149,7 +150,7 @@ mod tests {
     }
 
     /// WCAG 2 contrast ratio between two opaque colours.
-    fn contrast(a: Rgba, b: Rgba) -> f32 {
+    pub(crate) fn contrast(a: Rgba, b: Rgba) -> f32 {
         let luminance = |color: Rgba| {
             let linear = |channel: f32| {
                 if channel <= 0.04045 {

@@ -38,6 +38,16 @@
 //!
 //! Sizes are the tokens' pixels, not rems, like every Orre component
 //! (`DESIGN.md` → "Rem base").
+//!
+//! **0.2 looks.** The `V0_2…` variants of [`ButtonVariant`] and
+//! [`IconButtonSize::V0_2`] draw the 0.2 system (`docs/DESIGN.md` →
+//! "Buttons", [`tokens::v0_2`](crate::theme::tokens::v0_2)) and are opt-in:
+//! every other variant is the 0.1 look, unchanged. On top of the above they
+//! draw their edges as inset shadows (so a box keeps its size), drop the top
+//! highlight while pressed, draw the focus ring in `accent-text` (inside the
+//! ghost and icon buttons), fade towards `ground` when disabled, and put a
+//! 0.2 key cap (primary, ghost) or plain `faint` text (secondary, quiet;
+//! `shortcut-pressed` while pressed) after the label for a shortcut.
 
 use gpui_kit::component::button::{
     Button as StockButton, ButtonCustomVariant, ButtonVariants as _,
@@ -46,13 +56,14 @@ use gpui_kit::component::{Disableable, FocusableExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, FocusHandle, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, RenderOnce, Rgba, SharedString, Styled as _, Window,
-    div, transparent_black,
+    IntoElement, ParentElement as _, Pixels, RenderOnce, Rgba, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, transparent_black,
 };
 
 use crate::theme::focus::{FocusRingExt as _, FocusRingPlacement};
+use crate::theme::tokens::shadow::Shadow;
 use crate::theme::tokens::typography::{self, TextRole};
-use crate::theme::tokens::{color, opacity, radius, size, spacing, weight};
+use crate::theme::tokens::{color, opacity, radius, size, spacing, v0_2, weight};
 use crate::ui::icon::Glyph;
 use crate::ui::kbd::{Kbd, KbdSize};
 use crate::ui::text::TextRoleExt as _;
@@ -63,6 +74,13 @@ type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 /// The `group` name on an Orre button, for content that follows its hover
 /// (such as a [`Button::leading`] element).
 pub const GROUP: &str = "orre-button";
+
+/// The `group` name on the wrapper round a 0.2 button, whose press drops
+/// the button's top highlight.
+const PRESS_GROUP: &str = "orre-button-v0-2";
+
+/// Debug selector of a 0.2 button's top-highlight overlay, for tests.
+const HIGHLIGHT_SELECTOR: &str = "orre-button-v0-2-highlight";
 
 /// Which row of the `DESIGN.md` button table a [`Button`] is.
 ///
@@ -125,6 +143,35 @@ pub enum ButtonVariant {
     /// and `text-secondary` while hovered or pressed. Its chevron is a
     /// [`Button::leading`] element that follows [`GROUP`]'s hover.
     Disclosure,
+    /// 0.2 **Primary** (`DESIGN.md` → "Buttons"): the next step, one per
+    /// surface. 30px, `accent` fill with an `inset 0 1px 0 on-accent-key`
+    /// highlight, `on-accent` label 13/16 500, 14px padding (8px trailing
+    /// with a key cap, 10px before it). Hovers to `accent-hover`, presses to
+    /// `accent-pressed` without the highlight; drops the highlight while
+    /// focused too.
+    V0_2Primary,
+    /// 0.2 **Secondary**: a standing action on a raised surface ("Try
+    /// again"). 30px, `surface` fill with the raised edges (top highlight
+    /// and an inset 1px `hairline`), `ink` label 13/16 500, 12px padding (10
+    /// trailing with a shortcut, 8px before it). Hovers to `surface-hover`,
+    /// presses to a `hairline` fill with the ring only.
+    V0_2Secondary,
+    /// 0.2 **Quiet**, the default for most actions: 30px, no fill, an inset
+    /// 1px `hairline` (`hairline-strong` when
+    /// [`with_surface`](Button::with_surface) says it sits on `surface`),
+    /// `ink-2` label 13/16 500, 12px padding. Hovers to `surface`, presses
+    /// to `surface-hover`.
+    V0_2Quiet,
+    /// 0.2 **Ghost**: headers, Cancel, Back, Clear selection. 26px, no fill
+    /// or edge, `muted` label 12/16 500, 8px padding (4 trailing with a key
+    /// cap). Hovers to `surface` with an `ink-2` label, presses to
+    /// `surface-hover`. The focus ring is drawn inside it.
+    V0_2Ghost,
+    /// 0.2 **Destructive**: the final confirm of something that can't be
+    /// undone. 30px, `broken` fill, `on-broken` label 13/16 500, 14px
+    /// padding. Hovers to `broken-hover`, presses to `broken-pressed`. It
+    /// has no key cap (`DESIGN.md`), so a [`Button::shortcut`] isn't drawn.
+    V0_2Destructive,
 }
 
 impl ButtonVariant {
@@ -143,6 +190,7 @@ impl ButtonVariant {
             pressed: color::CONTROL_ACTIVE,
             foreground,
             foreground_active: None,
+            v0_2: None,
         };
         let solid = |fill, hover, pressed, foreground| Appearance {
             height: size::CONTROL_LG,
@@ -156,6 +204,7 @@ impl ButtonVariant {
             pressed,
             foreground,
             foreground_active: None,
+            v0_2: None,
         };
         match self {
             Self::Primary => solid(
@@ -264,7 +313,105 @@ impl ButtonVariant {
                     color::MOLDAVITE_TEXT,
                 )
             },
+            Self::V0_2Primary => look_v0_2(
+                Some(v0_2::color::ACCENT),
+                v0_2::color::ACCENT_HOVER,
+                v0_2::color::ACCENT_PRESSED,
+                v0_2::color::ON_ACCENT,
+                v0_2::spacing::S3_5,
+                Look02 {
+                    highlight: Some(v0_2::shadow::ACCENT_HIGHLIGHT),
+                    edge: None,
+                    ring: FocusRingPlacement::Outside,
+                    unlit_when_focused: true,
+                    shortcut_end: v0_2::spacing::S2,
+                    shortcut_gap: v0_2::spacing::S2_5,
+                    shortcut: Shortcut02::KeyCap,
+                },
+            ),
+            Self::V0_2Secondary => look_v0_2(
+                Some(v0_2::color::SURFACE),
+                v0_2::color::SURFACE_HOVER,
+                v0_2::color::HAIRLINE,
+                v0_2::color::INK,
+                v0_2::spacing::S3,
+                Look02 {
+                    highlight: Some(v0_2::shadow::HIGHLIGHT),
+                    edge: Some(v0_2::shadow::HAIRLINE),
+                    ring: FocusRingPlacement::Outside,
+                    unlit_when_focused: false,
+                    shortcut_end: v0_2::spacing::S2_5,
+                    shortcut_gap: v0_2::spacing::S2,
+                    shortcut: Shortcut02::Plain,
+                },
+            ),
+            Self::V0_2Quiet => look_v0_2(
+                None,
+                v0_2::color::SURFACE,
+                v0_2::color::SURFACE_HOVER,
+                v0_2::color::INK_2,
+                v0_2::spacing::S3,
+                Look02 {
+                    highlight: None,
+                    edge: Some(v0_2::shadow::HAIRLINE),
+                    ring: FocusRingPlacement::Outside,
+                    unlit_when_focused: false,
+                    shortcut_end: v0_2::spacing::S3,
+                    shortcut_gap: v0_2::spacing::S2,
+                    shortcut: Shortcut02::Plain,
+                },
+            ),
+            Self::V0_2Ghost => Appearance {
+                height: v0_2::size::CELL_EDITOR,
+                foreground_active: Some(v0_2::color::INK_2),
+                ..look_v0_2(
+                    None,
+                    v0_2::color::SURFACE,
+                    v0_2::color::SURFACE_HOVER,
+                    v0_2::color::MUTED,
+                    v0_2::spacing::S2,
+                    Look02 {
+                        highlight: None,
+                        edge: None,
+                        ring: FocusRingPlacement::Inset,
+                        unlit_when_focused: false,
+                        shortcut_end: v0_2::spacing::S1,
+                        shortcut_gap: v0_2::spacing::S2,
+                        shortcut: Shortcut02::KeyCap,
+                    },
+                )
+            },
+            Self::V0_2Destructive => look_v0_2(
+                Some(v0_2::color::BROKEN),
+                v0_2::color::BROKEN_HOVER,
+                v0_2::color::BROKEN_PRESSED,
+                v0_2::color::ON_BROKEN,
+                v0_2::spacing::S3_5,
+                Look02 {
+                    highlight: None,
+                    edge: None,
+                    ring: FocusRingPlacement::Outside,
+                    unlit_when_focused: false,
+                    shortcut_end: v0_2::spacing::S3_5,
+                    shortcut_gap: v0_2::spacing::S2,
+                    shortcut: Shortcut02::None,
+                },
+            ),
         }
+    }
+
+    /// This variant's look on the caller's `surface`, if one was set: a 0.2
+    /// quiet button on `surface` takes the `hairline-strong` edge
+    /// (`DESIGN.md` → "Buttons", Quiet).
+    fn appearance_on(self, surface: Option<Rgba>) -> Appearance {
+        let mut look = self.appearance();
+        if let Some(extras) = look.v0_2.as_mut()
+            && self == Self::V0_2Quiet
+            && surface == Some(v0_2::color::SURFACE)
+        {
+            extras.edge = Some(v0_2::shadow::HAIRLINE_STRONG);
+        }
+        look
     }
 
     /// The label's type. The table's 550 is [`weight::MEDIUM`] and 650
@@ -292,6 +439,18 @@ impl ButtonVariant {
                 weight: weight::MEDIUM,
                 ..typography::BUTTON
             },
+            // `text-label`, and 500 for every button label
+            // (`--font-weight-medium`: "button labels").
+            Self::V0_2Primary | Self::V0_2Secondary | Self::V0_2Quiet | Self::V0_2Destructive => {
+                TextRole {
+                    weight: v0_2::weight::MEDIUM,
+                    ..v0_2::typography::LABEL
+                }
+            }
+            Self::V0_2Ghost => TextRole {
+                weight: v0_2::weight::MEDIUM,
+                ..v0_2::typography::META
+            },
         }
     }
 
@@ -313,6 +472,11 @@ pub enum IconButtonSize {
     Standard,
     /// 36×36, radius 8: tools in a dock.
     Dock,
+    /// The 0.2 icon button (`DESIGN.md` → "Buttons", Icon): 28×28
+    /// (`spacing-icon-button`), `radius-md`, a 16px icon in `muted` that
+    /// turns `ink` on a `surface` hover and a `surface-hover` press. The
+    /// focus ring is `accent-text`, inside it.
+    V0_2,
 }
 
 impl IconButtonSize {
@@ -321,6 +485,30 @@ impl IconButtonSize {
             Self::Small => (size::CONTROL_SM, radius::MD),
             Self::Standard => (size::CONTROL, radius::MD),
             Self::Dock => (size::CONTROL_XL, radius::SURFACE),
+            Self::V0_2 => {
+                return Appearance {
+                    height: v0_2::size::ICON_BUTTON,
+                    width: Some(v0_2::size::ICON_BUTTON),
+                    padding_x: Pixels::ZERO,
+                    foreground_active: Some(v0_2::color::INK),
+                    ..look_v0_2(
+                        None,
+                        v0_2::color::SURFACE,
+                        v0_2::color::SURFACE_HOVER,
+                        v0_2::color::MUTED,
+                        Pixels::ZERO,
+                        Look02 {
+                            highlight: None,
+                            edge: None,
+                            ring: FocusRingPlacement::Inset,
+                            unlit_when_focused: false,
+                            shortcut_end: Pixels::ZERO,
+                            shortcut_gap: Pixels::ZERO,
+                            shortcut: Shortcut02::None,
+                        },
+                    )
+                };
+            }
         };
         Appearance {
             height: side,
@@ -334,7 +522,101 @@ impl IconButtonSize {
             pressed: color::CONTROL_ACTIVE,
             foreground: color::TEXT_MUTED,
             foreground_active: Some(color::TEXT),
+            v0_2: None,
         }
+    }
+
+    /// The side the icon is drawn at: its own size, or 16px for the 0.2
+    /// look.
+    fn icon_side(self, glyph: Glyph) -> Pixels {
+        match self {
+            Self::V0_2 => v0_2::size::ICON,
+            _ => glyph.size(),
+        }
+    }
+}
+
+/// A 0.2 look (`DESIGN.md` → "Buttons"): `radius-md`, `spacing-control`
+/// tall, no border, `padding_x` on both sides.
+fn look_v0_2(
+    fill: Option<Rgba>,
+    hover: Rgba,
+    pressed: Rgba,
+    foreground: Rgba,
+    padding_x: Pixels,
+    extras: Look02,
+) -> Appearance {
+    Appearance {
+        height: v0_2::size::CONTROL,
+        width: None,
+        padding_x,
+        padding_end: None,
+        radius: v0_2::radius::MD,
+        border: None,
+        fill,
+        hover,
+        pressed,
+        foreground,
+        foreground_active: None,
+        v0_2: Some(extras),
+    }
+}
+
+/// How a 0.2 button shows its shortcut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shortcut02 {
+    /// A 0.2 key cap at the trailing edge: primary and ghost.
+    KeyCap,
+    /// Plain `faint` meta text after the label.
+    Plain,
+    /// Not drawn: the destructive button has no key cap.
+    None,
+}
+
+/// What a 0.2 look draws beyond an [`Appearance`]: edges as inset shadows,
+/// and where its `accent-text` focus ring goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Look02 {
+    /// The 1px top highlight, at rest and hovered. Pressing drops it.
+    highlight: Option<Shadow>,
+    /// The inset 1px edge, in every state.
+    edge: Option<Shadow>,
+    /// Outside filled and bordered buttons, inside ghost and icon ones.
+    ring: FocusRingPlacement,
+    /// Drops the highlight while the focus ring shows (the primary).
+    unlit_when_focused: bool,
+    /// The trailing padding when a shortcut ends the button.
+    shortcut_end: Pixels,
+    /// The gap between the label and its shortcut.
+    shortcut_gap: Pixels,
+    shortcut: Shortcut02,
+}
+
+impl Look02 {
+    /// The trailing padding: `shortcut_end` when a shortcut is drawn after
+    /// the label, otherwise `None` (the leading padding on both sides). The
+    /// destructive button draws no shortcut, so it keeps its 14px.
+    fn trailing_padding(self, shortcut: bool) -> Option<Pixels> {
+        (shortcut && self.shortcut != Shortcut02::None).then_some(self.shortcut_end)
+    }
+
+    /// Whether the top highlight shows: not while disabled or pressed, nor
+    /// on a focused primary.
+    fn lit(
+        self,
+        disabled: Option<Disabled>,
+        preview: Option<PreviewState>,
+        focus_visible: bool,
+    ) -> bool {
+        disabled.is_none()
+            && preview != Some(PreviewState::Pressed)
+            && !(self.unlit_when_focused && focus_visible)
+    }
+
+    /// The inset edge the stock button draws, if any. The top highlight is
+    /// the wrapper's overlay (see [`Control::render`]).
+    fn shadows(self) -> Vec<gpui_kit::BoxShadow> {
+        self.edge.into_iter().map(Shadow::box_shadow).collect()
     }
 }
 
@@ -360,6 +642,8 @@ struct Appearance {
     /// The icon colour while hovered or pressed; `None` keeps
     /// [`foreground`](Self::foreground).
     foreground_active: Option<Rgba>,
+    /// `Some` for the opt-in 0.2 looks only.
+    v0_2: Option<Look02>,
 }
 
 impl Appearance {
@@ -371,6 +655,13 @@ impl Appearance {
             fill: self.fill.map(|fill| disabled.paint(fill)),
             foreground: disabled.paint(self.foreground),
             foreground_active: self.foreground_active.map(|active| disabled.paint(active)),
+            v0_2: self.v0_2.map(|extras| Look02 {
+                edge: extras.edge.map(|edge| Shadow {
+                    color: disabled.paint(edge.color),
+                    ..edge
+                }),
+                ..extras
+            }),
             ..self
         }
     }
@@ -518,8 +809,11 @@ impl Button {
     /// button with a fill (primary, destructive solid, the agent primary and
     /// ghost) or a shortcut fades towards it, so pass the surface it's
     /// actually on, such as `moldavite-surface` on an agent card.
+    ///
+    /// A 0.2 variant fades towards `ground` unless set; a 0.2 quiet button
+    /// on `surface` takes the `hairline-strong` edge.
     pub fn with_surface(mut self, surface: Rgba) -> Self {
-        self.control.surface = surface;
+        self.control.surface = Some(surface);
         self
     }
 
@@ -561,7 +855,7 @@ impl Disableable for Button {
 
 impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let mut look = self.variant.appearance();
+        let mut look = self.variant.appearance_on(self.control.surface);
         // The key cap is a fill under its keys.
         let disabled = self.control.disabled_mode(&look, self.shortcut.is_some());
         let paint = |color| disabled.map_or(color, |disabled| disabled.paint(color));
@@ -581,6 +875,12 @@ impl RenderOnce for Button {
             }
             _ => label,
         };
+        // 0.2: icon to label is `spacing-2`.
+        let icon_gap = if look.v0_2.is_some() {
+            v0_2::spacing::S2
+        } else {
+            spacing::S1_5
+        };
         let content = match self.variant.leading_icon() {
             Some((glyph, icon_color)) => div()
                 .flex()
@@ -593,22 +893,61 @@ impl RenderOnce for Button {
                 (Some(leading), _) => div()
                     .flex()
                     .items_center()
-                    .gap(spacing::S1_5)
+                    .gap(icon_gap)
                     .child(leading)
                     .child(label)
                     .into_any_element(),
                 (None, Some(glyph)) => div()
                     .flex()
                     .items_center()
-                    .gap(spacing::S1_5)
+                    .gap(icon_gap)
                     .child(glyph.render().text_color(paint(look.foreground)))
                     .child(label)
                     .into_any_element(),
                 (None, None) => label.into_any_element(),
             },
         };
-        let content = match self.shortcut {
-            Some(keys) => {
+        debug_assert_shortcut_drawn(&look, self.shortcut.is_some());
+        let content = match (self.shortcut, look.v0_2) {
+            (Some(keys), Some(extras)) => match extras.shortcut {
+                Shortcut02::None => content,
+                kind => {
+                    look.padding_end = extras.trailing_padding(true);
+                    let keys = if kind == Shortcut02::KeyCap {
+                        key_cap_v0_2(keys, look.fill.is_some(), paint).into_any_element()
+                    } else {
+                        // `faint`, lifted to `shortcut-pressed` while the
+                        // button is pressed (really, through the wrapper's
+                        // `PRESS_GROUP`, or previewed).
+                        let previewed = self.control.preview == Some(PreviewState::Pressed);
+                        let enabled = disabled.is_none();
+                        div()
+                            .id(SharedString::from(format!(
+                                "{}-v0-2-shortcut",
+                                self.control.id
+                            )))
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .text_role(v0_2::typography::META)
+                            .text_color(paint(plain_shortcut_color(previewed && enabled)))
+                            .when(enabled, |this| {
+                                this.group_active(PRESS_GROUP, |style| {
+                                    style.text_color(plain_shortcut_color(true))
+                                })
+                            })
+                            .child(keys)
+                            .into_any_element()
+                    };
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(extras.shortcut_gap)
+                        .child(content)
+                        .child(keys)
+                        .into_any_element()
+                }
+            },
+            (Some(keys), None) => {
                 look.padding_end = Some(spacing::S1);
                 let kbd = Kbd::new(keys).with_size(KbdSize::Small);
                 div()
@@ -622,11 +961,23 @@ impl RenderOnce for Button {
                     })
                     .into_any_element()
             }
-            None => content,
+            (None, _) => content,
         };
         self.control
             .render(look, disabled, self.label, content, window, cx)
     }
+}
+
+/// Catches a shortcut that `look` can't draw: the 0.2 destructive button
+/// has no key cap (`DESIGN.md` → "Buttons"), so one set on it would vanish.
+fn debug_assert_shortcut_drawn(look: &Appearance, shortcut: bool) {
+    debug_assert!(
+        !shortcut
+            || look
+                .v0_2
+                .is_none_or(|extras| extras.shortcut != Shortcut02::None),
+        "a 0.2 destructive button has no key cap: its shortcut isn't drawn"
+    );
 }
 
 /// A one-line button label in `role`, truncated with an ellipsis.
@@ -637,6 +988,51 @@ fn label(role: TextRole, text: SharedString) -> gpui_kit::Div {
         .text_ellipsis()
         .text_role(role)
         .child(text)
+}
+
+/// A 0.2 key cap (`DESIGN.md` → "Key cap"): 18px tall and at least 18
+/// wide, 5px inline padding, `radius-sm`, the keys 11/14 500. In a filled
+/// button (the primary) an opaque `accent-key` fill with `on-accent` keys;
+/// elsewhere an inset 1px `hairline-strong` edge with `ink-2` keys. `paint`
+/// is the button's disabled painting.
+fn key_cap_v0_2(keys: SharedString, filled: bool, paint: impl Fn(Rgba) -> Rgba) -> gpui_kit::Div {
+    let cap = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .h(v0_2::size::KEY_CAP)
+        .min_w(v0_2::size::KEY_CAP)
+        .px(v0_2::size::KEY_CAP_PADDING)
+        .rounded(v0_2::radius::SM)
+        .whitespace_nowrap()
+        .text_role(v0_2::typography::KEY_CAP);
+    if filled {
+        cap.bg(paint(v0_2::color::ACCENT_KEY))
+            .text_color(paint(v0_2::color::ON_ACCENT))
+            .child(keys)
+    } else {
+        cap.shadow(vec![
+            Shadow {
+                color: paint(v0_2::color::HAIRLINE_STRONG),
+                ..v0_2::shadow::HAIRLINE_STRONG
+            }
+            .box_shadow(),
+        ])
+        .text_color(paint(v0_2::color::INK_2))
+        .child(keys)
+    }
+}
+
+/// A 0.2 plain shortcut's colour: `faint`, or `shortcut-pressed` while its
+/// button is pressed, where `faint` on the secondary's `hairline` fill falls
+/// under 4.5:1.
+fn plain_shortcut_color(pressed: bool) -> Rgba {
+    if pressed {
+        v0_2::color::SHORTCUT_PRESSED
+    } else {
+        v0_2::color::FAINT
+    }
 }
 
 /// A button showing only an icon.
@@ -746,7 +1142,7 @@ impl RenderOnce for IconButton {
         let disabled = self.control.disabled_mode(&look, false);
         let icon = self.control.foreground(
             disabled.map_or(look, |disabled| look.painted(disabled)),
-            self.glyph.render(),
+            self.glyph.render_at(self.size.icon_side(self.glyph)),
         );
         self.control.render(
             look,
@@ -861,6 +1257,7 @@ impl Chip {
                 color::TEXT_SECONDARY
             },
             foreground_active: None,
+            v0_2: None,
         }
     }
 }
@@ -917,8 +1314,8 @@ struct Control {
     /// Fills its row instead of hugging its content.
     full_width: bool,
     /// The opaque surface under the control, which it fades towards while
-    /// disabled.
-    surface: Rgba,
+    /// disabled, when the caller set one; see [`Self::surface_for`].
+    surface: Option<Rgba>,
 }
 
 impl Control {
@@ -930,8 +1327,18 @@ impl Control {
             on_click: None,
             preview: None,
             full_width: false,
-            surface: color::CANVAS,
+            surface: None,
         }
+    }
+
+    /// The surface under the control for `look`: the caller's, else `ground`
+    /// for a 0.2 look and `canvas` for a 0.1 one.
+    fn surface_for(&self, look: &Appearance) -> Rgba {
+        self.surface.unwrap_or(if look.v0_2.is_some() {
+            v0_2::color::GROUND
+        } else {
+            color::CANVAS
+        })
     }
 
     /// How the control draws while disabled with `look`, or `None` while
@@ -940,7 +1347,7 @@ impl Control {
     fn disabled_mode(&self, look: &Appearance, nested_fill: bool) -> Option<Disabled> {
         self.disabled.then(|| {
             if look.fill.is_some() || nested_fill {
-                Disabled::On(self.surface)
+                Disabled::On(self.surface_for(look))
             } else {
                 Disabled::Opacity
             }
@@ -985,6 +1392,29 @@ impl Control {
                 .read(cx)
                 .clone()
         });
+        let focus_visible = self.preview == Some(PreviewState::FocusVisible)
+            || (focus.is_focused(window) && window.last_input_was_keyboard());
+        // A 0.2 top highlight, drawn over the button's fill on the wrapper
+        // so a real press can drop it (`PRESS_GROUP`): the stock button
+        // keeps its own `active` style for the fill.
+        let highlight = look.v0_2.and_then(|extras| {
+            let lit = extras.lit(disabled, self.preview, focus_visible);
+            extras.highlight.filter(|_| lit).map(|highlight| {
+                div()
+                    .id(SharedString::from(format!("{}-v0-2-highlight", self.id)))
+                    .when(cfg!(test), |this| {
+                        this.debug_selector(|| HIGHLIGHT_SELECTOR.into())
+                    })
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .bottom_0()
+                    .left_0()
+                    .rounded(look.radius)
+                    .shadow(vec![highlight.box_shadow()])
+                    .group_active(PRESS_GROUP, |style| style.shadow(Vec::new()))
+            })
+        });
         let button = stock_button(self.id, look, name, disabled, self.preview, &focus, cx)
             .child(content)
             .when_some(self.on_click, |this, handler| {
@@ -1005,17 +1435,26 @@ impl Control {
                     this.flex_none()
                 }
             })
-            .child(button);
+            .when(look.v0_2.is_some(), |this| this.group(PRESS_GROUP))
+            .child(button)
+            .children(highlight);
+        // 0.1: `iris`, outside. 0.2: `accent-text`, inside or outside.
+        let (placement, ring) = match look.v0_2 {
+            Some(extras) => (extras.ring, v0_2::color::ACCENT_TEXT),
+            None => (FocusRingPlacement::Outside, color::IRIS),
+        };
         if self.preview == Some(PreviewState::FocusVisible) {
-            wrapper.show_focus_ring(FocusRingPlacement::Outside, window)
+            wrapper.show_focus_ring_in(ring, placement, window)
         } else {
-            wrapper.focus_visible_ring(&focus, FocusRingPlacement::Outside, window)
+            wrapper.focus_visible_ring_in(&focus, ring, placement, window)
         }
     }
 }
 
 /// The stock button styled as `look`, without content or a click handler.
 /// `disabled` paints `look` and fades it as [`Disabled`] says.
+/// A 0.2 look's edges are drawn here; its top highlight is the wrapper's
+/// (see [`Control::render`]).
 fn stock_button(
     id: ElementId,
     look: Appearance,
@@ -1065,6 +1504,7 @@ fn stock_button(
         .when_some(disabled.and_then(Disabled::opacity), |this, opacity| {
             this.opacity(opacity)
         })
+        .when_some(look.v0_2, |this, extras| this.shadow(extras.shadows()))
 }
 
 #[cfg(test)]
@@ -1429,7 +1869,7 @@ mod tests {
 
         // A button on another surface fades towards that surface.
         let on_card = Control {
-            surface: color::MOLDAVITE_SURFACE,
+            surface: Some(color::MOLDAVITE_SURFACE),
             ..disabled
         };
         assert_eq!(
@@ -1823,6 +2263,427 @@ mod tests {
         assert!(
             cx.update(|window, _| window.find(BUTTON).focused()) == Some(true),
             "a previewed button is still a real Tab stop"
+        );
+    }
+
+    #[test]
+    fn v0_2_variants_match_the_0_2_button_table() {
+        use v0_2::color as c;
+        let row = |variant: ButtonVariant| {
+            let look = variant.appearance();
+            let extras = look.v0_2.expect("a 0.2 look");
+            (look, extras)
+        };
+
+        let (primary, extras) = row(ButtonVariant::V0_2Primary);
+        assert_eq!(
+            (primary.height, primary.padding_x, primary.radius),
+            (px(30.), px(14.), px(6.))
+        );
+        assert_eq!(
+            (primary.fill, primary.hover, primary.pressed),
+            (Some(c::ACCENT), c::ACCENT_HOVER, c::ACCENT_PRESSED)
+        );
+        assert_eq!(primary.foreground, c::ON_ACCENT);
+        assert_eq!(extras.highlight, Some(v0_2::shadow::ACCENT_HIGHLIGHT));
+        assert_eq!(extras.edge, None);
+        assert_eq!(
+            (extras.shortcut_end, extras.shortcut_gap),
+            (px(8.), px(10.))
+        );
+        assert!(extras.unlit_when_focused);
+
+        let (secondary, extras) = row(ButtonVariant::V0_2Secondary);
+        assert_eq!((secondary.height, secondary.padding_x), (px(30.), px(12.)));
+        assert_eq!(
+            (secondary.fill, secondary.hover, secondary.pressed),
+            (Some(c::SURFACE), c::SURFACE_HOVER, c::HAIRLINE)
+        );
+        assert_eq!(secondary.foreground, c::INK);
+        assert_eq!(extras.highlight, Some(v0_2::shadow::HIGHLIGHT));
+        assert_eq!(extras.edge, Some(v0_2::shadow::HAIRLINE));
+
+        let (quiet, extras) = row(ButtonVariant::V0_2Quiet);
+        assert_eq!(
+            (quiet.fill, quiet.hover, quiet.pressed),
+            (None, c::SURFACE, c::SURFACE_HOVER)
+        );
+        assert_eq!(quiet.foreground, c::INK_2);
+        assert_eq!(
+            (extras.highlight, extras.edge),
+            (None, Some(v0_2::shadow::HAIRLINE))
+        );
+
+        let (ghost, extras) = row(ButtonVariant::V0_2Ghost);
+        assert_eq!((ghost.height, ghost.padding_x), (px(26.), px(8.)));
+        assert_eq!(
+            (ghost.fill, ghost.hover, ghost.pressed),
+            (None, c::SURFACE, c::SURFACE_HOVER)
+        );
+        assert_eq!(
+            (ghost.foreground, ghost.foreground_active),
+            (c::MUTED, Some(c::INK_2))
+        );
+        assert_eq!((extras.highlight, extras.edge), (None, None));
+        assert_eq!(extras.ring, FocusRingPlacement::Inset);
+        assert_eq!(ButtonVariant::V0_2Ghost.text().size, px(12.));
+
+        let (destructive, extras) = row(ButtonVariant::V0_2Destructive);
+        assert_eq!(destructive.padding_x, px(14.));
+        assert_eq!(
+            (destructive.fill, destructive.hover, destructive.pressed),
+            (Some(c::BROKEN), c::BROKEN_HOVER, c::BROKEN_PRESSED)
+        );
+        assert_eq!(destructive.foreground, c::ON_BROKEN);
+        assert_eq!(extras.shortcut, Shortcut02::None);
+
+        let icon = IconButtonSize::V0_2.appearance();
+        assert_eq!((icon.height, icon.width), (px(28.), Some(px(28.))));
+        assert_eq!(
+            (icon.foreground, icon.foreground_active),
+            (c::MUTED, Some(c::INK))
+        );
+        assert_eq!((icon.hover, icon.pressed), (c::SURFACE, c::SURFACE_HOVER));
+        assert_eq!(
+            icon.v0_2.map(|extras| extras.ring),
+            Some(FocusRingPlacement::Inset)
+        );
+        assert_eq!(IconButtonSize::V0_2.icon_side(Glyph::Settings), px(16.));
+
+        for variant in [
+            ButtonVariant::V0_2Primary,
+            ButtonVariant::V0_2Secondary,
+            ButtonVariant::V0_2Quiet,
+            ButtonVariant::V0_2Destructive,
+        ] {
+            let role = variant.text();
+            assert_eq!(
+                (role.size, role.line_height, role.weight),
+                (px(13.), px(16.), v0_2::weight::MEDIUM),
+                "{variant:?}"
+            );
+            assert_eq!(variant.appearance().radius, px(6.));
+            assert_eq!(variant.appearance().border, None, "edges are shadows");
+        }
+    }
+
+    #[test]
+    fn v0_1_looks_carry_no_0_2_extras() {
+        for variant in [
+            ButtonVariant::Primary,
+            ButtonVariant::Outline,
+            ButtonVariant::OutlineCompact,
+            ButtonVariant::Secondary,
+            ButtonVariant::DestructiveOutline,
+            ButtonVariant::DestructiveCompact,
+            ButtonVariant::DestructiveSolid,
+            ButtonVariant::AgentPrimary,
+            ButtonVariant::AgentOutline,
+            ButtonVariant::AgentGhost,
+            ButtonVariant::Toolbar,
+            ButtonVariant::Ghost,
+            ButtonVariant::Disclosure,
+        ] {
+            assert_eq!(variant.appearance().v0_2, None, "{variant:?}");
+        }
+        for size in [
+            IconButtonSize::Small,
+            IconButtonSize::Standard,
+            IconButtonSize::Dock,
+        ] {
+            assert_eq!(size.appearance().v0_2, None, "{size:?}");
+            assert_eq!(size.icon_side(Glyph::Panel), Glyph::Panel.size());
+        }
+        assert_eq!(Chip::appearance(false).v0_2, None);
+    }
+
+    #[test]
+    fn a_0_2_press_or_focus_drops_the_highlight() {
+        let (_, primary) = (
+            (),
+            ButtonVariant::V0_2Primary.appearance().v0_2.expect("0.2"),
+        );
+        assert!(primary.lit(None, None, false));
+        assert!(primary.lit(None, Some(PreviewState::Hovered), false));
+        assert!(!primary.lit(None, Some(PreviewState::Pressed), false));
+        assert!(!primary.lit(None, None, true), "focused primary");
+        assert!(!primary.lit(Some(Disabled::On(v0_2::color::GROUND)), None, false));
+        assert_eq!(primary.highlight, Some(v0_2::shadow::ACCENT_HIGHLIGHT));
+        assert!(primary.shadows().is_empty(), "the primary has no edge");
+
+        let secondary = ButtonVariant::V0_2Secondary.appearance().v0_2.expect("0.2");
+        assert!(
+            secondary.lit(None, None, true),
+            "only the primary unlights on focus"
+        );
+        assert_eq!(secondary.highlight, Some(v0_2::shadow::HIGHLIGHT));
+        assert_eq!(
+            secondary.shadows(),
+            vec![v0_2::shadow::HAIRLINE.box_shadow()],
+            "the stock button draws the edge only; the highlight is the overlay's"
+        );
+    }
+
+    #[test]
+    fn v0_2_buttons_read_in_every_state() {
+        use v0_2::color as c;
+        // Fills behind unfilled buttons: `ground`, or `surface` on a card.
+        for variant in [
+            ButtonVariant::V0_2Primary,
+            ButtonVariant::V0_2Secondary,
+            ButtonVariant::V0_2Quiet,
+            ButtonVariant::V0_2Ghost,
+            ButtonVariant::V0_2Destructive,
+        ] {
+            let look = variant.appearance();
+            let fills = match look.fill {
+                Some(fill) => vec![fill, look.hover, look.pressed],
+                None => vec![c::GROUND, c::SURFACE, look.hover, look.pressed],
+            };
+            for fill in fills {
+                let rest = contrast(look.foreground, fill);
+                assert!(rest >= 4.5, "{variant:?} label on {fill:?}: {rest:.2}:1");
+                if let Some(active) = look.foreground_active {
+                    let hovered = contrast(active, fill);
+                    assert!(
+                        hovered >= 4.5,
+                        "{variant:?} hovered on {fill:?}: {hovered:.2}:1"
+                    );
+                }
+            }
+        }
+
+        // The ghost's and others' key cap: `ink-2` keys on the button
+        // behind them. The plain shortcut: `faint` on `ground` and
+        // `surface`.
+        for fill in [c::GROUND, c::SURFACE, c::SURFACE_HOVER] {
+            let keys = contrast(c::INK_2, fill);
+            assert!(keys >= 4.5, "key cap keys on {fill:?}: {keys:.2}:1");
+            let plain = contrast(c::FAINT, fill);
+            assert!(plain >= 4.5, "plain shortcut on {fill:?}: {plain:.2}:1");
+        }
+
+        // The 0.2 icon button: a `muted` icon at rest, `ink` hovered and
+        // pressed.
+        let icon = IconButtonSize::V0_2.appearance();
+        for fill in [c::GROUND, c::SURFACE] {
+            let rest = contrast(icon.foreground, fill);
+            assert!(rest >= 3., "icon at rest on {fill:?}: {rest:.2}:1");
+        }
+        for fill in [icon.hover, icon.pressed] {
+            let active = contrast(icon.foreground_active.expect("brightens"), fill);
+            assert!(active >= 3., "icon active on {fill:?}: {active:.2}:1");
+        }
+    }
+
+    /// The primary's key cap at rest, hovered and pressed: `on-accent` keys
+    /// on the cap's `accent-key` fill (opaque, so composited over the button
+    /// it changes nothing), and the cap against the button's fill.
+    fn primary_key_cap_contrasts() -> Vec<(&'static str, f32, Rgba, Rgba)> {
+        let look = ButtonVariant::V0_2Primary.appearance();
+        [
+            ("rest", look.fill.expect("filled")),
+            ("hover", look.hover),
+            ("pressed", look.pressed),
+        ]
+        .into_iter()
+        .map(|(state, fill)| {
+            let cap = crate::ui::tests::over(v0_2::color::ACCENT_KEY, fill);
+            (state, contrast(v0_2::color::ON_ACCENT, cap), cap, fill)
+        })
+        .collect()
+    }
+
+    #[test]
+    fn the_primary_key_cap_contrast_is_reported() {
+        for (state, ratio, cap, fill) in primary_key_cap_contrasts() {
+            eprintln!("primary key cap, {state}: {ratio:.2}:1");
+            assert!(ratio >= 4.5, "key cap keys, {state}: {ratio:.2}:1");
+            // A darker step than the button, never a lighter one.
+            let luminance = |color: Rgba| crate::ui::tests::contrast(color, rgb(0x000000));
+            assert!(
+                luminance(cap) <= luminance(fill),
+                "the cap is darker than the button, {state}"
+            );
+        }
+        assert_eq!(v0_2::color::ACCENT_KEY.a, 1., "an opaque fill");
+        // The top highlight keeps `on-accent-key`.
+        assert_eq!(
+            v0_2::shadow::ACCENT_HIGHLIGHT.color,
+            v0_2::color::ON_ACCENT_KEY
+        );
+    }
+
+    #[test]
+    fn a_plain_shortcut_reads_on_a_pressed_button() {
+        use crate::ui::tests::contrast;
+        // The secondary presses to `hairline`, the quiet to `surface-hover`.
+        for variant in [ButtonVariant::V0_2Secondary, ButtonVariant::V0_2Quiet] {
+            let pressed = variant.appearance().pressed;
+            let ratio = contrast(plain_shortcut_color(true), pressed);
+            assert!(ratio >= 4.5, "{variant:?} pressed: {ratio:.2}:1");
+        }
+        let on_hairline = contrast(v0_2::color::SHORTCUT_PRESSED, v0_2::color::HAIRLINE);
+        assert!(on_hairline >= 4.5, "on hairline: {on_hairline:.2}:1");
+        assert_eq!(plain_shortcut_color(false), v0_2::color::FAINT);
+    }
+
+    #[test]
+    fn trailing_padding_changes_only_with_a_shortcut() {
+        let trailing = |variant: ButtonVariant, shortcut| {
+            let look = variant.appearance();
+            let extras = look.v0_2.expect("0.2");
+            (look.padding_x, extras.trailing_padding(shortcut))
+        };
+        // "14 / 8", "12 / 10", "8 / 4": leading always, trailing only with
+        // a shortcut drawn.
+        assert_eq!(trailing(ButtonVariant::V0_2Primary, false), (px(14.), None));
+        assert_eq!(
+            trailing(ButtonVariant::V0_2Primary, true),
+            (px(14.), Some(px(8.)))
+        );
+        assert_eq!(
+            trailing(ButtonVariant::V0_2Secondary, false),
+            (px(12.), None)
+        );
+        assert_eq!(
+            trailing(ButtonVariant::V0_2Secondary, true),
+            (px(12.), Some(px(10.)))
+        );
+        assert_eq!(trailing(ButtonVariant::V0_2Ghost, false), (px(8.), None));
+        assert_eq!(
+            trailing(ButtonVariant::V0_2Ghost, true),
+            (px(8.), Some(px(4.)))
+        );
+        // The destructive draws no shortcut, so it keeps 14 on both sides.
+        assert_eq!(
+            trailing(ButtonVariant::V0_2Destructive, true),
+            (px(14.), None)
+        );
+    }
+
+    #[test]
+    fn a_quiet_button_on_surface_takes_the_strong_edge() {
+        let edge = |surface| {
+            ButtonVariant::V0_2Quiet
+                .appearance_on(surface)
+                .v0_2
+                .and_then(|extras| extras.edge)
+        };
+        assert_eq!(edge(None), Some(v0_2::shadow::HAIRLINE));
+        assert_eq!(
+            edge(Some(v0_2::color::GROUND)),
+            Some(v0_2::shadow::HAIRLINE)
+        );
+        assert_eq!(
+            edge(Some(v0_2::color::SURFACE)),
+            Some(v0_2::shadow::HAIRLINE_STRONG)
+        );
+        // Only the quiet button changes.
+        assert_eq!(
+            ButtonVariant::V0_2Secondary.appearance_on(Some(v0_2::color::SURFACE)),
+            ButtonVariant::V0_2Secondary.appearance()
+        );
+    }
+
+    #[test]
+    fn an_unset_surface_is_ground_for_0_2_and_canvas_for_0_1() {
+        let disabled = Control {
+            disabled: true,
+            ..Control::new(BUTTON.into())
+        };
+        let primary = ButtonVariant::V0_2Primary.appearance();
+        assert_eq!(
+            disabled.disabled_mode(&primary, false),
+            Some(Disabled::On(v0_2::color::GROUND))
+        );
+        assert_eq!(
+            disabled.disabled_mode(&ButtonVariant::Primary.appearance(), false),
+            Some(Disabled::On(color::CANVAS))
+        );
+        let on_surface = Control {
+            surface: Some(v0_2::color::SURFACE),
+            ..disabled
+        };
+        assert_eq!(
+            on_surface.disabled_mode(&primary, false),
+            Some(Disabled::On(v0_2::color::SURFACE))
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "has no key cap")]
+    fn a_shortcut_on_a_0_2_destructive_button_is_caught() {
+        debug_assert_shortcut_drawn(&ButtonVariant::V0_2Destructive.appearance(), true);
+    }
+
+    #[test]
+    fn other_shortcuts_pass_the_check() {
+        debug_assert_shortcut_drawn(&ButtonVariant::V0_2Destructive.appearance(), false);
+        for variant in [
+            ButtonVariant::Outline,
+            ButtonVariant::V0_2Primary,
+            ButtonVariant::V0_2Secondary,
+            ButtonVariant::V0_2Quiet,
+            ButtonVariant::V0_2Ghost,
+        ] {
+            debug_assert_shortcut_drawn(&variant.appearance(), true);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_0_2_primary_takes_clicks_through_its_highlight(cx: &mut TestAppContext) {
+        let (clicks, handler) = counter();
+        let (_, mut cx) = open(cx, move |_| {
+            Button::new(BUTTON, "Import a file")
+                .with_variant(ButtonVariant::V0_2Primary)
+                .shortcut("⌘I")
+                .on_click(handler.clone())
+                .into_any_element()
+        });
+        // The overlay is there at rest, over the whole button, so the click
+        // below lands on it first. GPUI only starts a click when the
+        // button's own hitbox is hovered at mouse down and up, the same test
+        // its hover style uses: a click that arrives shows the button is
+        // hovered through the overlay.
+        let overlay = cx.debug_bounds(HIGHLIGHT_SELECTOR);
+        assert_eq!(overlay, Some(bounds(&mut cx, BUTTON)));
+        click(&mut cx, BUTTON);
+        assert_eq!(
+            clicks.get(),
+            1,
+            "the highlight overlay doesn't catch the click"
+        );
+        assert_eq!(bounds(&mut cx, BUTTON).size.height, px(30.));
+    }
+
+    #[gpui_kit::test]
+    fn a_0_2_ghost_draws_its_ring_inside(cx: &mut TestAppContext) {
+        let (_, mut cx) = open(cx, |_| {
+            Button::new(BUTTON, "Clear selection")
+                .with_variant(ButtonVariant::V0_2Ghost)
+                .preview(PreviewState::FocusVisible)
+                .into_any_element()
+        });
+        let button = bounds(&mut cx, BUTTON);
+        assert_eq!(button.size.height, px(26.));
+        assert_eq!(ring(&mut cx), Some(button), "inside the button's edge");
+    }
+
+    #[gpui_kit::test]
+    fn a_0_2_primary_draws_its_ring_outside(cx: &mut TestAppContext) {
+        let (_, mut cx) = open(cx, |_| {
+            Button::new(BUTTON, "Import a file")
+                .with_variant(ButtonVariant::V0_2Primary)
+                .preview(PreviewState::FocusVisible)
+                .into_any_element()
+        });
+        assert_eq!(
+            ring(&mut cx),
+            Some(dilate(
+                bounds(&mut cx, BUTTON),
+                size::FOCUS_RING_OFFSET + size::FOCUS_RING
+            ))
         );
     }
 }
