@@ -28,7 +28,7 @@ land. Until then:
 |---|---|
 | Tool | [Paper](https://paper.design), read and written via the Paper MCP server |
 | File | **Orre 0.2**: <https://app.paper.design/file/01M96BW4NX5DV7265JGQA72AN6> (file ID `01M96BW4NX5DV7265JGQA72AN6`). Created 2026-12-06 for SLI-142; all 0.2 design work happens here |
-| Pages | **Design system** (`p-1-0`): Foundations, Category row · budget target tick, Nav · three items, Buttons, Inputs, Ledger row, Review sheet, Empty state, Nav · AI access off (SLI-175), each 1440 wide. Screen pages, each with its state artboards and a rules sheet: **Home** (`p-2-0`, SLI-143), **Ledger** (`p-3-0`, SLI-144), **Review** (`p-4-0`, SLI-145), **Accounts** (`p-5-0`, SLI-146), **Settings · MCP** (`p-6-0`, SLI-147), **Import** (`p-7-0`, SLI-148), **Empty & errors** (`p-8-0`, SLI-149), **Since 0.1** (`p-9-0`, SLI-150), **Backups** (`p-A-0`, SLI-161), **Categories & names** (`p-B-0`, SLI-176) |
+| Pages | **Design system** (`p-1-0`): Foundations, Category row · budget target tick, Nav · three items, Buttons, Inputs, Ledger row, Review sheet, Empty state, Nav · AI access off (SLI-175), each 1440 wide. Screen pages, each with its state artboards and a rules sheet: **Home** (`p-2-0`, SLI-143), **Ledger** (`p-3-0`, SLI-144), **Review** (`p-4-0`, SLI-145), **Accounts** (`p-5-0`, SLI-146), **Settings · MCP** (`p-6-0`, SLI-147), **Import** (`p-7-0`, SLI-148, SLI-177), **Empty & errors** (`p-8-0`, SLI-149), **Since 0.1** (`p-9-0`, SLI-150), **Backups** (`p-A-0`, SLI-161), **Categories & names** (`p-B-0`, SLI-176) |
 | Tokens | 126, content hash `29569a40` (see "Tokens") |
 | Token snapshot | [`design/0.2/tokens.json`](../design/0.2/tokens.json) and [`design/0.2/tokens.css`](../design/0.2/tokens.css), exported from the Orre 0.2 file on 2026-12-06 (hash `29569a40`). `tokens.json` keeps each token's Paper description |
 | Reference | **Monetu — Interface** (`01M90YVHKJ9PDCN2PXGFBKKBH7`), the language 0.2 is drawn from. Read it for detail; never edit it |
@@ -1061,10 +1061,67 @@ written until Import on Review.
   any step. Reached steps are tabs; steps not reached are disabled.
 - **Review's figure counts new rows only** (`text-display`); flagged rows are recorded with
   the import, not added.
-- **Carried over from v0.1**, to be redrawn with these parts: the balance blocks (starting
-  point, reconciled, mismatch, locked period, a file from another account), the OFX
-  statement select, several files dropped, Save as preset, and the bar after import
-  ("Imported 64 transactions from monzo-november.csv", with Undo).
+- **The parts carried over from v0.1** (the balance blocks, the OFX statement select,
+  several files dropped, Save as preset, and what's left after Import) are in "Balance
+  blocks and the rest of Import" below.
+
+### Balance blocks and the rest of Import (SLI-177, page "Import")
+
+The Import parts v0.1 drew and SLI-148 left: what a file's balances tell Orre, an OFX file
+with several statements, several files dropped, Save as preset, and what's left after
+Import. The boards sit beside SLI-148's on the same page, with a sheet of every balance
+block.
+
+| Part | When | What it says | Tone · primary |
+|---|---|---|---|
+| No balances (SLI-148) | The file has no balance (a Monzo CSV) | "No balances in this file", the exporter named | Neutral · unchanged |
+| Starting point | The file has a balance; the account has none yet | "The balance on 16 Nov is £4,105.22, the first Northgate has, so there's nothing to check it against yet. Later imports are checked from it." | Neutral · unchanged |
+| Reconciled | Every balance in the file agrees with the rows | "The balance on 16 Nov is £2,412.06, and the rows add up to it exactly."; running balances: "Every running balance in the file follows from the rows: 41 checks." | Neutral, a check in `ink-2` · unchanged |
+| Balances don't match | A balance disagrees with the rows | File balance, The rows give, Difference ("£36.00 over"), then since when: "The gap is between 1 Nov, the last balance that matched, and 16 Nov. Importing keeps it flagged on Current account until it's resolved." A running balance names its row | Broken · "Import and flag the mismatch" ↵ |
+| Locked period | Rows fall on or before the day the account is reconciled through | "2 rows fall in a locked period", "Current account is reconciled through 31 Oct. These rows stay out unless you unlock it in Accounts; the other 36 import as usual." | Attention, lock icon · unchanged |
+| Another account | The file's account number is new to this account, which has had others, or another account has had it | "This file looks like it's from Joint account", "Files with this account number have gone into Joint account. To add the rows there, go Back and choose it; to start a new account, import anyway." With no account to name: "…from a different account" | Attention, warning triangle · unchanged |
+| Statement select | An OFX file with several statements | A Statement select under Bank; options "Bank account ending 1234 · GBP" with the entry count as a faint hint, in the 272 popover. Columns: "An OFX file names its own fields, so there's nothing to map and nothing to save as a preset." | Review 41 rows ↵ |
+| Several files dropped | More than one file dropped on the window or the zone | The first opens; the footer's left lane, with an `ink-2` info icon: "Opened the first of 3 files, `monzo-november.csv`. Drop the others one at a time." | Unchanged |
+| Save as preset | Save as preset… on Columns, for a CSV whose columns are your own or changed | The form in the left column's place: Name, Region, ID (locked, mono), and "Saved in Orre's data folder. Current account uses it for its next import. It holds the column layout only, never your transactions." | Save preset ↵; quiet Save a copy…, ghost Cancel |
+| After import | The import committed | The dialog closes onto the Ledger; its footer's left lane: "Imported 38 transactions into Current account from `current-account-nov.ofx`", Undo ⌘Z | None |
+
+- **Balance blocks** sit in Review's summary column (264): `radius-lg`, padding 12 / 14 /
+  14 / 12, a 14px icon, 10px gap; title `text-label` 500, body `text-meta` /
+  `leading-label`. Neutral is a `hairline-strong` ring with an `ink-2` icon, title `ink`,
+  body muted. Attention and broken take the notice tones ("Notices") at this size, with
+  the body in `ink-2`. Figures are tabular Inter in `ink-2`, never mono; the mismatch's
+  are 22px lanes indented to the title, and a difference always has a word ("over",
+  "short"), as on Accounts' check block.
+- **One balance block per import:** No balances, Starting point, Reconciled or Balances
+  don't match. Another account and Locked period are added to it, in that order, never in
+  its place. What needs you (a broken or attention block) comes straight under the
+  figure; facts (After import, a neutral block) follow. When they don't fit, the column
+  scrolls under the rows' 48px fade, and the dialog keeps its height.
+- **Only a mismatch changes the primary.** Locked rows and another account's number are
+  warnings, not gates, and no block holds a button: the way out is in the words. The
+  figure counts only the rows that import. The account number never appears in a block,
+  not even its last digits; the Statement select shows the last four the file gives,
+  because that is how you tell its statements apart.
+- **OFX:** Bank reads "named in the file"; one statement per import; no Save as preset.
+- **Several files dropped:** the note replaces the footer caption on every step until a
+  single file is opened; a drop ignored while a file is read leaves it as it is.
+- **Save as preset…** is a ghost button beside Change… in the Columns heading. The form
+  is the left column (264): a heading "Save these columns as a preset" and one line, Name
+  (focused; starts as the bank's or the account's name), Region (UK, US, Euro area), ID
+  (locked, mono, made from both, faint help "Made from the region and the name."). The
+  footer caption is "A preset changes no transactions." A name already used shows the
+  field's error state. After saving, the columns come back and the footer's lane says
+  "Saved as Harbour Bank. Current account uses it from now on."
+- **After import, no floating bar.** What happened goes in the Ledger footer's left lane,
+  like every Undo in 0.2 (SLI-95): "· 1 row not imported (row 12)" or "· 1 running
+  balance flagged" are added when there are some, and the key hints give way. Undo ⌘Z
+  removes the whole import; the lane then says "Undid the import of
+  `current-account-nov.ofx`". It stays until the next change.
+- **Decided with Lorre, 8 Dec 2026:** Import lands on the Ledger, at the month of the
+  newest imported row, not where it was opened; a period is unlocked on its account in
+  Accounts (the locked block says so; unlocking isn't drawn in 0.2 yet); the
+  another-account block says what to do (Back, or import anyway); what needs you comes
+  first in the summary column, which scrolls under the fade when the blocks don't fit.
 
 ### Empty and error states (SLI-149, page "Empty & errors")
 
