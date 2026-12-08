@@ -94,6 +94,15 @@ the same debit and credit column, a named column without a header row).
   would silently change accented letters, and with them the dedupe fingerprint. Decoding
   is strict (no replacement characters), and NULs in the text (UTF-16 without a BOM)
   fail the file. A preset or the user states non-UTF-8 encodings.
+- **A file that can't be a statement is refused before mapping** (SLI-167):
+  `orre_import::check_file` refuses a PNG, JPEG, GIF, PDF or ZIP/XLSX signature, and
+  NUL bytes at both even and odd offsets (NULs all on one side, as in UTF-16 without a
+  BOM, or after a UTF-16 BOM, are left for the encoding), whatever the file's name. The
+  import dialog stays on its File step and `orre import` stops with the same sentence.
+  Nothing else is sniffed. A file with no
+  rows and no balance (`has_no_rows`, a CSV of only its header) is reported as "The
+  file has no rows to import." by `orre import`, not as one the account already has
+  (SLI-93).
 - **Delimiter**: stated, or detected from the first 50 records among `,` `;` tab `|`.
   Records whose split can't be trusted (below: an unclosed quote, or several lines when
   the mapping doesn't allow it) are left out, since how a stray quote merges lines

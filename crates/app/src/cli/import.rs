@@ -108,6 +108,9 @@ pub fn run(
 ) -> anyhow::Result<()> {
     let file = SourceFile::read(&args.file)
         .with_context(|| format!("couldn't read {}", args.file.display()))?;
+    if orre_import::check_file(&file).is_err() {
+        bail!(crate::import::session::unreadable(&file));
+    }
     let (statement, format) = read_statement(&file, presets, args)?;
     let target = choose_account(db, args.account.as_deref(), statement.currency())?;
     let preview = import::preview(db, target.id, file.name(), statement)?;
@@ -129,6 +132,10 @@ pub fn run(
     }
     if preview.is_nothing_new() {
         writeln!(out)?;
+        if orre_import::has_no_rows(preview.statement()) {
+            writeln!(out, "{}", crate::import::text::NO_ROWS)?;
+            return Ok(());
+        }
         writeln!(
             out,
             "Nothing new to import: {}.",

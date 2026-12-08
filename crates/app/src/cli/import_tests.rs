@@ -324,3 +324,261 @@ fn undo_says_what_happens_to_corrected_rows() {
         "{out}"
     );
 }
+
+/// The books an import can change, read back for before-and-after
+/// comparison: the schema version, every `setting` row, and how many
+/// transactions, import batches and balance snapshots there are. Test-only:
+/// SLI-168 extends it with the origin stamp.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BooksSnapshot {
+    schema_version: i64,
+    settings: Vec<(String, String)>,
+    transactions: i64,
+    batches: i64,
+    balances: i64,
+}
+
+fn books_snapshot(db: &Database) -> BooksSnapshot {
+    let conn = rusqlite::Connection::open(db.path()).unwrap();
+    let settings = conn
+        .prepare("SELECT key, value FROM setting ORDER BY key")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let count = |table: &str| -> i64 {
+        conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+            row.get(0)
+        })
+        .unwrap()
+    };
+    BooksSnapshot {
+        schema_version: db.schema_version().unwrap(),
+        settings,
+        transactions: count("\"transaction\""),
+        batches: count("import_batch"),
+        balances: count("balance_snapshot"),
+    }
+}
+
+impl Scratch {
+    /// A scratch database with one GBP current account and nothing imported.
+    fn bare() -> Scratch {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("orre.db")).unwrap();
+        account::create(
+            &mut db,
+            &NewAccount::new("Current", AccountKind::Current, Currency::GBP),
+        )
+        .unwrap();
+        Scratch {
+            _dir: dir,
+            db,
+            presets: Presets::bundled().unwrap(),
+        }
+    }
+
+    /// Writes `bytes` to `name` in the scratch directory.
+    fn write(&self, name: &str, bytes: &[u8]) -> PathBuf {
+        let path = self._dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+}
+
+const MONZO_HEADER: &str = "Transaction ID,Date,Time,Type,Name,Emoji,Category,Amount,Currency,\
+    Local amount,Local currency,Notes and #tags,Address,Receipt,Description,Category split,\
+    Money Out,Money In\n";
+
+/// SLI-93: a CSV with only its header row has no rows to import; it isn't
+/// a file the account already has.
+#[test]
+fn a_header_only_csv_reports_no_rows() {
+    let mut scratch = Scratch::new();
+    let path = scratch.write("header-only.csv", MONZO_HEADER.as_bytes());
+    let before = books_snapshot(&scratch.db);
+
+    let out = scratch.import_path(path, false, false).unwrap();
+
+    assert!(
+        out.ends_with("\nThe file has no rows to import.\n"),
+        "{out}"
+    );
+    assert!(!out.contains("already has every row"), "{out}");
+    assert_eq!(books_snapshot(&scratch.db), before);
+}
+
+#[test]
+fn a_header_only_csv_with_dry_run_writes_nothing_and_does_not_say_every_row() {
+    let mut scratch = Scratch::new();
+    let path = scratch.write("header-only.csv", MONZO_HEADER.as_bytes());
+    let before = books_snapshot(&scratch.db);
+
+    let out = scratch.import_path(path, true, false).unwrap();
+
+    assert!(out.ends_with("Dry run: nothing was written.\n"), "{out}");
+    assert!(!out.contains("already has every row"), "{out}");
+    assert_eq!(books_snapshot(&scratch.db), before);
+}
+
+/// SLI-167: an image named as a CSV is an error and writes nothing.
+#[test]
+fn a_refused_binary_import_leaves_the_books_identical() {
+    let mut scratch = Scratch::new();
+    let path = scratch.write("statement.csv", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR");
+    let before = books_snapshot(&scratch.db);
+    let args = ImportArgs {
+        file: path,
+        account: None,
+        preset: Some("uk-monzo".to_owned()),
+        statement: None,
+        dry_run: false,
+        yes: true,
+    };
+
+    let result = run(&mut scratch.db, &scratch.presets, &args, &mut Vec::new());
+
+    assert!(result.is_err());
+    assert_eq!(books_snapshot(&scratch.db), before);
+}
+
+/// A CSV states no account number, so a successful import adds rows and a
+/// batch but leaves the schema and every setting as they were.
+#[test]
+fn a_successful_csv_import_keeps_the_books_stamp() {
+    let mut scratch = Scratch::new();
+    let before = books_snapshot(&scratch.db);
+    let monzo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/presets/uk/monzo.csv");
+
+    scratch.import_path(monzo, false, true).unwrap();
+
+    let after = books_snapshot(&scratch.db);
+    assert_eq!(after.schema_version, before.schema_version);
+    assert_eq!(after.settings, before.settings);
+    assert_eq!(after.batches, before.batches + 1);
+    assert!(after.transactions > before.transactions);
+}
+
+/// An OFX file that states its account number adds the source-identity key
+/// on its first import, and no other setting.
+#[test]
+fn a_successful_ofx_import_adds_only_the_account_key() {
+    let mut scratch = Scratch::bare();
+    let before = books_snapshot(&scratch.db);
+    assert!(
+        before
+            .settings
+            .iter()
+            .all(|(key, _)| key != orre_core::setting::IMPORT_ACCOUNT_KEY)
+    );
+
+    scratch.import("bank-sgml.ofx", false, true).unwrap();
+
+    let after = books_snapshot(&scratch.db);
+    assert_eq!(after.schema_version, before.schema_version);
+    let added: Vec<&str> = after
+        .settings
+        .iter()
+        .filter(|row| !before.settings.contains(row))
+        .map(|(key, _)| key.as_str())
+        .collect();
+    assert_eq!(added, [orre_core::setting::IMPORT_ACCOUNT_KEY]);
+    assert!(
+        before
+            .settings
+            .iter()
+            .all(|row| after.settings.contains(row))
+    );
+    assert_eq!(after.batches, before.batches + 1);
+}
+
+/// A file with a balance and no rows has something to write, so it keeps
+/// today's path: imported once, then nothing new.
+#[test]
+fn a_balance_only_file_keeps_todays_path() {
+    let mut scratch = Scratch::bare();
+    let ofx = std::fs::read(fixture("bank-sgml.ofx")).unwrap();
+    let at = |tag: &[u8]| ofx.windows(tag.len()).position(|w| w == tag);
+    let start = at(b"<STMTTRN>").unwrap();
+    let end = ofx.windows(10).rposition(|w| w == b"</STMTTRN>").unwrap() + 10;
+    let balance_only = [&ofx[..start], &ofx[end..]].concat();
+    assert!(at(b"<LEDGERBAL>").is_some_and(|i| i > end));
+    let path = scratch.write("balance-only.ofx", &balance_only);
+
+    let out = scratch.import_path(path.clone(), false, true).unwrap();
+    assert!(!out.contains("no rows to import"), "{out}");
+    assert!(out.contains("0 transactions"), "{out}");
+
+    let out = scratch.import_path(path, false, true).unwrap();
+    assert!(!out.contains("no rows to import"), "{out}");
+    assert!(
+        out.ends_with(
+            "Nothing new to import: the account already has every row and balance in this file.\n"
+        ),
+        "{out}"
+    );
+}
+
+/// SLI-167: `orre import` refuses a file that can't be a statement as the
+/// import dialog does, with or without a preset, and writes nothing.
+#[test]
+fn a_refused_binary_import_says_why_as_the_dialog_does() {
+    let mut scratch = Scratch::new();
+    let files: [&[u8]; 2] = [
+        b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR",
+        &[0x12, 0x00, 0x34, 0x00, 0x00, 0x56],
+    ];
+    for bytes in files {
+        let path = scratch.write("statement.csv", bytes);
+        let before = books_snapshot(&scratch.db);
+        for preset in [None, Some("uk-monzo".to_owned())] {
+            let args = ImportArgs {
+                file: path.clone(),
+                account: None,
+                preset,
+                statement: None,
+                dry_run: false,
+                yes: true,
+            };
+            let error = run(&mut scratch.db, &scratch.presets, &args, &mut Vec::new())
+                .map_err(|error| format!("{error:#}"))
+                .unwrap_err();
+            assert_eq!(
+                error,
+                "Orre imports CSV, OFX and QFX files, and statement.csv isn't one it can read."
+            );
+            assert_eq!(books_snapshot(&scratch.db), before);
+        }
+    }
+}
+
+/// An OFX file with no transactions and no balance has no rows to import,
+/// as a CSV of only its header has.
+#[test]
+fn an_empty_ofx_reports_no_rows() {
+    let mut scratch = Scratch::new();
+    let mut ofx = std::fs::read(fixture("bank-sgml.ofx")).unwrap();
+    let cut = |ofx: &mut Vec<u8>, open: &[u8], close: &[u8]| {
+        let at = |tag: &[u8], ofx: &[u8]| ofx.windows(tag.len()).position(|w| w == tag);
+        let start = at(open, ofx).unwrap();
+        let end = ofx.windows(close.len()).rposition(|w| w == close).unwrap() + close.len();
+        ofx.drain(start..end);
+        assert!(at(open, ofx).is_none());
+    };
+    cut(&mut ofx, b"<STMTTRN>", b"</STMTTRN>");
+    cut(&mut ofx, b"<LEDGERBAL>", b"</LEDGERBAL>");
+    cut(&mut ofx, b"<AVAILBAL>", b"</AVAILBAL>");
+    let path = scratch.write("empty.ofx", &ofx);
+    let before = books_snapshot(&scratch.db);
+
+    let out = scratch.import_path(path, false, false).unwrap();
+
+    assert!(out.contains("Balances:  none in the file\n"), "{out}");
+    assert!(
+        out.ends_with("\nThe file has no rows to import.\n"),
+        "{out}"
+    );
+    assert!(!out.contains("already has every row"), "{out}");
+    assert_eq!(books_snapshot(&scratch.db), before);
+}
