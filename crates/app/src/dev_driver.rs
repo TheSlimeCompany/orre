@@ -3,7 +3,8 @@
 //! a local socket; `orre dev <command>` sends one line and prints the reply.
 //!
 //! Commands ([`Command`]): `describe` (the window as plain data:
-//! [`crate::shell::describe`]), `show <view>`, `press <keys>`,
+//! [`crate::shell::describe`]), `show <view>` (`show settings` opens the
+//! Settings dialog), `press <keys>`,
 //! `type <text>`, `click <element id>` and `run <label>` (click the one
 //! visible, enabled control with that accessible label, inside the open
 //! dialog when there is one).

@@ -152,14 +152,15 @@ fn title_bar_on(bounds: Bounds<Pixels>, display: Bounds<Pixels>) -> bool {
     overlap.size.width >= token_size::TITLE_BAR && overlap.size.height >= token_size::TITLE_BAR
 }
 
-/// The view to open: the saved one, or [`View::default`] when there's none,
-/// the key isn't a view this build has, or the view isn't shown in this
-/// build ([`View::is_shown`]: an unbuilt tab saved by a dev build).
+/// The view to open: the saved one if it's a place
+/// ([`View::is_restored`]), else [`View::default`]: when there's none, the
+/// key isn't a view this build has (there are no Trends, Budgets, Net
+/// worth or Reviews), or it's the Inbox or Rules, which aren't places.
 pub fn restored_view(saved: Option<&WindowState>) -> View {
     saved
         .and_then(|state| state.view.as_deref())
         .and_then(View::from_key)
-        .filter(|view| view.is_shown())
+        .filter(|view| view.is_restored())
         .unwrap_or_default()
 }
 
@@ -188,7 +189,7 @@ mod tests {
             y,
             width,
             height,
-            view: Some("transactions".into()),
+            view: Some("ledger".into()),
         }
     }
 
@@ -304,7 +305,7 @@ mod tests {
         // Out-of-range values are clamped, so a save is never refused.
         let huge = snapshot(
             WindowBounds::Windowed(bounds(-1e9, 1e9, 1e9, 0.)),
-            View::Overview,
+            View::Home,
         );
         let extent = WindowState::MAX_EXTENT;
         assert_eq!(
@@ -314,23 +315,27 @@ mod tests {
     }
 
     #[test]
-    fn the_view_is_restored_when_this_build_has_it() {
-        assert_eq!(restored_view(None), View::Overview, "a first launch");
-        assert_eq!(
+    fn the_view_is_restored_when_it_is_a_place() {
+        let restored = |key: &str| {
             restored_view(Some(&WindowState {
-                view: Some("net_worth".into()),
+                view: Some(key.into()),
                 ..saved(0, 0, 1440, 900)
-            })),
-            View::NetWorth
-        );
+            }))
+        };
+        assert_eq!(restored_view(None), View::Home, "a first launch");
+        assert_eq!(restored("accounts"), View::Accounts);
+        assert_eq!(restored("settings"), View::Home, "Settings is a dialog");
         assert_eq!(
-            restored_view(Some(&WindowState {
-                view: Some("forecast".into()),
-                ..saved(0, 0, 1440, 900)
-            })),
+            restored("forecast"),
             View::default(),
             "a view from a newer build"
         );
+        assert_eq!(
+            restored("net_worth"),
+            View::Home,
+            "a view this build dropped"
+        );
+        assert_eq!(restored("rules"), View::Home, "not a place");
     }
 
     #[test]
@@ -340,7 +345,7 @@ mod tests {
         assert_eq!(store.load(), None, "a new database has none");
         let state = snapshot(
             WindowBounds::Windowed(bounds(10., 20., 1500., 950.)),
-            View::Budgets,
+            View::Accounts,
         );
         store.save(&state);
         assert_eq!(store.load(), Some(state));

@@ -86,7 +86,9 @@ fn open<'a>(
     let (shell, cx) = cx.add_window_view(|window, cx| {
         let accounts = cx.new(|_| Accounts::fixture(crate::accounts::fixture::accounts()));
         let settings = cx.new(|cx| SettingsView::from_store(store, cx));
-        ShellView::with_settings(View::Settings, accounts, settings, window, cx)
+        let mut shell = ShellView::with_settings(View::Home, accounts, settings, window, cx);
+        shell.open_settings(None, window, cx);
+        shell
     });
     let settings = cx.update(|_, cx| shell.read(cx).settings().clone());
     redraw(cx);

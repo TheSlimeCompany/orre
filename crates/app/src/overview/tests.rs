@@ -40,7 +40,7 @@ fn open(
         crate::shell::init(cx);
     });
     let (shell, cx) = cx.add_window_view(|window, cx| {
-        let mut shell = ShellView::new(View::Overview, window, cx);
+        let mut shell = ShellView::new(View::Home, window, cx);
         let overview = cx.new(|_| overview);
         shell.install_overview(overview, window, cx);
         shell
@@ -486,7 +486,7 @@ fn the_agent_card_counts_pending_suggestions_and_review_opens_the_inbox(cx: &mut
     let (shell, cx) = cx.add_window_view(|window, cx| {
         let accounts = cx.new(|_| Accounts::fixture(accounts_fixture::accounts()));
         let inbox = cx.new(|_| Inbox::from_store(InboxStore::new(path.clone())));
-        ShellView::with_data(View::Overview, accounts, inbox, window, cx)
+        ShellView::with_data(View::Home, accounts, inbox, window, cx)
     });
     redraw(cx);
     let overview = cx.update(|_, cx| shell.read(cx).overview().clone());

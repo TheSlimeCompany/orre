@@ -1,0 +1,636 @@
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AppContext as _, Entity, Role, TestAppContext, VisualTestContext, WindowOptions};
+use orre_core::access_log::{self, NewEntry, Outcome};
+use orre_core::db::Database;
+use orre_core::mcp_client::ClientName;
+use orre_core::setting;
+use tempfile::TempDir;
+
+use super::*;
+use crate::accounts::{self, Accounts};
+use crate::settings::{Section, SettingsView};
+use crate::shell::describe::SidebarDescription;
+use crate::shell::window_state::WindowStore;
+use crate::shell::{SAVE_DELAY, ShellView, View};
+use crate::theme::tokens::v0_2::{color, size, spacing, typography};
+use crate::ui::tests::contrast;
+
+fn init(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::component::install(cx);
+        crate::shell::init(cx);
+    });
+}
+
+/// The shell on `view` in a real window with `Root`, which binds Tab, with
+/// Settings from `settings`.
+fn open(
+    cx: &mut TestAppContext,
+    view: View,
+    settings: fn(&mut gpui_kit::Context<SettingsView>) -> SettingsView,
+) -> (Entity<ShellView>, VisualTestContext) {
+    init(cx);
+    let (window, shell) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                cx.new(|cx| {
+                    let accounts = cx.new(|_| Accounts::fixture(accounts::fixture::accounts()));
+                    let settings = cx.new(settings);
+                    ShellView::with_settings(view, accounts, settings, window, cx)
+                })
+            })
+        })
+        .expect("open test window");
+    let mut cx = VisualTestContext::from_window(window, cx);
+    redraw(&mut cx);
+    (shell, cx)
+}
+
+/// The shell on Home over the database at `path`, in a real window,
+/// keeping its window state there as `orre` does.
+fn open_database(
+    cx: &mut TestAppContext,
+    path: std::path::PathBuf,
+) -> (Entity<ShellView>, VisualTestContext) {
+    init(cx);
+    let (window, shell) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                cx.new(|cx| {
+                    let store = WindowStore::new(path.clone());
+                    let mut shell = ShellView::from_database(View::Home, Ok(path), window, cx);
+                    shell.keep_window_state(store, window, cx);
+                    shell
+                })
+            })
+        })
+        .expect("open test window");
+    let mut cx = VisualTestContext::from_window(window, cx);
+    cx.run_until_parked();
+    redraw(&mut cx);
+    (shell, cx)
+}
+
+fn redraw(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+}
+
+fn press(keys: &str, cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes(keys);
+    cx.run_until_parked();
+    redraw(cx);
+}
+
+fn shows(id: &str, cx: &mut VisualTestContext) -> bool {
+    let id = gpui_kit::SharedString::from(id.to_owned());
+    cx.update(move |window, _| window.try_find(id).is_some())
+}
+
+fn focused(shell: &Entity<ShellView>, cx: &mut VisualTestContext) -> Option<Item> {
+    cx.update(|window, cx| shell.read(cx).sidebar.focused(window))
+}
+
+fn sidebar(shell: &Entity<ShellView>, cx: &mut VisualTestContext) -> SidebarDescription {
+    cx.update(|window, cx| shell.read(cx).describe(window, cx).sidebar)
+}
+
+fn view(shell: &Entity<ShellView>, cx: &mut VisualTestContext) -> View {
+    cx.update(|_, cx| shell.read(cx).view())
+}
+
+fn settings_open(shell: &Entity<ShellView>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|_, cx| shell.read(cx).settings_open())
+}
+
+/// Puts keyboard focus on `item`, as Tab or ↓ would.
+fn focus(item: Item, shell: &Entity<ShellView>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        let handle = shell.read(cx).sidebar.handle(item).clone();
+        handle.focus(window, cx);
+    });
+    redraw(cx);
+}
+
+/// Whether focus is in the dialog: on something, but not on a sidebar item
+/// or the shell itself.
+fn focus_in_the_dialog(shell: &Entity<ShellView>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| {
+        let shell = shell.read(cx);
+        shell.sidebar.focused(window).is_none()
+            && window
+                .focused(cx)
+                .is_some_and(|focused| focused != shell.focus)
+    })
+}
+
+#[test]
+fn the_brand_is_the_accent_mark_and_the_capitalised_wordmark() {
+    // SLI-108, moved here from the title bar: the mark isn't the logo's
+    // orange, and the wordmark reads "ORRE" in its own type.
+    assert_eq!(BRAND.mark, color::ACCENT);
+    assert_ne!(BRAND.mark, gpui_kit::rgb(0xFF6B1A), "not the logo's orange");
+    assert_eq!(BRAND.wordmark, "ORRE");
+    assert_eq!(WORDMARK, typography::WORDMARK);
+}
+
+#[test]
+fn the_places_are_the_views_that_are_places() {
+    assert_eq!(Place::ALL.map(Place::view), View::PLACES);
+    for place in Place::ALL {
+        assert!(place.view().is_place(), "{place:?}");
+        assert_eq!(place.label(), place.view().label());
+    }
+    assert_eq!(
+        Place::ALL.map(Place::element_id),
+        ["nav-home", "nav-ledger", "nav-accounts"]
+    );
+    assert_eq!(
+        Place::ALL.map(Place::glyph),
+        [Glyph::Home, Glyph::Ledger, Glyph::Account]
+    );
+    assert_eq!(Place::ALL.map(Place::index), [0, 1, 2]);
+    assert_eq!(SETTINGS_ID, "nav-settings");
+}
+
+#[test]
+fn the_sidebar_is_drawn_with_the_layout_tokens() {
+    assert_eq!(size::SIDEBAR, gpui_kit::px(224.));
+    assert_eq!(BLOCK_PADDING, spacing::S4);
+    assert_eq!(INLINE_PADDING, spacing::S3);
+    assert_eq!(GROUP_GAP, spacing::S6);
+}
+
+#[gpui_kit::test]
+fn the_sidebar_has_the_wordmark_places_foot_and_storage_line(cx: &mut TestAppContext) {
+    let (shell, mut cx) = open(cx, View::Ledger, SettingsView::fixture);
+    let cx = &mut cx;
+    for id in [
+        WORDMARK_ID,
+        "nav-home",
+        "nav-ledger",
+        "nav-accounts",
+        IMPORT_ID,
+        SETTINGS_ID,
+        STORAGE_ID,
+    ] {
+        assert!(shows(id, cx), "{id}");
+    }
+    assert!(!shows(AI_OFF_ID, cx), "AI access is on");
+    assert_eq!(
+        sidebar(&shell, cx),
+        SidebarDescription {
+            places: vec![("Home", false), ("Ledger", true), ("Accounts", false)],
+            foot: vec![("Import a file", false), ("Settings", false)],
+            ai_access_off: None,
+            storage: "Stored on this computer",
+        }
+    );
+    // Top to bottom.
+    let top = |id: &str, cx: &mut VisualTestContext| {
+        let id = gpui_kit::SharedString::from(id.to_owned());
+        cx.update(move |window, _| window.find(id).bounds().origin.y)
+    };
+    let order = [
+        WORDMARK_ID,
+        "nav-home",
+        "nav-ledger",
+        "nav-accounts",
+        IMPORT_ID,
+        SETTINGS_ID,
+        STORAGE_ID,
+    ];
+    let tops: Vec<_> = order.iter().map(|id| top(id, cx)).collect();
+    assert!(tops.is_sorted(), "{tops:?}");
+    // The sidebar is 224 wide, at the window's left edge.
+    let bounds = cx.update(|window, _| window.find(SIDEBAR_ID).bounds());
+    assert_eq!(bounds.size.width, size::SIDEBAR);
+    assert_eq!(bounds.origin.x, gpui_kit::px(0.));
+}
+
+/// Places are links (they go somewhere, and the current one is selected);
+/// the foot's items are buttons (they act: a dialog, Settings).
+#[gpui_kit::test]
+fn the_nav_items_have_a_role_and_their_label_as_name(cx: &mut TestAppContext) {
+    let (_shell, mut cx) = open(cx, View::Home, SettingsView::fixture);
+    let cx = &mut cx;
+    let read = |id: &'static str, cx: &mut VisualTestContext| {
+        cx.update(move |window, _| {
+            let item = window.find(id);
+            (
+                item.role(),
+                item.label().map(str::to_owned),
+                item.selected(),
+            )
+        })
+    };
+    assert_eq!(
+        read("nav-home", cx),
+        (Some(Role::Link), Some("Home".into()), Some(true))
+    );
+    assert_eq!(
+        read("nav-ledger", cx),
+        (Some(Role::Link), Some("Ledger".into()), Some(false))
+    );
+    assert_eq!(
+        read("nav-accounts", cx),
+        (Some(Role::Link), Some("Accounts".into()), Some(false))
+    );
+    assert_eq!(read(IMPORT_ID, cx).0, Some(Role::Button));
+    assert_eq!(read(IMPORT_ID, cx).1.as_deref(), Some("Import a file"));
+    assert_eq!(read("nav-settings", cx).0, Some(Role::Button));
+    assert_eq!(read("nav-settings", cx).1.as_deref(), Some("Settings"));
+    let nav = cx.update(|window, _| window.find(SIDEBAR_ID).role());
+    assert_eq!(nav, Some(Role::Navigation));
+}
+
+#[gpui_kit::test]
+fn up_and_down_move_focus_through_the_sidebar(cx: &mut TestAppContext) {
+    let (shell, mut cx) = open(cx, View::Ledger, SettingsView::fixture);
+    let cx = &mut cx;
+    assert_eq!(focused(&shell, cx), None);
+    press("tab", cx);
+    assert_eq!(
+        focused(&shell, cx),
+        Some(Item::Place(Place::Home)),
+        "Tab reaches the nav"
+    );
+    let mut seen = Vec::new();
+    for _ in 0..5 {
+        press("down", cx);
+        seen.push(focused(&shell, cx));
+    }
+    assert_eq!(
+        seen,
+        [
+            Some(Item::Place(Place::Ledger)),
+            Some(Item::Place(Place::Accounts)),
+            Some(Item::Import),
+            Some(Item::Settings),
+            Some(Item::Settings),
+        ],
+        "↓ stops at the last item while AI access is on"
+    );
+    press("up up", cx);
+    assert_eq!(focused(&shell, cx), Some(Item::Place(Place::Accounts)));
+    assert_eq!(view(&shell, cx), View::Ledger, "moving doesn't open");
+    let described = cx.update(|window, cx| shell.read(cx).describe(window, cx).focus);
+    assert_eq!(described.as_deref(), Some("Accounts"));
+}
+
+#[gpui_kit::test]
+fn enter_opens_the_focused_place(cx: &mut TestAppContext) {
+    let (shell, mut cx) = open(cx, View::Home, SettingsView::fixture);
+    let cx = &mut cx;
+    press("tab down enter", cx);
+    assert_eq!(view(&shell, cx), View::Ledger);
+    assert_eq!(
+        focused(&shell, cx),
+        Some(Item::Place(Place::Ledger)),
+        "focus stays on the item"
+    );
+    press("down enter", cx);
+    assert_eq!(view(&shell, cx), View::Accounts);
+    // ↵ on Settings opens its dialog over the view, with focus in it.
+    press("down down enter", cx);
+    assert!(settings_open(&shell, cx));
+    assert_eq!(view(&shell, cx), View::Accounts, "the view stays under it");
+    assert!(focus_in_the_dialog(&shell, cx));
+    press("escape", cx);
+    assert!(!settings_open(&shell, cx));
+    // ↵ on "Import a file" opens Import.
+    focus(Item::Import, &shell, cx);
+    press("enter", cx);
+    assert!(
+        cx.update(|_, cx| shell.read(cx).dialog().is_some()),
+        "Import a file"
+    );
+    assert_eq!(view(&shell, cx), View::Accounts);
+}
+
+/// The foot's Settings item opens Settings as a dialog over the open view,
+/// and focus goes into it, not back onto the item; Done closes it.
+#[gpui_kit::test]
+fn the_settings_row_opens_the_dialog_over_the_view(cx: &mut TestAppContext) {
+    let (shell, mut cx) = open(cx, View::Ledger, SettingsView::fixture);
+    let cx = &mut cx;
+    cx.update(|window, cx| window.click(SETTINGS_ID, cx));
+    redraw(cx);
+    assert!(settings_open(&shell, cx));
+    assert_eq!(view(&shell, cx), View::Ledger, "the view stays under it");
+    assert!(focus_in_the_dialog(&shell, cx), "not on {SETTINGS_ID}");
+    cx.update(|window, cx| window.click("settings-done", cx));
+    redraw(cx);
+    assert!(!settings_open(&shell, cx));
+    assert_eq!(view(&shell, cx), View::Ledger);
+}
+
+/// ↵ on a focused item runs it once, with the shell's keys (and every
+/// button's, which `shell::init` binds) in place: a place opens with no
+/// dialog, and the AI row opens Settings on MCP over the view.
+#[gpui_kit::test]
+fn enter_on_a_focused_nav_item_and_the_ai_row_activates_them_once(cx: &mut TestAppContext) {
+    let (shell, mut cx) = open(cx, View::Home, SettingsView::fixture_off);
+    let cx = &mut cx;
+    press("tab down", cx);
+    assert_eq!(focused(&shell, cx), Some(Item::Place(Place::Ledger)));
+    press("enter", cx);
+    assert_eq!(view(&shell, cx), View::Ledger);
+    assert!(cx.update(|_, cx| shell.read(cx).dialog().is_none()));
+    assert!(!settings_open(&shell, cx));
+
+    focus(Item::AiAccessOff, &shell, cx);
+    assert_eq!(focused(&shell, cx), Some(Item::AiAccessOff));
+    press("enter", cx);
+    assert_eq!(
+        on_clients(&shell, cx),
+        (true, View::Ledger, Section::Clients)
+    );
+    assert!(focus_in_the_dialog(&shell, cx));
+    let shown = cx.update(|window, cx| shell.read(cx).describe(window, cx));
+    assert_eq!(shown.view, "Settings");
+    assert_eq!(shown.dialog, None, "Settings alone, nothing over it");
+}
+
+// AI access off (SLI-175) --------------------------------------------------------
+
+#[gpui_kit::test]
+fn the_ai_access_row_shows_only_while_access_is_off(cx: &mut TestAppContext) {
+    let (shell, mut cx) = open(cx, View::Home, SettingsView::fixture_off);
+    let cx = &mut cx;
+    assert!(shows(AI_OFF_ID, cx));
+    assert_eq!(sidebar(&shell, cx).ai_access_off, Some(AI_OFF_NAME));
+    let label = cx.update(|window, _| window.find(AI_OFF_ID).label().map(str::to_owned));
+    assert_eq!(label.as_deref(), Some(AI_OFF_NAME));
+    // Between Settings and the storage line.
+    let top = |id: &'static str, cx: &mut VisualTestContext| {
+        cx.update(move |window, _| window.find(id).bounds().origin.y)
+    };
+    assert!(top("nav-settings", cx) < top(AI_OFF_ID, cx));
+    assert!(top(AI_OFF_ID, cx) < top(STORAGE_ID, cx));
+    let height = cx.update(|window, _| window.find(AI_OFF_ID).bounds().size.height);
+    assert_eq!(height, spacing::S6, "a 24px row");
+}
+
+#[gpui_kit::test]
+fn the_ai_access_row_is_absent_while_access_is_on(cx: &mut TestAppContext) {
+    let (shell, mut cx) = open(cx, View::Home, SettingsView::fixture);
+    let cx = &mut cx;
+    assert!(!shows(AI_OFF_ID, cx));
+    assert_eq!(sidebar(&shell, cx).ai_access_off, None);
+}
+
+#[gpui_kit::test]
+fn its_accessible_name(cx: &mut TestAppContext) {
+    assert_eq!(AI_OFF_NAME, "AI access is off. Open Settings, MCP");
+    assert_eq!(AI_OFF_LABEL, "AI access is off");
+    let (_shell, mut cx) = open(cx, View::Home, SettingsView::fixture_off);
+    let cx = &mut cx;
+    let (role, name) = cx.update(|window, _| {
+        let row = window.find(AI_OFF_ID);
+        (row.role(), row.label().map(str::to_owned))
+    });
+    assert_eq!(role, Some(Role::Button));
+    assert_eq!(
+        name.as_deref(),
+        Some("AI access is off. Open Settings, MCP")
+    );
+}
+
+#[gpui_kit::test]
+fn it_comes_after_settings_in_tab_order(cx: &mut TestAppContext) {
+    let (shell, mut cx) = open(cx, View::Home, SettingsView::fixture_off);
+    let cx = &mut cx;
+    press("tab tab tab tab tab", cx);
+    assert_eq!(focused(&shell, cx), Some(Item::Settings));
+    press("tab", cx);
+    assert_eq!(focused(&shell, cx), Some(Item::AiAccessOff), "Tab");
+    press("up", cx);
+    assert_eq!(focused(&shell, cx), Some(Item::Settings));
+    press("down", cx);
+    assert_eq!(focused(&shell, cx), Some(Item::AiAccessOff), "↓");
+    press("down", cx);
+    assert_eq!(
+        focused(&shell, cx),
+        Some(Item::AiAccessOff),
+        "the last item"
+    );
+}
+
+/// Every row of the `setting` table, as stored.
+fn setting_rows(path: &std::path::Path) -> Vec<(String, Vec<u8>)> {
+    let connection = rusqlite::Connection::open(path).unwrap();
+    let mut statement = connection
+        .prepare("SELECT key, CAST(value AS BLOB) FROM setting ORDER BY key")
+        .unwrap();
+    statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+/// The kill switch's row, as stored.
+fn switch_row(rows: &[(String, Vec<u8>)]) -> Option<Vec<u8>> {
+    rows.iter()
+        .find(|(key, _)| key == setting::MCP_ENABLED)
+        .map(|(_, value)| value.clone())
+}
+
+/// The rows but `app.window`, the one that may change: the shell saves the
+/// window's view and size [`SAVE_DELAY`] after any navigation.
+fn without_window(rows: &[(String, Vec<u8>)]) -> Vec<(String, Vec<u8>)> {
+    rows.iter()
+        .filter(|(key, _)| key != setting::WINDOW_STATE)
+        .cloned()
+        .collect()
+}
+
+/// Every call in `mcp_access_log`: client, tool and outcome, in order.
+fn logged_calls(path: &std::path::Path) -> Vec<(String, String, String)> {
+    let connection = rusqlite::Connection::open(path).unwrap();
+    let mut statement = connection
+        .prepare("SELECT client, tool, outcome FROM mcp_access_log ORDER BY id")
+        .unwrap();
+    statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+/// A scratch database with AI access off.
+fn switched_off() -> (TempDir, std::path::PathBuf) {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("orre.db");
+    let mut db = Database::open(&path).unwrap();
+    setting::set_mcp_enabled(&mut db, false).unwrap();
+    (dir, path)
+}
+
+/// Whether Settings is open, the view under it, and Settings' section.
+fn on_clients(shell: &Entity<ShellView>, cx: &mut VisualTestContext) -> (bool, View, Section) {
+    cx.update(|_, cx| {
+        let shell = shell.read(cx);
+        (
+            shell.settings_open(),
+            shell.view(),
+            shell.settings().read(cx).section(),
+        )
+    })
+}
+
+/// Opening Settings writes: it reloads the clients, which flushes refused
+/// calls into the access log. The view under it doesn't change, so the
+/// window state never names Settings. Nothing changes the switch, and
+/// nothing else is written.
+#[gpui_kit::test]
+fn clicking_or_entering_it_opens_settings_on_mcp_and_never_changes_the_switch(
+    cx: &mut TestAppContext,
+) {
+    let (_dir, path) = switched_off();
+    let before = setting_rows(&path);
+    assert!(switch_row(&before).is_some(), "the switch is stored");
+    let calls = logged_calls(&path);
+    let (shell, mut cx) = open_database(cx, path.clone());
+    let cx = &mut cx;
+    let unchanged = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(SAVE_DELAY);
+        cx.run_until_parked();
+        assert!(
+            !setting::mcp_enabled(&Database::open(&path).unwrap().reader().unwrap()).unwrap(),
+            "the kill switch is still off"
+        );
+        let after = setting_rows(&path);
+        assert_eq!(
+            switch_row(&after),
+            switch_row(&before),
+            "the switch's row, byte for byte"
+        );
+        assert_eq!(
+            without_window(&after),
+            without_window(&before),
+            "no other setting changed"
+        );
+        assert_eq!(
+            logged_calls(&path),
+            calls,
+            "no call was pending, so none is logged"
+        );
+    };
+    assert!(shows(AI_OFF_ID, cx), "read from the database");
+
+    cx.update(|window, cx| window.click(AI_OFF_ID, cx));
+    cx.run_until_parked();
+    assert_eq!(on_clients(&shell, cx), (true, View::Home, Section::Clients));
+    unchanged(cx);
+    let window_states: Vec<_> = setting_rows(&path)
+        .into_iter()
+        .filter(|(key, _)| key == setting::WINDOW_STATE)
+        .collect();
+    assert!(
+        window_states
+            .iter()
+            .all(|(_, value)| !String::from_utf8_lossy(value).contains("settings")),
+        "a window never saves Settings as its view"
+    );
+
+    // Closed with Done, Settings left on another section; then ↵ on the row.
+    cx.update(|window, cx| window.click("settings-done", cx));
+    redraw(cx);
+    assert!(!settings_open(&shell, cx));
+    cx.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell
+                .settings()
+                .update(cx, |settings, cx| settings.show(Section::Backups, cx));
+        })
+    });
+    redraw(cx);
+    press("tab tab tab tab tab tab", cx);
+    assert_eq!(focused(&shell, cx), Some(Item::AiAccessOff));
+    press("enter", cx);
+    assert_eq!(on_clients(&shell, cx), (true, View::Home, Section::Clients));
+    unchanged(cx);
+    // Asked again while Settings is open (the scrim covers the row, so
+    // through the shell): back on Clients, still off.
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell
+                .settings()
+                .update(cx, |settings, cx| settings.show(Section::Backups, cx));
+            shell.show_ai_clients(window, cx);
+        })
+    });
+    redraw(cx);
+    assert_eq!(on_clients(&shell, cx), (true, View::Home, Section::Clients));
+    unchanged(cx);
+}
+
+/// A call refused while the database couldn't be opened waits in the
+/// pending file; opening Settings from the row moves exactly it into the
+/// access log, and the switch stays off.
+#[gpui_kit::test]
+fn opening_settings_from_it_logs_a_pending_call_and_leaves_the_switch_off(cx: &mut TestAppContext) {
+    let (_dir, path) = switched_off();
+    let (shell, mut cx) = open_database(cx, path.clone());
+    let cx = &mut cx;
+    let switch = switch_row(&setting_rows(&path));
+    assert!(logged_calls(&path).is_empty(), "nothing logged yet");
+    access_log::pending::record(
+        &path,
+        &NewEntry {
+            client: ClientName::new("codex").unwrap(),
+            tool: "monthly_summary".to_owned(),
+            access_level: None,
+            outcome: Outcome::RefusedUnavailable,
+            purpose: None,
+            args_redacted_json: "{}".to_owned(),
+            row_count: 0,
+            result_hash: None,
+            withheld_count: 0,
+        },
+    )
+    .unwrap();
+
+    cx.update(|window, cx| window.click(AI_OFF_ID, cx));
+    cx.executor().advance_clock(SAVE_DELAY);
+    cx.run_until_parked();
+    assert_eq!(on_clients(&shell, cx), (true, View::Home, Section::Clients));
+    assert_eq!(
+        logged_calls(&path),
+        [(
+            "codex".to_owned(),
+            "monthly_summary".to_owned(),
+            "refused_unavailable".to_owned()
+        )],
+        "the flush logged exactly the pending call"
+    );
+    assert!(!setting::mcp_enabled(&Database::open(&path).unwrap().reader().unwrap()).unwrap());
+    assert_eq!(
+        switch_row(&setting_rows(&path)),
+        switch,
+        "nothing wrote the switch"
+    );
+}
+
+#[test]
+fn the_sidebar_reads_on_its_ground() {
+    // Nav labels (text) and icons on the sidebar and on the hover fill.
+    for ground in [color::SIDEBAR, color::SURFACE] {
+        for (label, icon) in [(color::INK_2, color::MUTED), (color::INK, color::INK)] {
+            if ground == color::SIDEBAR || label == color::INK {
+                assert!(
+                    contrast(label, ground) >= 4.5,
+                    "label {label:?} on {ground:?}"
+                );
+                assert!(contrast(icon, ground) >= 3., "icon {icon:?} on {ground:?}");
+            }
+        }
+    }
+    // The storage line is text the user reads; its icon is faint too.
+    assert!(contrast(STORAGE_COLOR, color::SIDEBAR) >= 4.5);
+    // The mark beside the wordmark is a non-text graphic.
+    assert!(contrast(BRAND.mark, color::SIDEBAR) >= 3.);
+    assert!(contrast(color::INK, color::SIDEBAR) >= 4.5, "the wordmark");
+}

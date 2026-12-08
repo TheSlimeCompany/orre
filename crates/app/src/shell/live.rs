@@ -578,7 +578,7 @@ impl Shown {
 fn view_of(channel: Channel) -> View {
     match channel {
         Channel::Inbox => View::Inbox,
-        Channel::Transactions => View::Transactions,
+        Channel::Transactions => View::Ledger,
     }
 }
 
@@ -660,7 +660,7 @@ impl ShellView {
         }
         let channel = match self.view {
             View::Inbox => Channel::Inbox,
-            View::Transactions => Channel::Transactions,
+            View::Ledger => Channel::Transactions,
             _ => return,
         };
         let now = self.instant();

@@ -587,9 +587,7 @@ fn the_flagged_dot_opens_the_accounts_failing_check(cx: &mut TestAppContext) {
     let scratch = Scratch::new(false);
     let joint = scratch.seeded.joint;
     let (shell, checks, cx) = open(cx, &scratch);
-    cx.update(|window, cx| {
-        shell.update(cx, |shell, cx| shell.show(View::Transactions, window, cx))
-    });
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.show(View::Ledger, window, cx)));
     let accounts = cx.update(|_, cx| shell.read(cx).accounts().clone());
     cx.update(|_, cx| accounts.update(cx, |accounts, cx| accounts.request_checks(joint, cx)));
     redraw(cx);
@@ -615,9 +613,7 @@ fn the_status_bar_counts_failing_checks(cx: &mut TestAppContext) {
     let scratch = Scratch::new(false);
     let (shell, checks, cx) = open(cx, &scratch);
     assert!(shows("status-balance-checks", cx));
-    cx.update(|window, cx| {
-        shell.update(cx, |shell, cx| shell.show(View::Transactions, window, cx))
-    });
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.show(View::Ledger, window, cx)));
     redraw(cx);
     click("status-balance-checks", cx);
     assert_eq!(describe(&shell, &checks, cx).title, "Balance checks");

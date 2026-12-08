@@ -646,11 +646,12 @@ fn while_restoring_nothing_closes_it_and_settings_cannot_open(cx: &mut TestAppCo
     );
     assert!(restoring(cx), "close_dialog is ignored");
 
-    // Settings can't open over it, by ⌘, or the title bar's button.
+    // Settings can't open over it: not by ⌘, or the sidebar's item, nor
+    // on a section, as the AI row asks.
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             shell.open_settings(Some(super::super::Section::Clients), window, cx);
-            shell.toggle_settings(window, cx);
+            shell.open_settings(None, window, cx);
         })
     });
     assert!(restoring(cx), "Settings stays closed");

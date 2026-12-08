@@ -178,6 +178,15 @@ pub enum Glyph {
     /// The empty Owed to you queue's icon: [`Glyph::Owed`] scaled to 16px,
     /// its 1px stroke scaled with it (Paper `GCN-0`). 16px.
     OwedLarge,
+    /// Home, the first place in the sidebar: a house. 16px,
+    /// stroke 1.5.
+    Home,
+    /// The Ledger, the second place: lines of a register. 16px,
+    /// stroke 1.5.
+    Ledger,
+    /// The sidebar's storage line: a drive. 16px, stroke 1.5;
+    /// the sidebar draws it at 13px.
+    Drive,
 }
 
 impl Glyph {
@@ -245,7 +254,10 @@ impl Glyph {
             | Self::DuplicateLarge
             | Self::BalanceLarge
             | Self::ArrowLarge
-            | Self::OwedLarge => size::ICON_LG,
+            | Self::OwedLarge
+            | Self::Home
+            | Self::Ledger
+            | Self::Drive => size::ICON_LG,
         }
     }
 
@@ -512,6 +524,18 @@ impl Glyph {
                 r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round">"#,
                 r#"<rect x="3" y="6.25" width="8" height="5.25" rx="1.25"/><path d="M4.75 6.25V4.75C4.75 3.5 5.75 2.5 7 2.5C8.25 2.5 9.25 3.5 9.25 4.75V6.25"/></svg>"#
             ),
+            Self::Home => concat!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">"#,
+                r#"<path d="M2.5 7L8 2.5L13.5 7V13.25A0.75 0.75 0 0 1 12.75 14H3.25A0.75 0.75 0 0 1 2.5 13.25Z"/><path d="M6.25 14V10H9.75V14"/></svg>"#
+            ),
+            Self::Ledger => concat!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">"#,
+                r#"<path d="M5.5 4H13.5M5.5 8H13.5M5.5 12H13.5M2.5 4H2.75M2.5 8H2.75M2.5 12H2.75"/></svg>"#
+            ),
+            Self::Drive => concat!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">"#,
+                r#"<rect x="2" y="9" width="12" height="4.5" rx="1"/><path d="M2 10L4 3.5H12L14 10M11 11.25H11.25"/></svg>"#
+            ),
         }
     }
 
@@ -539,7 +563,7 @@ mod tests {
 
     use super::*;
 
-    const ALL: [Glyph; 63] = [
+    const ALL: [Glyph; 66] = [
         Glyph::Account,
         Glyph::Pot,
         Glyph::Plus,
@@ -603,6 +627,9 @@ mod tests {
         Glyph::Forward,
         Glyph::Owed,
         Glyph::OwedLarge,
+        Glyph::Home,
+        Glyph::Ledger,
+        Glyph::Drive,
     ];
 
     /// The `viewBox` side in the markup, which `size` must match so strokes
