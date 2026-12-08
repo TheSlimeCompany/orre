@@ -17,9 +17,9 @@
 //! Styling (tones, mono runs, icons) is left out, but for a call's kind
 //! icon; runs are joined into one string.
 //!
-//! What it leaves out: the lanes' headings, "What each level shares" (fixed
-//! text), the inspector's fixed explanatory captions, an open select's
-//! menu, and the pointer's hover.
+//! What it leaves out: the lanes' headings, the MCP note's "Never shared at
+//! any level" (fixed text), the inspector's fixed explanatory captions, an
+//! open select's or row's menu, and the pointer's hover.
 //!
 //! [`ClientName`]: orre_core::mcp_client::ClientName
 
@@ -33,6 +33,7 @@ use super::enable::EnableDialog;
 use super::export::ExportDialog;
 use super::remove::RemoveDialog;
 use super::restore::RestoreDialog;
+use super::setup::SetupDialog;
 use super::table::{self, NoticeText, Run, count, file_size};
 use super::tabs::Tab;
 use super::{Section as Screen, SettingsView, backups, clients, log, month_start};
@@ -87,24 +88,32 @@ pub struct MonthStartDescription {
 /// AI clients.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClientsDescription {
-    /// The kill switch.
+    /// The kill switch, in the footer.
     pub ai_access: bool,
-    /// The banner while AI access is off: its title, and Turn on.
-    pub off_banner: Option<(&'static str, Action)>,
+    /// The footer lane's line: which clients can read Orre.
+    pub footer_line: String,
+    /// "Add a client…", in the toolbar.
+    pub add_client: Action,
+    /// The banner's title while AI access is off.
+    pub off_banner: Option<&'static str>,
+    /// The banner's body while AI access is off: the calls refused today.
+    pub off_body: Option<String>,
     pub clients: Vec<ClientDescription>,
     /// What the Clients group says with none.
     pub empty: Option<String>,
     pub requests: Vec<RequestDescription>,
+    /// The where-reads-go note and its "Add Pi with a local model…".
+    pub note: (&'static str, Action),
 }
 
 /// An enabled (or turned-off) client's row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClientDescription {
     pub name: String,
-    pub level: &'static str,
-    pub last_connected: String,
-    pub calls: String,
-    /// Its ON toggle.
+    /// "Rows with names · standard": a select while it's on.
+    pub level: String,
+    pub last_call: String,
+    /// Its switch.
     pub on: bool,
     pub selected: bool,
 }
@@ -215,20 +224,21 @@ impl SettingsView {
         let today = self.clock.today;
         Body::Clients(ClientsDescription {
             ai_access: self.ai.on,
-            off_banner: (!self.ai.on)
-                .then(|| (clients::OFF_TITLE, Action::button("Turn on", true))),
+            footer_line: clients::kill_switch_line(self.ai.on, &self.ai.clients),
+            add_client: Action::button(clients::ADD_CLIENT, true),
+            off_banner: (!self.ai.on).then_some(clients::OFF_TITLE),
+            off_body: (!self.ai.on).then(|| clients::off_body(self.ai.refused_today)),
             clients: self
                 .ai
                 .clients
                 .iter()
                 .map(|client| ClientDescription {
                     name: client.name.to_string(),
-                    level: clients::level_label(client.level),
-                    last_connected: client.last_seen.map_or_else(
+                    level: clients::level_cell(client.level),
+                    last_call: client.last_seen.map_or_else(
                         || clients::NEVER.to_owned(),
                         |time| clients::when(time, today),
                     ),
-                    calls: count(client.week.calls),
                     on: client.enabled,
                     selected: self.selected_client.as_ref() == Some(&client.name),
                 })
@@ -253,28 +263,10 @@ impl SettingsView {
                     ],
                 })
                 .collect(),
-        })
-    }
-
-    fn describe_client(&self) -> Option<Inspector> {
-        let client = self
-            .selected_client
-            .as_ref()
-            .and_then(|name| self.ai.client(name))?;
-        let access = Section::titled("Access").row("Level", clients::level_label(client.level));
-        let connect = Section::titled("Connect")
-            .row("", clients::command(&client.name))
-            .action(Action::button("Copy the command", true));
-        let week = rows_section(Some("Last 7 days"), clients::week_rows(client))
-            .action(Action::button("Open access log", true));
-        let remove = Section::default().action(Action::button("Remove client…", true));
-        Some(Inspector {
-            header: Header {
-                title: client.name.to_string(),
-                figure: Some(count(client.week.calls)),
-                caption: Some(joined(&clients::client_caption(client))),
-            },
-            sections: vec![access, connect, week, remove],
+            note: (
+                clients::WHERE_READS_GO,
+                Action::button(clients::ADD_PI, true),
+            ),
         })
     }
 
@@ -501,7 +493,7 @@ impl SettingsView {
                 clients::CAPTION,
                 &self.ai_error,
                 self.describe_clients(),
-                self.describe_client(),
+                None,
                 !self.ai.clients.is_empty(),
             ),
             Screen::Log => (
@@ -572,6 +564,10 @@ impl SettingsDescription {
             let dialog = dialog.clone();
             let dialog = match dialog.downcast::<EnableDialog>() {
                 Ok(enable) => return Some(enable.read(cx).describe()),
+                Err(dialog) => dialog,
+            };
+            let dialog = match dialog.downcast::<SetupDialog>() {
+                Ok(setup) => return Some(setup.read(cx).describe(cx)),
                 Err(dialog) => dialog,
             };
             let dialog = match dialog.downcast::<RemoveDialog>() {

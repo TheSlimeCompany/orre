@@ -1,40 +1,45 @@
-//! Settings · AI clients (ROADMAP M3.15; `docs/DESIGN.md` → "Settings" →
-//! **AI clients**; Paper `AQ2-0`, the off state `GR9-0`).
+//! Settings · MCP (ROADMAP M3.15; `docs/DESIGN.md` → "Settings: a dialog",
+//! SLI-147, SLI-157; v0.1's Paper `AQ2-0`, the off state `GR9-0`).
 //!
-//! The toolbar's kill switch turns AI access off for every client. Below:
-//! the clients the user enabled (level, last call, calls in 7 days, an ON
-//! toggle that keeps the level), the clients that asked to connect (Ignore,
-//! Enable…), and what each level shares. The inspector shows the selected
-//! client: its level (a select while it's on), the command that connects
-//! it, what it did in 7 days, and Remove client….
+//! The page: Add a client…, the clients the user enabled (level in words
+//! with its select, last call, a switch that keeps the level, and a … menu:
+//! Show setup…, Open its log, Remove client…), the clients that asked to
+//! connect (Ignore, Enable…), and the where-reads-go note with the way to
+//! add Pi with a local model. The kill switch is Settings' footer element
+//! on MCP (`SettingsView::footer_switch`), and the footer's lane says which
+//! clients can call ([`kill_switch_line`]).
+//!
+//! The local-model path is a recipe, not a kind of client: the chips in
+//! Add a client ([`super::enable`], [`CHIPS`]) only fill in a name; nothing
+//! about where a model runs is stored or shown.
 //!
 //! Composed for M3.15 (decided with the user; not drawn):
-//! - clients have no display name: the `--client` name, in Geist Mono, is
-//!   the name everywhere;
-//! - nothing records whether a client is connected right now, so LAST
-//!   CONNECTED is always the last call's time and there's no status dot;
+//! - clients have no display name: the `--client` name is the name
+//!   everywhere;
+//! - nothing records whether a client is connected right now, so Last call
+//!   is always the last call's time and there's no status dot;
 //! - with no clients, the Clients group says how one gets here; a read
 //!   that failed says why in `danger`;
-//! - a client turned off shows its kept level read-only in the inspector,
-//!   with a caption to turn it on to change it;
-//! - while AI access is off the clients stay usable, faded as drawn.
+//! - a client turned off shows its kept level as text, not a select: turn
+//!   it on to change it;
+//! - while AI access is off the clients stay usable at full contrast:
+//!   the off banner and the footer line are the only signal (SLI-179).
 
 use chrono::NaiveDateTime;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, ClipboardItem, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
-use orre_core::access_log::Outcome;
 use orre_core::mcp_client::{AccessLevel, ClientName};
 
-use crate::theme::tokens::{color, opacity, radius, size, spacing, typography, weight};
-use crate::ui::button::{Button, ButtonVariant, IconButton, IconButtonSize};
-use crate::ui::field::{FieldRow, LockedValue, SelectField};
+use crate::theme::tokens::{color, radius, size, spacing, typography, v0_2};
+use crate::ui::button::{Button, ButtonVariant};
+use crate::ui::field::SelectField;
 use crate::ui::icon::Glyph;
 use crate::ui::list::{ListKeysExt as _, Move};
-use crate::ui::menu::{MenuGroup, MenuOption, Select};
+use crate::ui::menu::{self, MenuGroup, MenuList, MenuOption, Select, SelectState};
 use crate::ui::muted_for;
 use crate::ui::text::TextRoleExt as _;
 use crate::ui::toggle::Toggle;
@@ -42,8 +47,8 @@ use crate::ui::toggle::Toggle;
 use super::SettingsView;
 use super::data::{ClientRow, RequestRow};
 use super::table::{
-    self, LEAD, caption, cell, column_label, count, group, group_title, mono, on_lane, plain,
-    plural, rich, row, section, selectable_row, toolbar, value_row,
+    self, LEAD, caption, cell, column_label, count, group, group_title, mono, on_lane, plain, rich,
+    row, selectable_row, toolbar,
 };
 
 /// What a level is called.
@@ -63,6 +68,39 @@ pub fn level_hint(level: AccessLevel) -> &'static str {
         AccessLevel::Pseudonymous => "merchant tokens, not anonymous",
         AccessLevel::Standard => "merchant names",
     }
+}
+
+/// A level in words, before its id ("Totals only · aggregate", `DESIGN.md`
+/// → "Settings": levels read as words first, id second).
+pub fn level_words(level: AccessLevel) -> &'static str {
+    match level {
+        AccessLevel::Aggregate => "Totals only",
+        AccessLevel::Pseudonymous => "Rows without names",
+        AccessLevel::Standard => "Rows with names",
+    }
+}
+
+/// The Level lane: 280, 0.2's `container-field`. The closed select draws
+/// its value between 10px and 6px + an 8px chevron + 8px of padding
+/// ([`SelectField`]), so 280 − 32 = 248 is left for the value; "Rows
+/// without names · pseudonymous" needs more than 240 − 32 = 208, so 0.2's
+/// `container-field-short` clips it.
+const LEVEL_LANE: Pixels = v0_2::size::FIELD;
+
+/// The Level menu's width: the lane and 0.2's `spacing-12`, 280 + 48 =
+/// 328, opening from the lane's left edge over Last call. An option draws
+/// 70 around its label (the menu's 1px border and 4px padding each side,
+/// the option's 8px padding each side, the 16px icon slot, two 8px gaps
+/// and the 12px tick slot: 2 + 8 + 16 + 16 + 16 + 12), which leaves 258
+/// for a label, 10 more than the closed select's 248, so any label the
+/// select shows whole shows whole in the menu, its tick beside it.
+fn level_menu_width() -> Pixels {
+    LEVEL_LANE + v0_2::spacing::S12
+}
+
+/// A client's level in its row: words, then the id.
+pub fn level_cell(level: AccessLevel) -> String {
+    format!("{} · {}", level_words(level), level.as_str())
 }
 
 /// What a level lets a client read (Paper `D8F-0`, `GZM-0`).
@@ -88,7 +126,19 @@ pub fn level_writes(level: AccessLevel) -> &'static str {
     }
 }
 
-/// The Level select's options.
+/// A row's Level select's options, as the row reads: "Totals only ·
+/// aggregate" ([`level_cell`]).
+fn row_level_groups() -> Vec<MenuGroup> {
+    vec![MenuGroup::new(
+        None,
+        AccessLevel::ALL
+            .iter()
+            .map(|level| MenuOption::new(level.as_str(), level_cell(*level)))
+            .collect(),
+    )]
+}
+
+/// Add a client's Level select's options: "Aggregate · totals only".
 pub fn level_groups() -> Vec<MenuGroup> {
     vec![MenuGroup::new(
         None,
@@ -114,24 +164,6 @@ pub fn when(time: NaiveDateTime, today: chrono::NaiveDate) -> String {
     }
 }
 
-/// The words after a client's refused count: why they were refused, when
-/// every refusal had the same reason.
-fn refused_reason(row: &ClientRow) -> Option<&'static str> {
-    let mut reasons = row.week.refused.keys();
-    let first = *reasons.next()?;
-    if reasons.next().is_some() {
-        return None;
-    }
-    Some(match first {
-        Outcome::RefusedOff => " while AI access was off",
-        Outcome::RefusedNotEnabled => " while it was turned off",
-        Outcome::RefusedLevel => " above its level",
-        Outcome::RefusedRestoring => " while a backup was restored",
-        Outcome::RefusedUnavailable => " while the database couldn't be opened",
-        Outcome::Ok | Outcome::Error => return None,
-    })
-}
-
 /// The command a client's configuration runs.
 pub fn command(name: &ClientName) -> String {
     format!("orre mcp --client {name}")
@@ -143,6 +175,101 @@ pub const CAPTION: &str = "Each client sees only what its access level allows ·
 
 /// The off banner's title.
 pub const OFF_TITLE: &str = "AI access is off";
+
+/// The off banner's body: no client can read, and the calls refused since
+/// local midnight (`DESIGN.md` → "Settings", AI access off). Turning it
+/// back on is the footer line's to say.
+pub(super) fn off_body(refused_today: u64) -> String {
+    let refused = match refused_today {
+        0 => "No calls refused so far today.".to_owned(),
+        1 => "1 call refused so far today.".to_owned(),
+        n => format!("{n} calls refused so far today."),
+    };
+    format!("No client can read Orre. {refused} Every switch and level is kept.")
+}
+
+/// The kill switch's id and accessible name.
+pub const KILL_SWITCH: &str = "ai-access";
+pub const KILL_SWITCH_NAME: &str = "AI access";
+
+/// The kill switch's own label; the sidebar foot says the same while it's
+/// off (`DESIGN.md` → "Nav", SLI-175).
+pub fn kill_switch_label(on: bool) -> &'static str {
+    if on { "AI access is on" } else { OFF_TITLE }
+}
+
+/// The footer lane's line on MCP: which clients can read Orre, by the
+/// names of the enabled ones ("a", "a and b", "a, b and c").
+pub fn kill_switch_line(on: bool, clients: &[ClientRow]) -> String {
+    let names: Vec<&str> = clients
+        .iter()
+        .filter(|client| client.enabled)
+        .map(|client| client.name.as_str())
+        .collect();
+    let names = match names.as_slice() {
+        [] => return "No client is enabled, so nothing can read Orre.".to_owned(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    if on {
+        format!("{names} can read Orre, each at its own level.")
+    } else {
+        format!("Turn it on and {names} can call Orre again, at their levels.")
+    }
+}
+
+/// "Add a client…" and the note's way to add Pi (`DESIGN.md` → "Settings").
+pub const ADD_CLIENT: &str = "Add a client…";
+pub const ADD_PI: &str = "Add Pi with a local model…";
+
+/// The name the Pi chip fills in: Pi's `--client` name. A recipe, not a
+/// kind of client.
+pub const PI: &str = "pi";
+
+/// Add a client's chips, in order: the label, and the `--client` name it
+/// fills in (`docs/mcp-setup.md`). Nothing about a chip is stored.
+pub const CHIPS: [(&str, &str); 4] = [
+    ("Claude Code", "claude-code"),
+    ("Claude Desktop", "claude-desktop"),
+    ("Codex", "codex"),
+    ("Pi", PI),
+];
+
+/// The where-reads-go note.
+pub const WHERE_READS_GO: &str =
+    "Orre answers only on this computer. The model decides where it goes next.";
+
+/// What no level shares, under the note (v0.1's "What each level shares").
+pub const NEVER_SHARED: &str = "Never shared at any level: account numbers, sort codes, names \
+                                and addresses, your notes, share labels and private tags.";
+
+/// A client row's … menu: its accessible name and options.
+pub const CLIENT_MENU: &str = "Client actions";
+pub const SHOW_SETUP: &str = "Show setup…";
+pub const OPEN_LOG: &str = "Open its log";
+pub const REMOVE_CLIENT: &str = "Remove client…";
+
+fn client_menu_groups() -> Vec<MenuGroup> {
+    vec![
+        MenuGroup::new(
+            None,
+            vec![
+                MenuOption::new("show-setup", SHOW_SETUP),
+                MenuOption::new("open-log", OPEN_LOG),
+            ],
+        ),
+        MenuGroup::new(None, vec![MenuOption::new("remove-client", REMOVE_CLIENT)]),
+    ]
+}
+
+/// The lane of a row's … button.
+const MENU_LANE: Pixels = size::CONTROL;
+
+/// A client row's level select and … menu.
+pub struct RowControls {
+    level: SelectState,
+    menu: SelectState,
+}
 
 /// LAST CONNECTED for a client that never called.
 pub const NEVER: &str = "Never";
@@ -171,62 +298,8 @@ pub fn request_line(request: &RequestRow) -> Vec<table::Run> {
     ]
 }
 
-/// The client inspector's caption: "Tool calls in 7 days · 214 rows
-/// returned".
-pub fn client_caption(client: &ClientRow) -> Vec<table::Run> {
-    vec![
-        plain("Tool calls in 7 days · "),
-        mono(count(client.week.read_rows)),
-        plain(" rows returned"),
-    ]
-}
-
-/// The client inspector's "Last 7 days": Read, Wrote and Refused.
-pub fn week_rows(client: &ClientRow) -> [(&'static str, Vec<table::Run>); 3] {
-    let week = &client.week;
-    let muted = |text: &str| plain(text.to_owned()).color(color::TEXT_MUTED);
-    let refused = week.refused_total();
-    let mut refused_runs = vec![
-        mono(count(refused)),
-        plain(format!(" {}", plural(refused, "call"))),
-    ];
-    if refused > 0
-        && let Some(reason) = refused_reason(client)
-    {
-        refused_runs.push(muted(reason));
-    }
-    [
-        (
-            "Read",
-            vec![
-                mono(count(week.reads)),
-                plain(format!(" {} ", plural(week.reads, "call"))),
-                muted("·"),
-                plain(" "),
-                mono(count(week.read_rows)),
-                plain(format!(" {}", plural(week.read_rows, "row"))),
-            ],
-        ),
-        (
-            "Wrote",
-            vec![
-                mono(count(client.written.suggestions)),
-                plain(format!(
-                    " {} ",
-                    plural(client.written.suggestions, "suggestion")
-                )),
-                muted("·"),
-                plain(" "),
-                mono(count(client.written.reports)),
-                plain(format!(" {}", plural(client.written.reports, "review"))),
-            ],
-        ),
-        ("Refused", refused_runs),
-    ]
-}
-
 /// The neutral banner while AI access is off (Paper `GS7-0`).
-fn off_banner(cx: &mut Context<SettingsView>) -> impl IntoElement {
+fn off_banner(refused_today: u64) -> impl IntoElement {
     div()
         .flex()
         .flex_none()
@@ -254,25 +327,35 @@ fn off_banner(cx: &mut Context<SettingsView>) -> impl IntoElement {
                         .text_color(color::TEXT_STRONG)
                         .child(OFF_TITLE),
                 )
-                .child(caption(
-                    "Every client is refused before any tool runs, and each refusal is logged. \
-                     Levels, the log, suggestions and reviews are kept. Turn it back on and \
-                     enabled clients can connect again.",
-                )),
-        )
-        .child(
-            Button::new("ai-access-turn-on", "Turn on")
-                .on_click(cx.listener(|this, _, _, cx| this.set_ai_on(true, cx))),
+                .child(caption(off_body(refused_today))),
         )
 }
 
 impl SettingsView {
-    fn client_row(&self, client: &ClientRow, cx: &mut Context<Self>) -> AnyElement {
+    /// `name`'s row controls, made the first time its row is drawn.
+    fn row_controls(&mut self, name: &ClientName, cx: &mut Context<Self>) -> &mut RowControls {
+        self.client_controls
+            .entry(name.clone())
+            .or_insert_with(|| RowControls {
+                level: SelectState::new(cx),
+                menu: SelectState::new(cx),
+            })
+    }
+
+    fn client_row(&mut self, client: &ClientRow, cx: &mut Context<Self>) -> AnyElement {
         let selected = self.selected_client.as_ref() == Some(&client.name);
         let on = client.enabled;
-        let value = if on { color::TEXT } else { muted_for(selected) };
         let name = client.name.clone();
         let toggled = client.name.clone();
+        let level = if on {
+            self.level_select(client, cx).into_any_element()
+        } else {
+            div()
+                .text_role(typography::BODY)
+                .text_color(muted_for(selected))
+                .child(level_cell(client.level))
+                .into_any_element()
+        };
         selectable_row(format!("client-{}", client.name), selected)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.list_focus.focus(window, cx);
@@ -286,7 +369,7 @@ impl SettingsView {
                         div()
                             .min_w_0()
                             .text_ellipsis()
-                            .text_role(typography::MONO_AMOUNT)
+                            .text_role(typography::BODY)
                             .text_color(if on {
                                 color::TEXT
                             } else {
@@ -295,16 +378,11 @@ impl SettingsView {
                             .child(client.name.to_string()),
                     ),
             )
-            .child(
-                cell(Some(size::COLUMN_CATEGORY))
-                    .text_role(typography::BODY)
-                    .text_color(value)
-                    .child(level_label(client.level)),
-            )
+            .child(cell(Some(LEVEL_LANE)).child(level))
             .child(
                 cell(Some(size::COLUMN_ACCOUNT)).child(match client.last_seen {
                     Some(time) => div()
-                        .text_role(typography::MONO_VALUE)
+                        .text_role(typography::BODY)
                         .text_color(if on {
                             color::TEXT_SECONDARY
                         } else {
@@ -318,26 +396,181 @@ impl SettingsView {
                 }),
             )
             .child(
-                cell(Some(size::COLUMN_AMOUNT))
-                    .justify_end()
-                    .text_role(typography::MONO_AMOUNT)
-                    .text_color(value)
-                    .child(count(client.week.calls)),
-            )
-            .child(
                 cell(Some(on_lane())).justify_end().child(
                     Toggle::new(
                         format!("client-on-{}", client.name),
                         on,
-                        format!("Allow {}", client.name),
+                        format!("{} can call Orre", client.name),
                     )
+                    .accent()
                     .on_change(cx.listener(move |this, next: &bool, _, cx| {
                         this.turn_client(toggled.clone(), *next, cx)
                     })),
                 ),
             )
+            .child(
+                cell(Some(MENU_LANE))
+                    .justify_end()
+                    .child(self.client_menu(&client.name, cx)),
+            )
             .test_support()
             .into_any_element()
+    }
+
+    /// A row's level select: Totals only · aggregate, and so on.
+    fn level_select(&mut self, client: &ClientRow, cx: &mut Context<Self>) -> Select {
+        let view = cx.entity().downgrade();
+        let (choose, step) = (view.clone(), view.clone());
+        let chosen: SharedString = client.level.as_str().into();
+        let open_chosen = chosen.clone();
+        let (name, toggled, moved_name) = (
+            client.name.clone(),
+            client.name.clone(),
+            client.name.clone(),
+        );
+        let groups = row_level_groups();
+        let moved = groups.clone();
+        let state = &self.row_controls(&client.name, cx).level;
+        Select::new(
+            format!("client-level-{}", client.name),
+            format!("{}'s level", client.name),
+            SelectField::new(
+                format!("client-level-field-{}", client.name),
+                level_cell(client.level),
+            ),
+            groups,
+            Some(chosen),
+            state,
+        )
+        .menu_width(level_menu_width())
+        .on_toggle(move |open, window, cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.row_controls(&toggled, cx).level.set_open(
+                    open,
+                    Some(&open_chosen),
+                    window,
+                    cx,
+                );
+                cx.notify();
+            });
+        })
+        .on_choose(move |key, window, cx| {
+            let _ = choose.update(cx, |this, cx| {
+                this.row_controls(&name, cx)
+                    .level
+                    .set_open(false, None, window, cx);
+                if let Ok(level) = key.parse::<AccessLevel>() {
+                    this.set_level(name.clone(), level, cx);
+                }
+                cx.notify();
+            });
+        })
+        .on_move(move |delta, _, cx| {
+            let _ = step.update(cx, |this, cx| {
+                this.row_controls(&moved_name, cx)
+                    .level
+                    .move_highlight(&moved, delta);
+                cx.notify();
+            });
+        })
+    }
+
+    /// A row's … button, and its menu while open: Show setup…, Open its
+    /// log, Remove client… (a confirm).
+    fn client_menu(&mut self, name: &ClientName, cx: &mut Context<Self>) -> AnyElement {
+        let open = self.client_menu.as_ref() == Some(name);
+        let toggled = name.clone();
+        let trigger = self.row_controls(name, cx).menu.trigger().clone();
+        let button = Button::new(format!("client-menu-{name}"), "…")
+            .with_variant(ButtonVariant::Ghost)
+            .track_focus(&trigger)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.toggle_client_menu(toggled.clone(), window, cx)
+            }));
+        let menu = open.then(|| {
+            let (chosen, moved, dismissed) = (
+                cx.entity().downgrade(),
+                cx.entity().downgrade(),
+                cx.entity().downgrade(),
+            );
+            let (chosen_name, moved_name) = (name.clone(), name.clone());
+            MenuList::new(
+                CLIENT_MENU,
+                client_menu_groups(),
+                None,
+                &self.row_controls(name, cx).menu,
+            )
+            .context()
+            .own_keys()
+            .width(size::COLUMN_ACCOUNT + size::CONTROL)
+            .on_move(move |delta, _, cx| {
+                let _ = moved.update(cx, |this, cx| {
+                    this.row_controls(&moved_name, cx)
+                        .menu
+                        .move_highlight(&client_menu_groups(), delta);
+                    cx.notify();
+                });
+            })
+            .on_choose(move |key, window, cx| {
+                let _ = chosen.update(cx, |this, cx| {
+                    this.choose_client_action(chosen_name.clone(), key, window, cx)
+                });
+            })
+            .on_dismiss(move |window, cx| {
+                let _ = dismissed.update(cx, |this, cx| this.close_client_menu(window, cx));
+            })
+        });
+        div()
+            .relative()
+            .flex_none()
+            .child(button)
+            .when_some(menu, |this, menu| {
+                this.child(menu::below(size::CONTROL + spacing::S1, menu))
+            })
+            .into_any_element()
+    }
+
+    fn toggle_client_menu(
+        &mut self,
+        name: ClientName,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.client_menu.as_ref() == Some(&name) {
+            self.close_client_menu(window, cx);
+            return;
+        }
+        self.close_client_menu(window, cx);
+        let menu = &mut self.row_controls(&name, cx).menu;
+        menu.set_open(true, None, window, cx);
+        menu.highlight_first(&client_menu_groups());
+        self.client_menu = Some(name);
+        cx.notify();
+    }
+
+    fn close_client_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(name) = self.client_menu.take() {
+            self.row_controls(&name, cx)
+                .menu
+                .set_open(false, None, window, cx);
+            cx.notify();
+        }
+    }
+
+    fn choose_client_action(
+        &mut self,
+        name: ClientName,
+        key: &SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_client_menu(window, cx);
+        match key.as_ref() {
+            "show-setup" => self.request_setup(name, cx),
+            "open-log" => self.open_log_for(Some(name.to_string()), cx),
+            "remove-client" => self.request_remove(name, cx),
+            _ => {}
+        }
     }
 
     fn request_rows(&self, request: &RequestRow, cx: &mut Context<Self>) -> [AnyElement; 2] {
@@ -349,20 +582,20 @@ impl SettingsView {
                     .child(div().flex_none().w(LEAD))
                     .child(
                         div()
-                            .text_role(typography::MONO_AMOUNT)
+                            .text_role(typography::BODY)
                             .text_color(color::TEXT)
                             .child(request.name.to_string()),
                     ),
             )
             .child(
-                cell(Some(size::COLUMN_CATEGORY))
+                cell(Some(LEVEL_LANE))
                     .text_role(typography::BODY)
                     .text_color(color::TEXT_MUTED)
                     .child(NOT_ENABLED),
             )
             .child(
                 cell(Some(size::COLUMN_ACCOUNT))
-                    .text_role(typography::MONO_VALUE)
+                    .text_role(typography::BODY)
                     .text_color(color::TEXT_SECONDARY)
                     .child(
                         request
@@ -373,11 +606,11 @@ impl SettingsView {
             .child(
                 cell(Some(size::COLUMN_AMOUNT))
                     .justify_end()
-                    .text_role(typography::MONO_AMOUNT)
+                    .text_role(typography::BODY)
                     .text_color(color::TEXT)
                     .child(count(request.refused)),
             )
-            .child(div().flex_none().w(on_lane()));
+            .child(div().flex_none().w(on_lane() + MENU_LANE));
         let foot = div()
             .flex()
             .flex_none()
@@ -407,25 +640,35 @@ impl SettingsView {
         [line.into_any_element(), foot.into_any_element()]
     }
 
-    pub(super) fn render_clients(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// The kill switch and its label: Settings' footer element on MCP.
+    /// It acts at once, with no confirm, and leaves every client's own
+    /// switch as it was.
+    pub(crate) fn footer_switch(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.ai.on;
-        let kill_switch = div()
+        div()
             .flex()
             .items_center()
             .gap(spacing::S2)
             .child(
-                div()
-                    .text_role(crate::theme::tokens::typography::TextRole {
-                        weight: weight::MEDIUM,
-                        ..typography::BODY
-                    })
-                    .text_color(color::TEXT)
-                    .child("AI access"),
+                Toggle::new(KILL_SWITCH, on, KILL_SWITCH_NAME)
+                    .accent()
+                    .track_focus(&self.kill_switch_focus)
+                    .on_change(cx.listener(|this, next: &bool, _, cx| this.set_ai_on(*next, cx))),
             )
             .child(
-                Toggle::new("ai-access", on, "AI access")
-                    .on_change(cx.listener(|this, next: &bool, _, cx| this.set_ai_on(*next, cx))),
-            );
+                div()
+                    .text_role(typography::BODY)
+                    .text_color(color::TEXT_SECONDARY)
+                    .child(kill_switch_label(on)),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn render_clients(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.ai.on;
+        let add_client = Button::new("add-client", ADD_CLIENT)
+            .track_focus(&self.add_client_focus)
+            .on_click(cx.listener(|this, _, _, cx| this.request_add_client(false, cx)));
 
         let clients_header = row()
             .child(group_title(
@@ -433,18 +676,10 @@ impl SettingsView {
                 Some(self.ai.clients.len().to_string()),
                 None,
             ))
-            .child(column_label("Access", Some(size::COLUMN_CATEGORY), false))
-            .child(column_label(
-                "Last connected",
-                Some(size::COLUMN_ACCOUNT),
-                false,
-            ))
-            .child(column_label(
-                "Calls · 7 days",
-                Some(size::COLUMN_AMOUNT),
-                true,
-            ))
-            .child(column_label("On", Some(on_lane()), true));
+            .child(column_label("Level", Some(LEVEL_LANE), false))
+            .child(column_label("Last call", Some(size::COLUMN_ACCOUNT), false))
+            .child(column_label("On", Some(on_lane()), true))
+            .child(div().flex_none().w(MENU_LANE));
         let rows: Vec<AnyElement> = self
             .ai
             .clients
@@ -452,22 +687,18 @@ impl SettingsView {
             .iter()
             .map(|client| self.client_row(client, cx))
             .collect();
-        let clients = group(false)
-            .when(!on, |this| this.opacity(opacity::DISABLED))
-            .child(clients_header)
-            .children(rows)
-            .when(
-                self.ai.clients.is_empty() && self.ai_error.is_none(),
-                |this| {
-                    this.child(
-                        div()
-                            .px(spacing::S2)
-                            .pl(spacing::S2 + LEAD + spacing::S2)
-                            .py(spacing::S1)
-                            .child(rich(typography::CAPTION, color::TEXT_MUTED, no_clients())),
-                    )
-                },
-            );
+        let clients = group(false).child(clients_header).children(rows).when(
+            self.ai.clients.is_empty() && self.ai_error.is_none(),
+            |this| {
+                this.child(
+                    div()
+                        .px(spacing::S2)
+                        .pl(spacing::S2 + LEAD + spacing::S2)
+                        .py(spacing::S1)
+                        .child(rich(typography::CAPTION, color::TEXT_MUTED, no_clients())),
+                )
+            },
+        );
 
         let requests = (!self.ai.requests.is_empty()).then(|| {
             let header = row()
@@ -476,14 +707,14 @@ impl SettingsView {
                     Some(self.ai.requests.len().to_string()),
                     None,
                 ))
-                .child(column_label("Access", Some(size::COLUMN_CATEGORY), false))
+                .child(column_label("Access", Some(LEVEL_LANE), false))
                 .child(column_label(
                     "Last tried",
                     Some(size::COLUMN_ACCOUNT),
                     false,
                 ))
                 .child(column_label("Refused", Some(size::COLUMN_AMOUNT), true))
-                .child(div().flex_none().w(on_lane()));
+                .child(div().flex_none().w(on_lane() + MENU_LANE));
             let rows: Vec<AnyElement> = self
                 .ai
                 .requests
@@ -494,99 +725,38 @@ impl SettingsView {
             group(true).child(header).children(rows)
         });
 
-        let level_name_lane = LEAD + spacing::S2 + size::COLUMN_ACCOUNT;
-        let level_rows = [
-            (
-                AccessLevel::Aggregate,
-                vec![plain(
-                    "Totals by month and category, budgets, net worth. No transactions",
-                )],
-                "Reviews",
-            ),
-            (
-                AccessLevel::Pseudonymous,
-                vec![
-                    plain("Transactions, with each merchant replaced by a token such as "),
-                    mono("M-7f3a"),
-                ],
-                "Inbox suggestions, reviews",
-            ),
-            (
-                AccessLevel::Standard,
-                vec![plain(
-                    "Transactions with merchant names, tags you haven't made private",
-                )],
-                "Inbox suggestions, reviews",
-            ),
-        ]
-        .into_iter()
-        .map(|(level, reads, writes)| {
-            row()
-                .child(
-                    cell(Some(level_name_lane))
-                        .gap(spacing::S2)
-                        .child(div().flex_none().w(LEAD))
-                        .child(
-                            div()
-                                .text_role(typography::BODY)
-                                .text_color(color::TEXT)
-                                .child(level_label(level)),
-                        ),
-                )
-                .child(cell(None).child(rich(typography::BODY, color::TEXT_SECONDARY, reads)))
-                .child(
-                    cell(Some(size::COLUMN_CATEGORY))
-                        .text_role(typography::BODY)
-                        .text_color(color::TEXT_SECONDARY)
-                        .child(writes),
-                )
-        });
-        let levels = group(true)
-            .child(
-                row()
-                    .child(group_title(
-                        "What each level shares",
-                        None,
-                        Some(level_name_lane),
-                    ))
-                    .child(column_label("Can read", None, false))
-                    .child(column_label(
-                        "Can write",
-                        Some(size::COLUMN_CATEGORY),
-                        false,
-                    )),
-            )
-            .children(level_rows)
+        // Where reads go, and the local-model path (a link, not a kind of
+        // client); then what no level shares.
+        let note = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(spacing::S1)
+            .pt(spacing::S3)
+            .pr(spacing::S2)
+            .pl(spacing::S2 + LEAD + spacing::S2)
             .child(
                 div()
-                    .pt(spacing::S2)
-                    .pr(spacing::S2)
-                    .pl(spacing::S2 + LEAD + spacing::S2)
-                    .child(rich(
-                        typography::CAPTION,
-                        color::TEXT_MUTED,
-                        vec![
-                            plain("Never shared at any level:")
-                                .color(color::TEXT_SECONDARY)
-                                .weight(weight::MEDIUM),
-                            plain(
-                                " account numbers, sort codes, names and addresses, your notes, \
-                                 share labels and private tags. Bank text reaches a standard \
-                                 client only filtered and labelled as untrusted. Below standard, \
-                                 accounts show as labels, not names. Pseudonymous isn't anonymous: \
-                                 amounts and dates stay exact, so a merchant can still be guessed. \
-                                 A tool above a client's level isn't offered to it at all.",
+                    .flex()
+                    .items_center()
+                    .gap(spacing::S2)
+                    .child(caption(WHERE_READS_GO).flex_1().min_w_0())
+                    .child(
+                        Button::new("add-pi", ADD_PI)
+                            .with_variant(ButtonVariant::Ghost)
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.request_add_client(true, cx)),
                             ),
-                        ],
-                    )),
-            );
+                    ),
+            )
+            .child(caption(NEVER_SHARED));
 
         div()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
-            .child(toolbar(TITLE, CAPTION, kill_switch))
+            .child(toolbar(TITLE, CAPTION, add_client))
             .child(
                 table::body("clients-body")
                     .key_context(table::LIST_CONTEXT)
@@ -596,7 +766,12 @@ impl SettingsView {
                         cx.listener(|this, to: &Move, _, cx| this.select_next(*to, cx)),
                     )
                     .when(!on, |this| {
-                        this.child(div().flex_none().pt(spacing::S3).child(off_banner(cx)))
+                        this.child(
+                            div()
+                                .flex_none()
+                                .pt(spacing::S3)
+                                .child(off_banner(self.ai.refused_today)),
+                        )
                     })
                     .when_some(self.ai_error.clone(), |this, error| {
                         this.child(
@@ -610,178 +785,15 @@ impl SettingsView {
                     })
                     .child(clients)
                     .children(requests)
-                    .child(levels),
+                    .child(note)
+                    .test_support(),
             )
             .into_any_element()
     }
-
-    fn level_select(&self, client: &ClientRow, cx: &mut Context<Self>) -> Select {
-        let view = cx.entity().downgrade();
-        let (choose, step) = (view.clone(), view.clone());
-        let chosen: SharedString = client.level.as_str().into();
-        let open_chosen = chosen.clone();
-        let name = client.name.clone();
-        let groups = level_groups();
-        let moved = groups.clone();
-        Select::new(
-            "client-level",
-            "Level",
-            SelectField::new("client-level-field", level_label(client.level)),
-            groups,
-            Some(chosen),
-            &self.level_select,
-        )
-        .menu_width(size::INSPECTOR - spacing::S3_5 * 2. - size::FIELD_LABEL - spacing::S2)
-        .on_toggle(move |open, window, cx| {
-            let _ = view.update(cx, |this, cx| {
-                this.level_select
-                    .set_open(open, Some(&open_chosen), window, cx);
-                cx.notify();
-            });
-        })
-        .on_choose(move |key, window, cx| {
-            let _ = choose.update(cx, |this, cx| {
-                this.level_select.set_open(false, None, window, cx);
-                if let Ok(level) = key.parse::<AccessLevel>() {
-                    this.set_level(name.clone(), level, cx);
-                }
-                cx.notify();
-            });
-        })
-        .on_move(move |delta, _, cx| {
-            let _ = step.update(cx, |this, cx| {
-                this.level_select.move_highlight(&moved, delta);
-                cx.notify();
-            });
-        })
-    }
-
-    pub(super) fn render_client_inspector(
-        &mut self,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let client = self
-            .selected_client
-            .as_ref()
-            .and_then(|name| self.ai.client(name))?
-            .clone();
-        let header = table::inspector_header(
-            table::mono_title(client.name.to_string()),
-            Some(count(client.week.calls)),
-            rich(
-                typography::CAPTION,
-                color::TEXT_MUTED,
-                client_caption(&client),
-            )
-            .into_any_element(),
-        );
-
-        let level = if client.enabled {
-            FieldRow::new("Level", self.level_select(&client, cx)).into_any_element()
-        } else {
-            FieldRow::new("Level", LockedValue::new(level_label(client.level))).into_any_element()
-        };
-        let access = section(Some("Access"))
-            .child(level)
-            .child(caption(if client.enabled {
-                format!(
-                    "{} A lower level takes effect on the client's next call.",
-                    level_reads(client.level)
-                )
-            } else {
-                format!(
-                    "{} It's turned off, so it's refused; turn it on to change its level.",
-                    level_reads(client.level)
-                )
-            }));
-
-        let command_text = command(&client.name);
-        let copied = command_text.clone();
-        let connect = section(Some("Connect"))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(spacing::S2)
-                    .h(size::CONTROL)
-                    .pl(spacing::S2)
-                    .pr(spacing::S0_5)
-                    .rounded(radius::MD)
-                    .bg(color::FIELD)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_role(typography::MONO_VALUE)
-                            .text_color(color::TEXT)
-                            .child(command_text),
-                    )
-                    .child(
-                        IconButton::new("copy-command", Glyph::Copy, "Copy the command")
-                            .with_size(IconButtonSize::Small)
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))
-                            }),
-                    ),
-            )
-            .child(rich(
-                typography::CAPTION,
-                color::TEXT_MUTED,
-                vec![
-                    plain("The command in the client's MCP configuration. The name after "),
-                    mono("--client"),
-                    plain(
-                        " is how Orre tells clients apart. It isn't a password: any program on \
-                         this computer can use it.",
-                    ),
-                ],
-            ));
-
-        let open_log = client.name.to_string();
-        let last_week = week_rows(&client).into_iter().fold(
-            section(Some("Last 7 days")),
-            |section, (label, runs)| {
-                section.child(value_row(label, rich(typography::BODY, color::TEXT, runs)))
-            },
-        );
-        let last_week = last_week.child(div().flex().pt(spacing::S1).child(
-            Button::new("open-access-log", "Open access log").on_click(
-                cx.listener(move |this, _, _, cx| this.open_log_for(Some(open_log.clone()), cx)),
-            ),
-        ));
-
-        let remove = client.name.clone();
-        let foot = section(None)
-            .child(caption(
-                "Turning a client off refuses its next call and keeps its level. Removing it also \
-                 forgets the level; its log, suggestions and reviews stay.",
-            ))
-            .child(
-                div().flex().child(
-                    Button::new("remove-client", "Remove client…")
-                        .with_variant(ButtonVariant::DestructiveCompact)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.request_remove(remove.clone(), cx)
-                        })),
-                ),
-            );
-
-        Some(
-            table::inspector("client-inspector")
-                .child(header)
-                .child(access)
-                .child(connect)
-                .child(last_week)
-                .child(div().flex_1())
-                .child(foot)
-                .into_any_element(),
-        )
-    }
 }
+
+#[cfg(test)]
+mod kill_switch;
 
 #[cfg(test)]
 mod tests {

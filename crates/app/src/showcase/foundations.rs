@@ -465,6 +465,6 @@ mod tests {
     #[test]
     fn hex_matches_the_token_export() {
         assert_eq!(hex(color::CANVAS), "#18181A");
-        assert_eq!(hex(color::IRIS_SOFT), "#A5A0F029");
+        assert_eq!(hex(color::IRIS_SOFT), "#988EFE1C");
     }
 }

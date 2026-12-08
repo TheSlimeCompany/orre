@@ -235,12 +235,18 @@ fn the_footer_slot_holds_a_pages_one_element_or_nothing(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
-fn no_page_fills_the_footer_slot_yet(cx: &mut TestAppContext) {
+fn only_mcp_fills_the_footer_slot_with_the_kill_switch(cx: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (_shell, _settings, cx) = open(cx, &scratch);
-    for tab in ["settings-mcp", "settings-backups", "settings-month-start"] {
+    for (tab, mcp) in [
+        ("settings-mcp", true),
+        ("settings-log", true),
+        ("settings-backups", false),
+        ("settings-month-start", false),
+    ] {
         click(tab, cx);
-        assert!(!shows(FOOTER_SLOT, cx), "{tab}");
+        assert_eq!(shows(FOOTER_SLOT, cx), mcp, "{tab}");
+        assert_eq!(shows(clients::KILL_SWITCH, cx), mcp, "{tab}");
         assert!(shows("settings-done", cx), "{tab}");
     }
 }
@@ -547,6 +553,36 @@ fn opening_settings_on_clients_lands_there_with_focus_and_writes_nothing(cx: &mu
     assert_eq!(rows(), before, "no setting or client is written");
 }
 
+/// The AI item (and SLI-160's sidebar line) opens Settings on MCP with
+/// focus on the footer switch, never flipping it; ⌘, keeps the list's.
+#[gpui_kit::test]
+fn the_ai_item_opens_mcp_with_focus_on_the_footer_switch(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, settings, cx) = open(cx, &scratch);
+    let ai_on = || setting::mcp_enabled(&scratch.db().reader().unwrap()).unwrap();
+    // Off, so the status bar shows "AI access off".
+    click(clients::KILL_SWITCH, cx);
+    click("settings-backups", cx);
+    click("settings-done", cx);
+    assert!(!settings_open(&shell, cx));
+    let before = ai_on();
+    assert!(!before);
+
+    click("status-ai-access", cx);
+    assert!(settings_open(&shell, cx));
+    assert_eq!(
+        cx.update(|_, cx| settings.read(cx).section()),
+        super::super::Section::Clients
+    );
+    assert!(
+        cx.update(|window, cx| settings.read(cx).kill_switch_focus.is_focused(window)),
+        "focus on the footer switch"
+    );
+    assert_eq!(ai_on(), before, "opening never flips the switch");
+    press("space", cx);
+    assert_ne!(ai_on(), before, "Space flips the focused switch");
+}
+
 // Restore's states --------------------------------------------------------------------
 
 /// Settings on Backups with a backup opened and the Restore dialog on top,
@@ -781,6 +817,15 @@ fn one_a_month_lists_only_each_earlier_months_newest_backup(cx: &mut TestAppCont
             today: now.date_naive(),
         }))
     });
+    // Puts the real clock back when the test ends, even on a failed assert,
+    // so it doesn't leak into the next test on this thread.
+    struct RealClock;
+    impl Drop for RealClock {
+        fn drop(&mut self) {
+            super::super::store::FIXED_NOW.with(|fixed| fixed.set(None));
+        }
+    }
+    let _real_clock = RealClock;
     let scratch = Scratch::new();
     let (shell, settings, cx) = open(cx, &scratch);
     let dir = backup::backups_dir(&scratch.path);

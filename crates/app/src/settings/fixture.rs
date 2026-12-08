@@ -101,6 +101,7 @@ pub fn ai() -> AiData {
             refused: 3,
         }],
         calls_week: 226,
+        refused_today: 0,
         log_clients: vec!["claude-code".into(), "codex".into(), "my-agent".into()],
     }
 }

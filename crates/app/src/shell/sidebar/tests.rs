@@ -1,5 +1,8 @@
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Entity, Role, TestAppContext, VisualTestContext, WindowOptions};
+use gpui_kit::{
+    AppContext as _, Entity, KeyDownEvent, KeyUpEvent, Keystroke, PlatformInput, Role,
+    TestAppContext, VisualTestContext, WindowOptions,
+};
 use orre_core::access_log::{self, NewEntry, Outcome};
 use orre_core::db::Database;
 use orre_core::mcp_client::ClientName;
@@ -120,6 +123,16 @@ fn focus_in_the_dialog(shell: &Entity<ShellView>, cx: &mut VisualTestContext) ->
     cx.update(|window, cx| {
         let shell = shell.read(cx);
         shell.sidebar.focused(window).is_none() && shell.settings().read(cx).list_is_focused(window)
+    })
+}
+
+/// Whether focus is on MCP's footer kill switch, where the AI row and the
+/// status bar's AI item open Settings, so not on a sidebar item or the shell.
+fn focus_on_the_kill_switch(shell: &Entity<ShellView>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| {
+        let shell = shell.read(cx);
+        shell.sidebar.focused(window).is_none()
+            && shell.settings().read(cx).kill_switch_is_focused(window)
     })
 }
 
@@ -353,7 +366,7 @@ fn enter_on_a_focused_nav_item_and_the_ai_row_activates_them_once(cx: &mut TestA
         on_clients(&shell, cx),
         (true, View::Ledger, Section::Clients)
     );
-    assert!(focus_in_the_dialog(&shell, cx));
+    assert!(focus_on_the_kill_switch(&shell, cx));
     let shown = cx.update(|window, cx| shell.read(cx).describe(window, cx));
     assert_eq!(shown.view, "Settings");
     assert_eq!(shown.dialog, None, "Settings alone, nothing over it");
@@ -746,6 +759,101 @@ fn entering_it_logs_a_pending_call_and_leaves_the_switch_off(cx: &mut TestAppCon
         assert_eq!(focused(shell, cx), Some(Item::AiAccessOff));
         press("enter", cx);
     });
+}
+
+/// `key` down on the focused element, `is_held` as the platform says.
+fn key_down(key: &'static str, is_held: bool, cx: &mut VisualTestContext) {
+    let keystroke = Keystroke::parse(key).expect("a keystroke");
+    cx.update(move |window, cx| {
+        window.dispatch_event(
+            PlatformInput::KeyDown(KeyDownEvent {
+                keystroke,
+                is_held,
+                prefer_character_input: false,
+            }),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+}
+
+/// `key` released on the focused element.
+fn key_up(key: &'static str, cx: &mut VisualTestContext) {
+    let keystroke = Keystroke::parse(key).expect("a keystroke");
+    cx.update(move |window, cx| {
+        window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+    });
+    cx.run_until_parked();
+}
+
+/// Whether AI access is on, as stored and as Settings' switch shows it.
+fn ai_access(
+    shell: &Entity<ShellView>,
+    path: &std::path::Path,
+    cx: &mut VisualTestContext,
+) -> (bool, bool) {
+    let stored = setting::mcp_enabled(&Database::open(path).unwrap().reader().unwrap()).unwrap();
+    let shown = cx.update(|_, cx| shell.read(cx).settings().read(cx).ai_on());
+    (stored, shown)
+}
+
+/// F1 (SLI-157): ↵ held on the row opens Settings with focus on the kill
+/// switch, and neither its repeats (with `is_held` or without, as X11
+/// sends them) nor its release switch AI access on. A fresh press does:
+/// Space, as the Settings dialog binds ↵ to its own Confirm.
+#[gpui_kit::test]
+fn a_held_enter_on_the_row_never_turns_ai_access_on(cx: &mut TestAppContext) {
+    let (_dir, path) = switched_off();
+    let (shell, mut cx) = open_database(cx, path.clone());
+    let cx = &mut cx;
+    focus(Item::AiAccessOff, &shell, cx);
+
+    key_down("enter", false, cx);
+    redraw(cx);
+    assert_eq!(on_clients(&shell, cx), (true, View::Home, Section::Clients));
+    assert!(focus_on_the_kill_switch(&shell, cx));
+    for is_held in [true, true, false, false] {
+        key_down("enter", is_held, cx);
+        redraw(cx);
+    }
+    key_up("enter", cx);
+    redraw(cx);
+    assert_eq!(ai_access(&shell, &path, cx), (false, false), "still off");
+
+    key_down("space", false, cx);
+    key_up("space", cx);
+    redraw(cx);
+    assert_eq!(
+        ai_access(&shell, &path, cx),
+        (true, true),
+        "a fresh press turns it on"
+    );
+}
+
+/// The status bar's AI item takes no keyboard focus, so focus comes to
+/// the kill switch with the pointer: the next press isn't held back, and
+/// a held one switches it once (Space: the dialog binds ↵).
+#[gpui_kit::test]
+fn a_press_after_the_status_items_click_switches_once(cx: &mut TestAppContext) {
+    let (_dir, path) = switched_off();
+    let (shell, mut cx) = open_database(cx, path.clone());
+    let cx = &mut cx;
+    assert!(shows("status-ai-access", cx));
+    cx.update(|window, cx| window.click("status-ai-access", cx));
+    cx.run_until_parked();
+    redraw(cx);
+    assert_eq!(on_clients(&shell, cx), (true, View::Home, Section::Clients));
+    assert_eq!(ai_access(&shell, &path, cx), (false, false));
+
+    key_down("space", false, cx);
+    redraw(cx);
+    for is_held in [true, false] {
+        key_down("space", is_held, cx);
+        redraw(cx);
+    }
+    key_up("space", cx);
+    redraw(cx);
+    assert_eq!(ai_access(&shell, &path, cx), (true, true), "switched once");
 }
 
 #[test]

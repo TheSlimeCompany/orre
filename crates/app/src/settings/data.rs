@@ -54,6 +54,9 @@ pub struct AiData {
     pub requests: Vec<RequestRow>,
     /// Calls in the last 7 days, every client: the panel's Access log count.
     pub calls_week: u64,
+    /// Calls refused since local midnight, every client: the off banner's
+    /// count. A summary row counts as the calls it stands for.
+    pub refused_today: u64,
     /// Every client name in the log, for the log's client filter.
     pub log_clients: Vec<String>,
 }

@@ -123,7 +123,7 @@ in D1.4") and the solid danger button's hover and pressed colours ("Status colou
 | `--color-text-muted` | `#8E8E93` | Secondary text, labels, inactive tabs, default icons |
 | `--color-text-faint` | `#5C5C61` | Tertiary text, counts, field prefixes (X/Y) |
 | `--color-iris` | `#A5A0F0` | Selection outline, selected-row bar, measurement labels, focus ring, notification dot; 7.5:1 on canvas |
-| `--color-iris-soft` | `#A5A0F029` | Selected row background (with the 2px `iris` bar on its left edge: the fill alone is 1.3:1) |
+| `--color-iris-soft` | `#988EFE1C` | Selected row background (with the 2px `iris` bar on its left edge: the fill alone is 1.3:1) |
 | `--color-iris-hover` | `#A5A0F01A` | Iris hover tint |
 | `--color-moldavite` | `#7CC48A` | AI agent: primary agent buttons, agent name, live dots, progress |
 | `--color-moldavite-soft` | `#7CC48A1F` | Agent count badges |

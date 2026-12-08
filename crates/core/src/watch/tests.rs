@@ -299,6 +299,22 @@ fn a_client_and_a_setting_are_the_settings() {
     assert_eq!(watcher.check().unwrap(), topics(&[Topic::Settings]));
 }
 
+/// A call `orre mcp` logs is the Settings topic: the off banner and the
+/// Access log count it (SLI-180).
+#[test]
+fn an_access_log_row_is_the_settings() {
+    let dir = TempDir::new().unwrap();
+    let (path, mut watcher) = watched(&dir);
+
+    write(
+        &path,
+        "INSERT INTO mcp_access_log (client, tool, outcome) \
+         VALUES ('claude-code', 'get_totals', 'refused_off')",
+    );
+    assert_eq!(watcher.check().unwrap(), topics(&[Topic::Settings]));
+    assert_eq!(watcher.check().unwrap(), Check::Unchanged);
+}
+
 #[test]
 fn a_checkpoint_changes_the_stamp_and_no_topic() {
     let dir = TempDir::new().unwrap();
