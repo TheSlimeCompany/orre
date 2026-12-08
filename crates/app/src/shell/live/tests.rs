@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use chrono::NaiveDate;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use orre_core::access_log::{self, NewEntry, Outcome};
 use orre_core::account::{self, AccountEdit, AccountKind, NewAccount};
 use orre_core::db::Database;
 use orre_core::exclusion::ExclusionReason;
@@ -569,6 +570,52 @@ fn a_client_enabled_outside_shows_in_settings_and_the_status_bar(cx: &mut TestAp
         cx.update(|_, cx| shell.read(cx).status(cx).ai),
         Ai::Connected(before + 1)
     );
+}
+
+/// With AI access off, a call `orre mcp` refuses and logs shows in the off
+/// banner's count at the next check, with no reopening (SLI-180).
+#[gpui_kit::test]
+fn the_off_banners_count_follows_refusals_logged_outside(cx: &mut TestAppContext) {
+    let scratch = Scratch::seeded();
+    let (shell, cx) = open(cx, &scratch, View::Home);
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_settings(None, window, cx)));
+    orre_core::setting::set_mcp_enabled(&mut scratch.db(), false).unwrap();
+    check(&shell, cx);
+    let refused_today = |shell: &Entity<ShellView>, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let ai = shell.read(cx).settings().read(cx).ai();
+            assert!(!ai.on, "off");
+            ai.refused_today
+        })
+    };
+    assert_eq!(refused_today(&shell, cx), 0);
+
+    // Logged now, as the server does, so after local midnight.
+    let refuse = |scratch: &Scratch| {
+        access_log::append(
+            &mut scratch.db(),
+            &NewEntry {
+                client: ClientName::new(fixture::AGENT).unwrap(),
+                tool: "get_totals".into(),
+                access_level: Some(AccessLevel::Standard),
+                outcome: Outcome::RefusedOff,
+                purpose: None,
+                args_redacted_json: "{}".into(),
+                row_count: 0,
+                result_hash: None,
+                withheld_count: 0,
+            },
+        )
+        .unwrap();
+    };
+    refuse(&scratch);
+    assert_eq!(check(&shell, cx), topics(&[Topic::Settings]));
+    assert_eq!(refused_today(&shell, cx), 1);
+
+    refuse(&scratch);
+    refuse(&scratch);
+    assert_eq!(check(&shell, cx), topics(&[Topic::Settings]));
+    assert_eq!(refused_today(&shell, cx), 3);
 }
 
 /// The sidebar's "AI access is off" row (SLI-175) follows the kill switch

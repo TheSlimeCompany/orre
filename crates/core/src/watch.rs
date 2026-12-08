@@ -61,8 +61,8 @@
 //!
 //! What no topic sees, and what it would take:
 //!
-//! - Budgets, schedules (skips and matches), exchange rates, tags'
-//!   links to transactions, and the MCP access log: no topic covers them.
+//! - Budgets, schedules (skips and matches), exchange rates and tags'
+//!   links to transactions: no topic covers them.
 //!   Each is a table of its own that a view could be reloaded for; adding
 //!   one is a query here.
 //! - A change to a transaction's own columns that records no change batch
@@ -105,7 +105,8 @@ pub enum Topic {
     /// Rules and their actions, merchant aliases and categories: what
     /// decides how a transaction is named and filed.
     Rules,
-    /// MCP clients (name, enabled, access level, status) and the settings.
+    /// MCP clients (name, enabled, access level, status), the settings and
+    /// the MCP access log (its row count and newest ID).
     Settings,
 }
 
@@ -552,7 +553,14 @@ fn queries(topic: Topic) -> Vec<String> {
             .into_iter()
             .map(rows)
             .collect(),
-        Topic::Settings => [&MCP_CLIENT, &SETTING].into_iter().map(rows).collect(),
+        Topic::Settings => vec![
+            rows(&MCP_CLIENT),
+            rows(&SETTING),
+            // The access log, which `orre mcp` writes: the off banner's and
+            // the Access log's counts. A summary row is a new row of its own,
+            // so the count and newest ID move with it and no sum is needed.
+            "SELECT count(*), coalesce(max(id), 0) FROM mcp_access_log".to_string(),
+        ],
     }
 }
 
