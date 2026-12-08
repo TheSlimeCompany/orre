@@ -74,7 +74,10 @@ pub mod color {
     /// unread dot (7.5:1 on canvas).
     pub const IRIS: Rgba = opaque(0xA5A0F0);
     /// `--color-iris-soft`: selected row background.
-    pub const IRIS_SOFT: Rgba = translucent(0xA5A0F029);
+    ///
+    /// Composited over `canvas` #18181A it is #262533, so the accent switch
+    /// track on a selected row is 3.13:1 (SLI-187).
+    pub const IRIS_SOFT: Rgba = translucent(0x988EFE1C);
     /// `--color-iris-hover`: iris hover tint.
     pub const IRIS_HOVER: Rgba = translucent(0xA5A0F01A);
     /// `--color-moldavite`: AI agent: primary agent buttons, agent name, live
@@ -1539,7 +1542,7 @@ pub(crate) mod tests {
 
     #[test]
     fn colors_round_trip_through_hex() {
-        assert_eq!(hex(color::IRIS_SOFT), "#A5A0F029");
+        assert_eq!(hex(color::IRIS_SOFT), "#988EFE1C");
         assert_eq!(hex(color::CHROME), "#0F0F10");
         assert_eq!(color::ON_LIGHT, color::CHROME);
     }

@@ -190,8 +190,8 @@ pub(crate) mod tests {
         let selected_hover = iris(color::HOVER);
         let dialog = iris(color::FLOAT);
         let menu = over(color::HOVER, color::FLOAT);
-        assert_eq!(hex(selected_hover), "#3A3A4A");
-        assert_eq!(hex(dialog), "#2B2B39");
+        assert_eq!(hex(selected_hover), "#333141");
+        assert_eq!(hex(dialog), "#22212F");
         assert_eq!(hex(menu), "#26262A");
         for (fill, name) in [
             (iris(color::CANVAS), "iris-soft over canvas"),
@@ -206,12 +206,22 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_switch_track_reads_on_a_selected_row() {
+        // SLI-187: a selected client row's switch draws its on-track in
+        // `accent` over `iris-soft` composited on `canvas`.
+        let selected = over(color::IRIS_SOFT, color::CANVAS);
+        assert_eq!(hex(selected), "#262533");
+        let track = contrast(crate::theme::tokens::v0_2::color::ACCENT, selected);
+        assert!(track >= 3.0, "accent track on a selected row: {track:.2}:1");
+    }
+
+    #[test]
     fn an_undone_change_reads_in_every_state() {
         // SLI-96: an undone history row's text is `muted_for(selected)`, and
         // its "Undone" tag `text-secondary` in every state, on canvas, the
         // selected fill, and in theory the selected fill over a hovered row.
         let selected_hover = over(color::IRIS_SOFT, color::HOVER);
-        assert_eq!(hex(selected_hover), "#3A3A4A");
+        assert_eq!(hex(selected_hover), "#333141");
         for (selected, fill, name) in [
             (false, color::CANVAS, "canvas"),
             (
