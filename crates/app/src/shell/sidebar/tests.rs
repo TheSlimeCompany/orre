@@ -5,6 +5,7 @@ use gpui_kit::{
 };
 use orre_core::access_log::{self, NewEntry, Outcome};
 use orre_core::db::Database;
+use orre_core::inbox as core_inbox;
 use orre_core::mcp_client::ClientName;
 use orre_core::setting;
 use tempfile::TempDir;
@@ -16,6 +17,7 @@ use crate::shell::describe::SidebarDescription;
 use crate::shell::window_state::WindowStore;
 use crate::shell::{SAVE_DELAY, ShellView, View};
 use crate::theme::tokens::v0_2::{color, size, spacing, typography};
+use crate::ui::nav_item::NAV_COUNT_COLOR;
 use crate::ui::tests::contrast;
 
 fn init(cx: &mut TestAppContext) {
@@ -875,4 +877,198 @@ fn the_sidebar_reads_on_its_ground() {
     // The mark beside the wordmark is a non-text graphic.
     assert!(contrast(BRAND.mark, color::SIDEBAR) >= 3.);
     assert!(contrast(color::INK, color::SIDEBAR) >= 4.5, "the wordmark");
+}
+
+// The Inbox count on Home (SLI-184) ---------------------------------------------
+
+/// Files `n` rule suggestions from an AI client into the database at
+/// `path`, as the MCP server would, and returns their ids.
+fn file_suggestions(path: &std::path::Path, n: usize) -> Vec<core_inbox::SuggestionId> {
+    let mut db = Database::open(path).unwrap();
+    let client = ClientName::new("claude-code").unwrap();
+    (0..n)
+        .map(|i| {
+            core_inbox::file_suggestion(
+                &mut db,
+                &client,
+                &core_inbox::NewSuggestion {
+                    kind: core_inbox::SuggestionKind::Rule,
+                    payload: serde_json::json!({"match_field": "description",
+                        "match_kind": "contains", "pattern": format!("SHOP {i}"),
+                        "actions": [{"kind": "set_category", "value": "bills"}]}),
+                    rationale: None,
+                },
+            )
+            .unwrap()
+            .id
+        })
+        .collect()
+}
+
+/// A database with `n` pending suggestions from an AI client.
+fn with_suggestions(n: usize) -> (TempDir, std::path::PathBuf) {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("orre.db");
+    file_suggestions(&path, n);
+    (dir, path)
+}
+
+/// The shell on `view` over the database at `path`, watching it for
+/// another process's writes as `orre` does, everything read.
+fn open_watched(
+    cx: &mut TestAppContext,
+    path: std::path::PathBuf,
+    view: View,
+) -> (Entity<ShellView>, VisualTestContext) {
+    init(cx);
+    let watched = crate::shell::live::baseline(&path);
+    let (window, shell) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                cx.new(|cx| {
+                    let mut shell = ShellView::from_database(view, Ok(path), window, cx);
+                    shell.watch(watched, cx);
+                    shell
+                })
+            })
+        })
+        .expect("open test window");
+    let mut cx = VisualTestContext::from_window(window, cx);
+    cx.run_until_parked();
+    redraw(&mut cx);
+    (shell, cx)
+}
+
+/// One live check, as the timer runs it, then a frame.
+fn check_changes(shell: &Entity<ShellView>, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| shell.update(cx, |shell, cx| shell.check_changes(cx)));
+    cx.run_until_parked();
+    redraw(cx);
+}
+
+/// The count drawn at the end of the Home row, if one is.
+fn home_count(cx: &mut VisualTestContext) -> Option<String> {
+    cx.update(|window, _| {
+        window
+            .try_find(HOME_COUNT_ID)
+            .map(|count| count.label().unwrap_or_default().to_owned())
+    })
+}
+
+#[gpui_kit::test]
+fn the_home_row_ends_with_the_inbox_count(cx: &mut TestAppContext) {
+    let (_dir, path) = with_suggestions(3);
+    let (shell, mut cx) = open_watched(cx, path, View::Ledger);
+    let cx = &mut cx;
+    assert_eq!(
+        cx.update(|_, cx| shell.read(cx).inbox().read(cx).badge()),
+        3
+    );
+    assert_eq!(home_count(cx).as_deref(), Some("3"));
+    // It is the rightmost thing on the row, after the ⌘1 lane, inside the
+    // row's 8px padding.
+    let (row, count) = cx.update(|window, _| {
+        (
+            window.find("nav-home").bounds(),
+            window.find(HOME_COUNT_ID).bounds(),
+        )
+    });
+    assert_eq!(
+        count.right(),
+        row.right() - spacing::S2,
+        "{row:?} {count:?}"
+    );
+    assert!(
+        count.left() > row.right() - spacing::S2 - spacing::S6,
+        "after the shortcut lane: {row:?} {count:?}"
+    );
+    // The row is still Home, by name: the count doesn't rename it.
+    let label = cx.update(|window, _| window.find("nav-home").label().map(str::to_owned));
+    assert_eq!(label.as_deref(), Some("Home"));
+    // No other place counts anything.
+    assert_eq!(
+        cx.update(|window, _| window.find_all(HOME_COUNT_ID).len()),
+        1
+    );
+}
+
+#[gpui_kit::test]
+fn the_home_row_shows_no_count_at_zero(cx: &mut TestAppContext) {
+    let (_dir, path) = with_suggestions(0);
+    let (shell, mut cx) = open_watched(cx, path, View::Ledger);
+    let cx = &mut cx;
+    assert_eq!(
+        cx.update(|_, cx| shell.read(cx).inbox().read(cx).badge()),
+        0
+    );
+    assert_eq!(home_count(cx), None, "no element, never a 0");
+    assert!(shows("nav-home", cx));
+}
+
+#[gpui_kit::test]
+fn the_count_follows_suggestions_arriving_and_clearing_live(cx: &mut TestAppContext) {
+    let (_dir, path) = with_suggestions(0);
+    let (shell, mut cx) = open_watched(cx, path.clone(), View::Ledger);
+    let cx = &mut cx;
+    assert_eq!(home_count(cx), None);
+
+    // Another process files two: the next check shows them, no reload.
+    let filed = file_suggestions(&path, 2);
+    check_changes(&shell, cx);
+    assert_eq!(home_count(cx).as_deref(), Some("2"));
+
+    // One is rejected in a terminal: the count drops.
+    let mut db = Database::open(&path).unwrap();
+    core_inbox::reject(&mut db, filed[0], None).unwrap();
+    check_changes(&shell, cx);
+    assert_eq!(home_count(cx).as_deref(), Some("1"));
+
+    // The last one goes: the count goes with it.
+    core_inbox::reject(&mut db, filed[1], None).unwrap();
+    check_changes(&shell, cx);
+    assert_eq!(home_count(cx), None);
+    assert_eq!(view(&shell, cx), View::Ledger, "nothing navigated");
+}
+
+/// The row with a count still opens Home, from its label or its count.
+#[gpui_kit::test]
+fn the_home_row_with_a_count_still_opens_home(cx: &mut TestAppContext) {
+    let (_dir, path) = with_suggestions(3);
+    let (shell, mut cx) = open_watched(cx, path, View::Ledger);
+    let cx = &mut cx;
+    cx.update(|window, cx| window.click("nav-home", cx));
+    redraw(cx);
+    assert_eq!(view(&shell, cx), View::Home);
+
+    cx.update(|window, cx| window.click("nav-ledger", cx));
+    redraw(cx);
+    assert_eq!(view(&shell, cx), View::Ledger);
+    cx.update(|window, cx| window.click(HOME_COUNT_ID, cx));
+    redraw(cx);
+    assert_eq!(view(&shell, cx), View::Home, "clicking the count");
+    assert_eq!(
+        home_count(cx).as_deref(),
+        Some("3"),
+        "opening Home clears nothing"
+    );
+
+    // ↵ on the focused row opens it too.
+    cx.update(|window, cx| window.click("nav-ledger", cx));
+    focus(Item::Place(Place::Home), &shell, cx);
+    press("enter", cx);
+    assert_eq!(view(&shell, cx), View::Home);
+}
+
+#[test]
+fn the_count_reads_on_the_sidebar() {
+    // A plain number in `ink-2`: text, so 4.5:1 on the `sidebar` ground.
+    assert_eq!(NAV_COUNT_COLOR, color::INK_2);
+    let ratio = contrast(NAV_COUNT_COLOR, color::SIDEBAR);
+    assert!(ratio >= 4.5, "count on sidebar: {ratio:.2}:1");
+    // Home is usually current, and the row fills on hover: the count
+    // reads on those fills too.
+    for fill in [color::SURFACE, color::SURFACE_HOVER] {
+        let ratio = contrast(NAV_COUNT_COLOR, fill);
+        assert!(ratio >= 4.5, "count on {fill:?}: {ratio:.2}:1");
+    }
 }

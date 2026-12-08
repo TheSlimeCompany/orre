@@ -1,6 +1,7 @@
 //! The sidebar (`docs/DESIGN.md` → "Layout" and "Components" → **Nav**):
 //! 224 wide on `sidebar`, with a hairline right edge. Top to bottom: the
-//! wordmark, the three places ([`Place::ALL`]), and at the
+//! wordmark, the three places ([`Place::ALL`]), Home ending with the Inbox
+//! count (plain `ink-2`, hidden at zero; SLI-184), and at the
 //! foot "Import a file" and Settings, then under a hairline the "AI access
 //! is off" row (SLI-175) while the kill switch is off, and the storage
 //! line. Settings and the AI row open the Settings dialog over the open
@@ -57,6 +58,8 @@ const CONTEXT: &str = "OrreSidebar";
 pub const SIDEBAR_ID: &str = "sidebar";
 /// The wordmark's element id.
 pub const WORDMARK_ID: &str = "sidebar-wordmark";
+/// The Inbox count at the end of the Home row (SLI-184).
+pub const HOME_COUNT_ID: &str = "nav-home-count";
 /// "Import a file"'s element id.
 pub const IMPORT_ID: &str = "nav-import";
 /// The foot's Settings item's element id.
@@ -326,12 +329,18 @@ impl ShellView {
                     .child(Tracked::new(WORDMARK, BRAND.wordmark)),
             );
 
+        // Home ends with the Inbox count; the shell redraws as it changes.
+        let inbox = self.inbox.read(cx).badge();
         let places = place_shortcuts(&Place::ALL)
             .into_iter()
             .map(|(binding, place)| {
                 let nav = NavItem::new(place.element_id(), place.glyph(), place.label())
                     .shortcut(keys(&binding))
                     .current(self.view == place.view());
+                let nav = match place {
+                    Place::Home => nav.count(HOME_COUNT_ID, inbox),
+                    Place::Ledger | Place::Accounts => nav,
+                };
                 item(nav, Item::Place(place), cx)
             });
         let places: Vec<_> = places.collect();
