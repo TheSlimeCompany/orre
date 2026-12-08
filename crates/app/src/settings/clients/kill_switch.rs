@@ -11,7 +11,10 @@ use std::collections::BTreeSet;
 
 use gpui_kit::test::TestQueryExt as _;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{
+    AppContext as _, Entity, KeyDownEvent, KeyUpEvent, Keystroke, PlatformInput, TestAppContext,
+    VisualTestContext,
+};
 use orre_core::access_log::{self, NewEntry, Outcome};
 use orre_core::db::Database;
 use orre_core::mcp_client::{self, AccessLevel, ClientAccess, ClientName};
@@ -711,6 +714,65 @@ fn the_kill_switch_is_the_last_tab_stop_before_done(cx: &mut TestAppContext) {
     press("space", cx);
     assert!(!settings_open(&shell, cx), "the next stop is Done");
     assert_eq!(ai_on(&settings, cx), before);
+}
+
+/// `key` down on the focused element, `is_held` as the platform says.
+fn key_down(key: &'static str, is_held: bool, cx: &mut VisualTestContext) {
+    let keystroke = Keystroke::parse(key).expect("a keystroke");
+    cx.update(move |window, cx| {
+        window.dispatch_event(
+            PlatformInput::KeyDown(KeyDownEvent {
+                keystroke,
+                is_held,
+                prefer_character_input: false,
+            }),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+}
+
+/// `key` released on the focused element.
+fn key_up(key: &'static str, cx: &mut VisualTestContext) {
+    let keystroke = Keystroke::parse(key).expect("a keystroke");
+    cx.update(move |window, cx| {
+        window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+    });
+    cx.run_until_parked();
+}
+
+/// F1 (SLI-157): focus that lands on the kill switch while a key is down
+/// (the AI row's ↵ moves it there) waits for that key's release: its
+/// repeats, with `is_held` or without as X11 sends them, and its key-up
+/// never switch it. The next press does, once.
+#[gpui_kit::test]
+fn a_key_held_as_focus_arrives_never_switches_the_kill_switch(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_shell, settings, cx) = open(cx, &scratch);
+    let on = |cx: &mut VisualTestContext| {
+        let stored = setting::mcp_enabled(&scratch.db().reader().unwrap()).unwrap();
+        (stored, ai_on(&settings, cx))
+    };
+    assert_eq!(on(cx), (true, true));
+    cx.update(|window, cx| window.blur(cx));
+    redraw(cx);
+
+    key_down("space", false, cx);
+    cx.update(|window, cx| settings.update(cx, |view, cx| view.focus_kill_switch(window, cx)));
+    redraw(cx);
+    assert!(cx.update(|window, cx| settings.read(cx).kill_switch_focus.is_focused(window)));
+    for is_held in [true, true, false, false] {
+        key_down("space", is_held, cx);
+        redraw(cx);
+    }
+    key_up("space", cx);
+    redraw(cx);
+    assert_eq!(on(cx), (true, true), "the held key's release doesn't count");
+
+    key_down("space", false, cx);
+    key_up("space", cx);
+    redraw(cx);
+    assert_eq!(on(cx), (false, false), "a fresh press switches it once");
 }
 
 #[test]
