@@ -37,7 +37,7 @@
 //!   clicked: the sample data refuses it and the failure bar says so
 //!   (composed, M3.10 review follow-up);
 //! - `sidebar-ai-on` and `sidebar-ai-off`: the whole window on Home with
-//!   the 0.2 sidebar (SLI-160): the wordmark, the three places, the foot,
+//!   the 0.2 sidebar: the wordmark, the three places, the foot,
 //!   and the storage line; `-off` with AI access off, so the foot's "AI
 //!   access is off" row shows (SLI-175, board "Nav · AI access off");
 //! - `settings`: Settings · AI clients on sample data (Paper `AQ2-0`, title

@@ -50,8 +50,8 @@ fn secondary(key: &str) -> String {
     }
 }
 
-/// The nav's three places, in order, with ⌘1–⌘3 (SLI-160, `DESIGN.md` →
-/// "Nav"). Inbox, Rules and Settings aren't places.
+/// The nav's three places, in order, with ⌘1–⌘3 (`DESIGN.md` → "Nav").
+/// Inbox, Rules and Settings aren't places.
 #[test]
 fn the_nav_is_exactly_home_ledger_and_accounts() {
     let labels: Vec<_> = View::PLACES.into_iter().map(View::label).collect();

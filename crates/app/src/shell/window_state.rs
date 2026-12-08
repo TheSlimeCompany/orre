@@ -154,8 +154,8 @@ fn title_bar_on(bounds: Bounds<Pixels>, display: Bounds<Pixels>) -> bool {
 
 /// The view to open: the saved one if it's a place or Settings
 /// ([`View::is_restored`]), else [`View::default`]: when there's none, the
-/// key isn't a view this build has (Trends, Budgets, Net worth and Reviews
-/// went with SLI-160), or it's the Inbox or Rules, which aren't places.
+/// key isn't a view this build has (there are no Trends, Budgets, Net
+/// worth or Reviews), or it's the Inbox or Rules, which aren't places.
 pub fn restored_view(saved: Option<&WindowState>) -> View {
     saved
         .and_then(|state| state.view.as_deref())

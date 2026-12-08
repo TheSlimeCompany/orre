@@ -1,6 +1,6 @@
-//! The sidebar (SLI-160; `docs/DESIGN.md` → "Layout" and "Components" →
-//! **Nav**): 224 wide on `sidebar`, with a hairline right edge. Top to
-//! bottom: the wordmark, the three places ([`View::PLACES`]), and at the
+//! The sidebar (`docs/DESIGN.md` → "Layout" and "Components" → **Nav**):
+//! 224 wide on `sidebar`, with a hairline right edge. Top to bottom: the
+//! wordmark, the three places ([`Place::ALL`]), and at the
 //! foot "Import a file" and Settings, then under a hairline the "AI access
 //! is off" row (SLI-175) while the kill switch is off, and the storage
 //! line.
@@ -12,8 +12,11 @@
 //! The "AI access is off" row reads the switch only through
 //! [`SettingsView::ai_on`](crate::settings::SettingsView::ai_on), which the
 //! shell already redraws on, and Settings reads again when another process
-//! flips it ([`super::live`]). Clicking it opens Settings on AI clients
-//! ([`ShellView::show_ai_clients`]); it never writes the switch.
+//! flips it ([`super::live`]). Reading it opens no write path. Clicking it
+//! opens Settings on AI clients ([`ShellView::show_ai_clients`]): opening
+//! Settings reloads the clients, which flushes refused calls into the
+//! access log, and the window state is saved as for any navigation; neither
+//! touches the switch.
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -55,6 +58,8 @@ pub const SIDEBAR_ID: &str = "sidebar";
 pub const WORDMARK_ID: &str = "sidebar-wordmark";
 /// "Import a file"'s element id.
 pub const IMPORT_ID: &str = "nav-import";
+/// The foot's Settings item's element id.
+pub const SETTINGS_ID: &str = "nav-settings";
 /// The "AI access is off" row's element id.
 pub const AI_OFF_ID: &str = "nav-ai-access-off";
 /// The storage line's element id.
@@ -101,10 +106,64 @@ pub(crate) const BRAND: Brand = Brand {
 /// The wordmark's type: `font-mono` at `text-wordmark`, tracked.
 pub(crate) const WORDMARK: TextRole = typography::WORDMARK;
 
+/// One of the sidebar's three places: the views ⌘1–⌘3 open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Home,
+    Ledger,
+    Accounts,
+}
+
+impl Place {
+    /// The places, in order: [`View::PLACES`] as places.
+    pub const ALL: [Place; 3] = [Place::Home, Place::Ledger, Place::Accounts];
+
+    /// The view it opens.
+    pub fn view(self) -> View {
+        match self {
+            Place::Home => View::Home,
+            Place::Ledger => View::Ledger,
+            Place::Accounts => View::Accounts,
+        }
+    }
+
+    /// The name on its item: its view's.
+    pub fn label(self) -> &'static str {
+        self.view().label()
+    }
+
+    /// Its item's element id.
+    pub fn element_id(self) -> &'static str {
+        match self {
+            Place::Home => "nav-home",
+            Place::Ledger => "nav-ledger",
+            Place::Accounts => "nav-accounts",
+        }
+    }
+
+    /// Its item's icon.
+    pub fn glyph(self) -> Glyph {
+        match self {
+            Place::Home => Glyph::Home,
+            Place::Ledger => Glyph::Ledger,
+            Place::Accounts => Glyph::Account,
+        }
+    }
+
+    /// Its position in [`Place::ALL`].
+    pub fn index(self) -> usize {
+        match self {
+            Place::Home => 0,
+            Place::Ledger => 1,
+            Place::Accounts => 2,
+        }
+    }
+}
+
 /// One of the sidebar's items, in the order Tab and ↓ reach them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
-    Place(View),
+    Place(Place),
     Import,
     Settings,
     /// Only while AI access is off.
@@ -133,13 +192,7 @@ impl Sidebar {
 
     fn handle(&self, item: Item) -> &FocusHandle {
         match item {
-            Item::Place(view) => {
-                let index = View::PLACES
-                    .iter()
-                    .position(|place| *place == view)
-                    .unwrap_or_default();
-                &self.places[index]
-            }
+            Item::Place(place) => &self.places[place.index()],
             Item::Import => &self.import,
             Item::Settings => &self.settings,
             Item::AiAccessOff => &self.ai_off,
@@ -148,7 +201,7 @@ impl Sidebar {
 
     /// The item with keyboard focus, if one has it.
     pub fn focused(&self, window: &Window) -> Option<Item> {
-        View::PLACES
+        Place::ALL
             .map(Item::Place)
             .into_iter()
             .chain([Item::Import, Item::Settings, Item::AiAccessOff])
@@ -181,7 +234,7 @@ impl ShellView {
 
     /// The items drawn now, top to bottom.
     fn sidebar_items(&self, cx: &App) -> Vec<Item> {
-        let mut items: Vec<_> = View::PLACES.map(Item::Place).into();
+        let mut items: Vec<_> = Place::ALL.map(Item::Place).into();
         items.extend([Item::Import, Item::Settings]);
         if self.ai_access_off(cx) {
             items.push(Item::AiAccessOff);
@@ -193,8 +246,8 @@ impl ShellView {
     #[cfg(any(test, feature = "dev-driver"))]
     pub(super) fn sidebar_shown(&self, cx: &App) -> Shown {
         Shown {
-            places: View::PLACES
-                .map(|view| (view.label(), self.view == view))
+            places: Place::ALL
+                .map(|place| (place.label(), self.view == place.view()))
                 .into(),
             foot: vec![
                 (IMPORT_LABEL, false),
@@ -228,7 +281,7 @@ impl ShellView {
     /// on its item, so ↑ ↓ go on from there.
     fn open_sidebar_item(&mut self, item: Item, window: &mut Window, cx: &mut Context<Self>) {
         match item {
-            Item::Place(view) => self.show(view, window, cx),
+            Item::Place(place) => self.show(place.view(), window, cx),
             Item::Import => {
                 self.open_import(None, window, cx);
                 return;
@@ -266,18 +319,13 @@ impl ShellView {
                     .child(Tracked::new(WORDMARK, BRAND.wordmark)),
             );
 
-        let places = place_shortcuts(&View::PLACES)
+        let places = place_shortcuts(&Place::ALL)
             .into_iter()
-            .map(|(binding, view)| {
-                let icon = match view {
-                    View::Home => Glyph::Home,
-                    View::Ledger => Glyph::Ledger,
-                    _ => Glyph::Account,
-                };
-                let nav = NavItem::new(view.element_id().unwrap_or_default(), icon, view.label())
+            .map(|(binding, place)| {
+                let nav = NavItem::new(place.element_id(), place.glyph(), place.label())
                     .shortcut(keys(&binding))
-                    .current(self.view == view);
-                item(nav, Item::Place(view), cx)
+                    .current(self.view == place.view());
+                item(nav, Item::Place(place), cx)
             });
         let places: Vec<_> = places.collect();
 
@@ -289,14 +337,10 @@ impl ShellView {
             cx,
         );
         let settings = item(
-            NavItem::new(
-                View::Settings.element_id().unwrap_or_default(),
-                Glyph::Settings,
-                View::Settings.label(),
-            )
-            .shortcut(keys("secondary-,"))
-            .current(self.view == View::Settings)
-            .action(),
+            NavItem::new(SETTINGS_ID, Glyph::Settings, View::Settings.label())
+                .shortcut(keys("secondary-,"))
+                .current(self.view == View::Settings)
+                .action(),
             Item::Settings,
             cx,
         );

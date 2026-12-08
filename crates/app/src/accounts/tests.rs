@@ -103,9 +103,9 @@ fn click(id: &str, cx: &mut VisualTestContext) {
     redraw(cx);
 }
 
-/// Since SLI-160 the panel is on Home and the account inspector on the
-/// Ledger: shows whichever of the two draws `id`, if it isn't drawn.
-/// Where it's drawn nowhere, the view and focus are put back.
+/// The panel is on Home and the account inspector on the Ledger: shows
+/// whichever of the two draws `id`, if it isn't drawn. Where it's drawn
+/// nowhere, the view and focus are put back.
 fn reach(id: &str, cx: &mut VisualTestContext) {
     if drawn(id, cx) {
         return;

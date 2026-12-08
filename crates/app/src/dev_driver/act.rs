@@ -26,7 +26,7 @@ pub fn act(
     window.render_frame(cx);
     match command {
         Command::Describe => Ok(format!("{:#?}", shell.read(cx).describe(window, cx))),
-        // Inbox and Rules have no sidebar item to click (SLI-160).
+        // Inbox and Rules have no sidebar item to click.
         Command::Show(view) => {
             shell.update(cx, |shell, cx| shell.show(*view, window, cx));
             Ok(DONE.to_owned())

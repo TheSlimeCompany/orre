@@ -4,7 +4,7 @@
 //! One place in the sidebar (Home ⌘1, Ledger ⌘2, Accounts ⌘3), or a foot item
 //! with the same anatomy ("Import a file" ⌘I, "Settings" ⌘,). Drawn with
 //! [`tokens::v0_2`](crate::theme::tokens::v0_2) only. The shell's sidebar
-//! draws them (`crate::shell::sidebar`, SLI-160).
+//! draws them (`crate::shell::sidebar`).
 //!
 //! Accessibility: a place is a [`Role::Link`] (it goes somewhere, like a
 //! link in a site's navigation) and reports itself selected while current;

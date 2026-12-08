@@ -434,7 +434,7 @@ fn every_button_transactions_describes_can_be_run(cx: &mut TestAppContext) {
     checked += assert_buttons_run(&shell, cx, "a transaction selected");
     ok("press shift-down", &shell, cx);
     checked += assert_buttons_run(&shell, cx, "two selected");
-    // The accounts' buttons are Accounts' since SLI-160.
+    // The accounts' buttons are Accounts', not the Ledger's.
     ok("show accounts", &shell, cx);
     checked += assert_buttons_run(&shell, cx, "Accounts");
     assert!(checked > 0, "no buttons were described");

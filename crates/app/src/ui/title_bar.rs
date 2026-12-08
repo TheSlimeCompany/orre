@@ -1,7 +1,7 @@
 //! The title bar (`docs/DESIGN.md` → "Components" → **Title bar**, Paper
 //! `OU-0`): the window's drag area, the command bar and the window
 //! controls, over the view. Orre's mark and wordmark, the places and
-//! Settings are in the sidebar since SLI-160 (`crate::shell::sidebar`).
+//! Settings are in the sidebar (`crate::shell::sidebar`).
 //! The command bar is optional and Shell leaves it out until the command
 //! palette exists (v0.2): a bar and ⌘K hint that do nothing read as broken.
 //!

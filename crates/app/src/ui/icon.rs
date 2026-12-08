@@ -178,13 +178,13 @@ pub enum Glyph {
     /// The empty Owed to you queue's icon: [`Glyph::Owed`] scaled to 16px,
     /// its 1px stroke scaled with it (Paper `GCN-0`). 16px.
     OwedLarge,
-    /// Home, the first place in the sidebar: a house (SLI-160). 16px,
+    /// Home, the first place in the sidebar: a house. 16px,
     /// stroke 1.5.
     Home,
-    /// The Ledger, the second place: lines of a register (SLI-160). 16px,
+    /// The Ledger, the second place: lines of a register. 16px,
     /// stroke 1.5.
     Ledger,
-    /// The sidebar's storage line: a drive (SLI-160). 16px, stroke 1.5;
+    /// The sidebar's storage line: a drive. 16px, stroke 1.5;
     /// the sidebar draws it at 13px.
     Drive,
 }

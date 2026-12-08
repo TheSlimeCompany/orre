@@ -1,4 +1,4 @@
-//! W1-3 and SLI-160: a build without `dev-samples` (the release build, and
+//! W1-3: a build without `dev-samples` (the release build, and
 //! `cargo test` without features) has no sample data and no `--showcase`,
 //! and its nav is the three places with ⌘1–⌘3. Integration tests link the
 //! library as that build compiles it, not under `cfg(test)`, so these see

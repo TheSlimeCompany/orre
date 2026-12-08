@@ -1,6 +1,8 @@
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Entity, Role, TestAppContext, VisualTestContext, WindowOptions};
+use orre_core::access_log::{self, NewEntry, Outcome};
 use orre_core::db::Database;
+use orre_core::mcp_client::ClientName;
 use orre_core::setting;
 use tempfile::TempDir;
 
@@ -8,7 +10,8 @@ use super::*;
 use crate::accounts::{self, Accounts};
 use crate::settings::{Section, SettingsView};
 use crate::shell::describe::SidebarDescription;
-use crate::shell::{ShellView, View};
+use crate::shell::window_state::WindowStore;
+use crate::shell::{SAVE_DELAY, ShellView, View};
 use crate::theme::tokens::v0_2::{color, size, spacing, typography};
 use crate::ui::tests::contrast;
 
@@ -44,7 +47,8 @@ fn open(
     (shell, cx)
 }
 
-/// The shell on Home over the database at `path`, in a real window.
+/// The shell on Home over the database at `path`, in a real window,
+/// keeping its window state there as `orre` does.
 fn open_database(
     cx: &mut TestAppContext,
     path: std::path::PathBuf,
@@ -53,7 +57,12 @@ fn open_database(
     let (window, shell) = cx
         .update(|cx| {
             gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
-                cx.new(|cx| ShellView::from_database(View::Home, Ok(path), window, cx))
+                cx.new(|cx| {
+                    let store = WindowStore::new(path.clone());
+                    let mut shell = ShellView::from_database(View::Home, Ok(path), window, cx);
+                    shell.keep_window_state(store, window, cx);
+                    shell
+                })
             })
         })
         .expect("open test window");
@@ -101,6 +110,25 @@ fn the_brand_is_the_accent_mark_and_the_capitalised_wordmark() {
 }
 
 #[test]
+fn the_places_are_the_views_that_are_places() {
+    assert_eq!(Place::ALL.map(Place::view), View::PLACES);
+    for place in Place::ALL {
+        assert!(place.view().is_place(), "{place:?}");
+        assert_eq!(place.label(), place.view().label());
+    }
+    assert_eq!(
+        Place::ALL.map(Place::element_id),
+        ["nav-home", "nav-ledger", "nav-accounts"]
+    );
+    assert_eq!(
+        Place::ALL.map(Place::glyph),
+        [Glyph::Home, Glyph::Ledger, Glyph::Account]
+    );
+    assert_eq!(Place::ALL.map(Place::index), [0, 1, 2]);
+    assert_eq!(SETTINGS_ID, "nav-settings");
+}
+
+#[test]
 fn the_sidebar_is_drawn_with_the_layout_tokens() {
     assert_eq!(size::SIDEBAR, gpui_kit::px(224.));
     assert_eq!(BLOCK_PADDING, spacing::S4);
@@ -118,7 +146,7 @@ fn the_sidebar_has_the_wordmark_places_foot_and_storage_line(cx: &mut TestAppCon
         "nav-ledger",
         "nav-accounts",
         IMPORT_ID,
-        "nav-settings",
+        SETTINGS_ID,
         STORAGE_ID,
     ] {
         assert!(shows(id, cx), "{id}");
@@ -144,7 +172,7 @@ fn the_sidebar_has_the_wordmark_places_foot_and_storage_line(cx: &mut TestAppCon
         "nav-ledger",
         "nav-accounts",
         IMPORT_ID,
-        "nav-settings",
+        SETTINGS_ID,
         STORAGE_ID,
     ];
     let tops: Vec<_> = order.iter().map(|id| top(id, cx)).collect();
@@ -199,7 +227,7 @@ fn up_and_down_move_focus_through_the_sidebar(cx: &mut TestAppContext) {
     press("tab", cx);
     assert_eq!(
         focused(&shell, cx),
-        Some(Item::Place(View::Home)),
+        Some(Item::Place(Place::Home)),
         "Tab reaches the nav"
     );
     let mut seen = Vec::new();
@@ -210,8 +238,8 @@ fn up_and_down_move_focus_through_the_sidebar(cx: &mut TestAppContext) {
     assert_eq!(
         seen,
         [
-            Some(Item::Place(View::Ledger)),
-            Some(Item::Place(View::Accounts)),
+            Some(Item::Place(Place::Ledger)),
+            Some(Item::Place(Place::Accounts)),
             Some(Item::Import),
             Some(Item::Settings),
             Some(Item::Settings),
@@ -219,7 +247,7 @@ fn up_and_down_move_focus_through_the_sidebar(cx: &mut TestAppContext) {
         "↓ stops at the last item while AI access is on"
     );
     press("up up", cx);
-    assert_eq!(focused(&shell, cx), Some(Item::Place(View::Accounts)));
+    assert_eq!(focused(&shell, cx), Some(Item::Place(Place::Accounts)));
     assert_eq!(view(&shell, cx), View::Ledger, "moving doesn't open");
     let described = cx.update(|window, cx| shell.read(cx).describe(window, cx).focus);
     assert_eq!(described.as_deref(), Some("Accounts"));
@@ -233,7 +261,7 @@ fn enter_opens_the_focused_place(cx: &mut TestAppContext) {
     assert_eq!(view(&shell, cx), View::Ledger);
     assert_eq!(
         focused(&shell, cx),
-        Some(Item::Place(View::Ledger)),
+        Some(Item::Place(Place::Ledger)),
         "focus stays on the item"
     );
     press("down enter", cx);
@@ -326,35 +354,87 @@ fn setting_rows(path: &std::path::Path) -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
-#[gpui_kit::test]
-fn clicking_or_entering_it_opens_settings_on_mcp_and_never_writes_the_switch(
-    cx: &mut TestAppContext,
-) {
+/// The kill switch's row, as stored.
+fn switch_row(rows: &[(String, Vec<u8>)]) -> Option<Vec<u8>> {
+    rows.iter()
+        .find(|(key, _)| key == setting::MCP_ENABLED)
+        .map(|(_, value)| value.clone())
+}
+
+/// The rows but `app.window`, the one that may change: the shell saves the
+/// window's view and size [`SAVE_DELAY`] after any navigation.
+fn without_window(rows: &[(String, Vec<u8>)]) -> Vec<(String, Vec<u8>)> {
+    rows.iter()
+        .filter(|(key, _)| key != setting::WINDOW_STATE)
+        .cloned()
+        .collect()
+}
+
+/// Every call in `mcp_access_log`: client, tool and outcome, in order.
+fn logged_calls(path: &std::path::Path) -> Vec<(String, String, String)> {
+    let connection = rusqlite::Connection::open(path).unwrap();
+    let mut statement = connection
+        .prepare("SELECT client, tool, outcome FROM mcp_access_log ORDER BY id")
+        .unwrap();
+    statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+/// A scratch database with AI access off.
+fn switched_off() -> (TempDir, std::path::PathBuf) {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("orre.db");
-    {
-        let mut db = Database::open(&path).unwrap();
-        setting::set_mcp_enabled(&mut db, false).unwrap();
-    }
+    let mut db = Database::open(&path).unwrap();
+    setting::set_mcp_enabled(&mut db, false).unwrap();
+    (dir, path)
+}
+
+fn on_clients(shell: &Entity<ShellView>, cx: &mut VisualTestContext) -> (View, Section) {
+    cx.update(|_, cx| {
+        let shell = shell.read(cx);
+        (shell.view(), shell.settings().read(cx).section())
+    })
+}
+
+/// Opening Settings writes: it reloads the clients, which flushes refused
+/// calls into the access log, and the window state is saved as for any
+/// navigation. Neither changes the switch, and nothing else is written.
+#[gpui_kit::test]
+fn clicking_or_entering_it_opens_settings_on_mcp_and_never_changes_the_switch(
+    cx: &mut TestAppContext,
+) {
+    let (_dir, path) = switched_off();
     let before = setting_rows(&path);
-    assert!(!before.is_empty(), "the switch is stored");
+    assert!(switch_row(&before).is_some(), "the switch is stored");
+    let calls = logged_calls(&path);
     let (shell, mut cx) = open_database(cx, path.clone());
     let cx = &mut cx;
     let unchanged = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(SAVE_DELAY);
         cx.run_until_parked();
-        assert!(!setting::mcp_enabled(&Database::open(&path).unwrap().reader().unwrap()).unwrap());
-        assert_eq!(
-            setting_rows(&path),
-            before,
-            "the setting table is untouched"
+        assert!(
+            !setting::mcp_enabled(&Database::open(&path).unwrap().reader().unwrap()).unwrap(),
+            "the kill switch is still off"
         );
-        let _ = cx;
-    };
-    let on_clients = |shell: &Entity<ShellView>, cx: &mut VisualTestContext| {
-        cx.update(|_, cx| {
-            let shell = shell.read(cx);
-            (shell.view(), shell.settings().read(cx).section())
-        })
+        let after = setting_rows(&path);
+        assert_eq!(
+            switch_row(&after),
+            switch_row(&before),
+            "the switch's row, byte for byte"
+        );
+        assert_eq!(
+            without_window(&after),
+            without_window(&before),
+            "no other setting changed"
+        );
+        assert_eq!(
+            logged_calls(&path),
+            calls,
+            "no call was pending, so none is logged"
+        );
     };
     assert!(shows(AI_OFF_ID, cx), "read from the database");
 
@@ -362,6 +442,12 @@ fn clicking_or_entering_it_opens_settings_on_mcp_and_never_writes_the_switch(
     cx.run_until_parked();
     assert_eq!(on_clients(&shell, cx), (View::Settings, Section::Clients));
     unchanged(cx);
+    assert!(
+        setting_rows(&path)
+            .iter()
+            .any(|(key, _)| key == setting::WINDOW_STATE),
+        "the window state was saved, as for any navigation"
+    );
 
     // Back to Home on another section; then ↵ on the row.
     cx.update(|window, cx| {
@@ -382,6 +468,53 @@ fn clicking_or_entering_it_opens_settings_on_mcp_and_never_writes_the_switch(
     press("enter", cx);
     assert_eq!(on_clients(&shell, cx), (View::Settings, Section::Clients));
     unchanged(cx);
+}
+
+/// A call refused while the database couldn't be opened waits in the
+/// pending file; opening Settings from the row moves exactly it into the
+/// access log, and the switch stays off.
+#[gpui_kit::test]
+fn opening_settings_from_it_logs_a_pending_call_and_leaves_the_switch_off(cx: &mut TestAppContext) {
+    let (_dir, path) = switched_off();
+    let (shell, mut cx) = open_database(cx, path.clone());
+    let cx = &mut cx;
+    let switch = switch_row(&setting_rows(&path));
+    assert!(logged_calls(&path).is_empty(), "nothing logged yet");
+    access_log::pending::record(
+        &path,
+        &NewEntry {
+            client: ClientName::new("codex").unwrap(),
+            tool: "monthly_summary".to_owned(),
+            access_level: None,
+            outcome: Outcome::RefusedUnavailable,
+            purpose: None,
+            args_redacted_json: "{}".to_owned(),
+            row_count: 0,
+            result_hash: None,
+            withheld_count: 0,
+        },
+    )
+    .unwrap();
+
+    cx.update(|window, cx| window.click(AI_OFF_ID, cx));
+    cx.executor().advance_clock(SAVE_DELAY);
+    cx.run_until_parked();
+    assert_eq!(on_clients(&shell, cx), (View::Settings, Section::Clients));
+    assert_eq!(
+        logged_calls(&path),
+        [(
+            "codex".to_owned(),
+            "monthly_summary".to_owned(),
+            "refused_unavailable".to_owned()
+        )],
+        "the flush logged exactly the pending call"
+    );
+    assert!(!setting::mcp_enabled(&Database::open(&path).unwrap().reader().unwrap()).unwrap());
+    assert_eq!(
+        switch_row(&setting_rows(&path)),
+        switch,
+        "nothing wrote the switch"
+    );
 }
 
 #[test]

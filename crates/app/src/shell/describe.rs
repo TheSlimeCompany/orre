@@ -32,7 +32,7 @@ pub struct ShellDescription {
     /// The open view's label ("Settings" for Settings).
     pub view: &'static str,
     pub screen: Screen,
-    /// The sidebar (SLI-160).
+    /// The sidebar.
     pub sidebar: SidebarDescription,
     /// The dialog open over the window, if any.
     pub dialog: Option<DialogShown>,
@@ -43,7 +43,7 @@ pub struct ShellDescription {
     /// Code".
     pub arrival: Option<String>,
     /// The Inbox's badge count, and whether it's unseen (LU.5). No nav
-    /// item draws it since SLI-160.
+    /// item draws it.
     pub inbox_badge: Option<(usize, bool)>,
 }
 
@@ -110,8 +110,8 @@ impl ShellView {
                     .accounts
                     .read(cx)
                     .describe(inspector.as_ref().map(|inspector| inspector.read(cx)), cx);
-                // The Ledger draws the account inspector, not the panel
-                // (SLI-160): its rows, keys, menu and undo bar are Home's.
+                // The Ledger draws the account inspector, not the panel: its
+                // rows, keys, menu and undo bar are Home's.
                 let accounts = AccountsDescription {
                     net_worth: Vec::new(),
                     sections: Vec::new(),

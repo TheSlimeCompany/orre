@@ -500,7 +500,7 @@ fn the_panels_account_filters_the_table(cx: &mut TestAppContext) {
     let view = cx.update(|_, cx| shell.read(cx).transactions().clone());
     assert_eq!(listed(&view, cx).len(), 4);
 
-    // The panel is Home's since SLI-160; the Ledger follows it.
+    // The panel is Home's; the Ledger follows it.
     click(format!("account-{}", scratch.current), cx);
     cx.update(|window, cx| shell.update(cx, |shell, cx| shell.show(View::Ledger, window, cx)));
     redraw(cx);

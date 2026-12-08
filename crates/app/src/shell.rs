@@ -1,8 +1,8 @@
 //! The app shell (ROADMAP M3.1; `docs/DESIGN.md` → "Finance screens"): the
 //! one window `orre` opens, and the frame every view sits in.
 //!
-//! Navigation is three places in a sidebar (SLI-160, `DESIGN.md` →
-//! "Layout" and "Nav"; [`sidebar`]): Home, the Ledger and Accounts, with
+//! Navigation is three places in a sidebar (`DESIGN.md` → "Layout" and
+//! "Nav"; [`sidebar`]): Home, the Ledger and Accounts, with
 //! "Import a file" and Settings at its foot. Beside it, top to bottom: the
 //! title bar (the drag area and window controls), and the body, with the
 //! view's left panel and its canvas (and inspector); the status bar runs
@@ -171,7 +171,7 @@ pub enum View {
 
 impl View {
     /// The sidebar's places, in order, each opened by ⌘ and its number
-    /// (SLI-160, `DESIGN.md` → "Nav").
+    /// (`DESIGN.md` → "Nav").
     pub const PLACES: [View; 3] = [View::Home, View::Ledger, View::Accounts];
 
     /// Every view: the places, the Inbox, Rules, then Settings.
@@ -198,7 +198,8 @@ impl View {
     }
 
     /// The view saved under `key`, if this build has it. Windows saved
-    /// before SLI-160 named Home "overview" and the Ledger "transactions".
+    /// under the old keys `overview` and `transactions` open on Home and
+    /// the Ledger.
     pub fn from_key(key: &str) -> Option<View> {
         match key {
             "overview" => Some(View::Home),
@@ -219,15 +220,14 @@ impl View {
         }
     }
 
-    /// The element id of its sidebar item: a place's, or the foot's
-    /// Settings. The Inbox and Rules have none.
+    /// The element id of its sidebar item: a place's. The others have
+    /// none.
     pub fn element_id(self) -> Option<&'static str> {
         match self {
             View::Home => Some("nav-home"),
             View::Ledger => Some("nav-ledger"),
             View::Accounts => Some("nav-accounts"),
-            View::Settings => Some("nav-settings"),
-            View::Inbox | View::Rules => None,
+            View::Inbox | View::Rules | View::Settings => None,
         }
     }
 
@@ -261,11 +261,11 @@ impl View {
 
 /// Each of `places` with its shortcut: ⌘ and its number from 1, in order,
 /// so the numbers have no holes.
-pub fn place_shortcuts(places: &[View]) -> Vec<(String, View)> {
+pub fn place_shortcuts<P: Copy>(places: &[P]) -> Vec<(String, P)> {
     places
         .iter()
         .enumerate()
-        .map(|(index, view)| (format!("secondary-{}", index + 1), *view))
+        .map(|(index, place)| (format!("secondary-{}", index + 1), *place))
         .collect()
 }
 
@@ -1382,7 +1382,8 @@ impl ShellView {
         }
     }
 
-    /// Opens Settings on AI clients: the status bar's AI item.
+    /// Opens Settings on AI clients: the status bar's AI item and the
+    /// sidebar's "AI access is off" row.
     pub fn show_ai_clients(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show(View::Settings, window, cx);
         self.settings
