@@ -13,15 +13,18 @@ earlier one, only the current rule is stated, with the record that set it.
 
 ### The Settings view
 
-`orre_app::settings` (M3.15, M3.16; `DESIGN.md` → "Settings"). The title bar's
-Settings button or ⌘, opens it. Its panel has AI ACCESS (Clients, Access log) and DATA
-(Backups, Export…), with the data file's path at its foot. `SettingsView` makes every
+`orre_app::settings` (M3.15, M3.16; `DESIGN.md` → "Settings: a dialog"). The title
+bar's Settings button or ⌘, opens it as a dialog over the open view (SLI-162, record
+"Settings as a dialog"): tabs MCP (Clients, Access log), Backups, Export and Month
+start; a footer whose left lane says what just happened and whose one optional slot a
+page can fill; Done. `SettingsView` makes every
 change through `settings::store::SettingsStore`, which opens the database per call
 through `backup::gate::open` (see `app.md` → "The app"); the rules are core's, and the
 CLI's `ai-access`, `backup`, `restore` and `export` are the reference behaviour.
 Reads run on the UI thread; backing up, checking a backup and restoring run on a
 background thread. The Enable, Remove client, Delete backup, Restore and Export dialogs
-are opened by the shell from `SettingsEvent`s. Times are read and made local through
+are opened by the shell from `SettingsEvent`s: Delete backup stacks over Settings, the
+others take its place and give it back when they close. Times are read and made local through
 SQLite (`orre_core::clock`; "Settings, AI access and backups (built)", point 4).
 Export… writes the file the system's save dialog names, through `export::to_file`,
 which refuses the database and its sidecar files (`Error::IsDatabase`); the columns are
@@ -88,7 +91,8 @@ supersedes "local backups", point 3.
   of the 12 calendar months (UTC) before the current one (`KEEP_MONTHS`).
   `backup::rotate` (selection in `backup::to_delete`) runs after each automatic backup;
   a failed rotation is logged and doesn't fail the backup. Nothing is deleted when the
-  app starts. Settings groups them as Recent and One a month (`backup::detail::monthly`).
+  app starts. Settings groups them as Recent and One a month by the same rule
+  (`backup::kept`).
 - **Manual backups** are never selected or counted by rotation: they stay until the
   user deletes them. Backups are unencrypted, so they hold deleted reports and undone
   imports until deleted.
@@ -268,6 +272,8 @@ the build. Everything else follows `DESIGN.md` → "Settings" or the records abo
    current database's). "Since this backup" counts committed imports, applied change
    batches and suggestions created after it. "Recent" and "One a month" follow
    rotation: an automatic backup outside the 10 most recent automatic ones is a month's.
+   *Changed 2026-12-08 (SLI-162):* only when it's its month's newest within the
+   window; see "Decision record: Settings as a dialog", 7.
    *Changed 2026-11-19 (R.12):* the Backups screen also shows the total size and has
    Delete backup… ("Decision record: backup retention and presets").
    *Changed 2026-11-28 (SLI-41, SLI-57):* it also counts transactions added by hand
@@ -521,3 +527,77 @@ of "Decision record: a restore switches AI access off" had read back as done.
    `ORRE_UPDATE_SCHEMA_SNAPSHOT=1 cargo test -p orre-core --lib
    db::schema_snapshot_tests` rewrites the file. It writes only when the variable is
    exactly `1`.
+
+### Decision record: Settings as a dialog (2026-12-08)
+
+SLI-162 (`DESIGN.md` → "Settings: a dialog", "Backups and restore", "Dialog").
+
+1. **Settings is a dialog, not a view.** `SettingsView` renders itself as a
+   `ui::dialog::Dialog` over the open view. `View::Settings` stays only as a route: the
+   title bar's button, ⌘, and the dev driver's `show settings` open the dialog through
+   it, and the shell's open view is never `Settings`, so the saved window state never
+   holds it: Settings doesn't reopen on relaunch, by intent. Removing
+   the variant would have touched the window state, the dev driver's commands and the
+   snapshots for no behaviour; a later change can drop it.
+2. **The shell's dialog slot is a base and at most one stacked dialog**
+   (`shell::Dialogs { base, stacked: Option<_> }`), so a stacked dialog without a base
+   can't be represented; `stack_dialog` with nothing open does nothing. Escape and
+   focus go to the one on top. The Delete backup confirm stacks over Settings (layer
+   1). Restore, Enable, Remove client and Export replace Settings in the same scrim and
+   reopen it when they close (`replace_settings`); each open dialog keeps what its
+   closing does, so `close_dialog` (as the dialog's Cancel) gives Settings back too. A
+   restore comes back to Settings
+   → Backups with the report in the footer. `open_settings(Some(section))` opens it on
+   a page (the status bar's AI item; SLI-175's "AI access is off").
+3. **The footer's left lane replaces the notification bar.** What just happened stays
+   until the next thing happens, a tab changes, or Settings closes. One optional footer
+   element per page sits between the lane and Done (`footer_element`): the one control
+   a page owns, no lane system; SLI-157 puts MCP's kill switch there. A page's own line
+   (Backups' total, SLI-176's Categories and Merchant names lines) goes in the lane.
+   The lane's figures are tabular Inter in `text-secondary`, never mono (SLI-177's
+   rule).
+4. **A backup opens in its row**, one at a time (`opened_backup`), apart from the
+   selection the arrows move. Restore, Delete, Show in folder and Save a copy act on the
+   opened one. B, R and ⌘O are bound around the tabs and the Backups page, ↵ in the
+   list. Back up now selects the new backup, scrolled into view, without opening it; the
+   lane says what it holds. Above Restore this backup… the opened row says the books are
+   backed up first only when it can be restored, that a newer Orre made it when it did
+   ("Made by a newer Orre (schema N). Update Orre to restore it."), and nothing when it
+   couldn't be read. Both the Restore and Delete titles say the year (SLI-71), though
+   the row leaves the current year out.
+5. **Widths** come from two constants in `settings.rs`: `SETTINGS_DIALOG_WIDTH`
+   (0.2's `size::DIALOG`, 760) and `NARROW_DIALOG_WIDTH` (0.2's `size::DIALOG_NARROW`,
+   600; SLI-171). `ui::dialog::Dialog` gained additive
+   `width`, `height`, `close`, `close_disabled` and `layer`; without them a dialog is
+   drawn as before, with no close control.
+6. **Not changed:** which restores are refused and the checks behind them, retention,
+   when backups are taken, and how the failures of Back up now, Save a copy and Delete
+   are shown. Restore can't report its steps one by one without a progress hook in
+   core's restore; its fourth row says only that Orre opens the restored books.
+7. **The groups follow rotation's own rule** (SLI-162 AC1; `DESIGN.md`: "Recent
+   holds the last 10 automatic backups and every one the user took; One a month the
+   newest automatic backup of each earlier month, for a year"). `backup::kept` says, for
+   each backup at a time, `Recent`, `Monthly` or `Not`; `backup::to_delete` is its
+   `Not`s, so the two can't drift. It replaces `detail::monthly`, which listed every
+   automatic backup past the recent ten. **Core changed** (it was app-only before): the
+   rule moved, retention didn't. A `Not` backup (a second one in a month, one older than
+   the year, or a planted file) is in neither group and isn't in the footer's "N backups,
+   X MB in all" either, which counts the rows the groups show. It stays on disk
+   until the next automatic backup's rotation, and `orre backup --list`, which lists
+   files, still lists it. `DESIGN.md`'s footer line ("14 backups, 61.9 MB in all") doesn't
+   say whether it means the rows or the files; if it means the files, the filter at the
+   top of `settings::backups::total` is the one line to drop. A group of its own would need
+   copy from Paper.
+8. **Enter presses the focused button** (SLI-162 AC4/AC8). The stock button's
+   Enter and Space are a key-down listener that clicks on the key-up, and GPUI dispatches
+   a key's bound action before key-down listeners. The stock `gpui-base` dialog binds
+   Enter to its Confirm action in its `Dialog` context, and Orre's dialogs decline it
+   (`on_ok` returns false) without passing the key on, so Enter on a dialog's button
+   never reached it. Space has no binding, which is why it worked. Every Orre button's
+   wrapper now has the `OrreButton` key context, and `ui::button::init` (from
+   `shell::init`) binds Enter to `NoAction` there: deeper than any container's context,
+   it outranks their Enter bindings only while a button has focus, and the button's own
+   activation runs, once, on the key-up. Elsewhere in a dialog, or in a list or panel,
+   Enter is bound as before; the panels' own Confirm handlers already passed Enter on to
+   a focused button, so nothing that worked changes. Not a dev-driver artefact:
+   `orre dev press` sends a key-down and a key-up, as a key does.

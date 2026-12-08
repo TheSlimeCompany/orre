@@ -68,8 +68,20 @@ pub fn local(time: DateTime<Utc>) -> chrono::NaiveDateTime {
         .unwrap_or_else(|| time.naive_utc())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A fixed [`now`] for a test, so what it shows doesn't hang on the
+    /// date it runs.
+    pub(crate) static FIXED_NOW: std::cell::Cell<Option<Clock>> =
+        const { std::cell::Cell::new(None) };
+}
+
 /// The time now, and today's local date.
 pub fn now() -> Result<Clock, StoreError> {
+    #[cfg(test)]
+    if let Some(clock) = FIXED_NOW.with(std::cell::Cell::get) {
+        return Ok(clock);
+    }
     Ok(Clock {
         now: clock::now()?,
         today: schedule::local_today()?,
@@ -196,9 +208,9 @@ impl SettingsStore {
         Ok(LogPage { rows, more })
     }
 
-    /// Every backup, newest first, with what each holds and why it was
-    /// taken.
-    pub fn load_backups(&self) -> Result<BackupsData, StoreError> {
+    /// Every backup, newest first, with what each holds, why it was taken
+    /// and which group lists it at `clock`'s time (`backup::kept`).
+    pub fn load_backups(&self, clock: &Clock) -> Result<BackupsData, StoreError> {
         let db = self.open()?;
         let backups = backup::list(db.path())?;
         let contents: Vec<Option<Contents>> = backups
@@ -216,7 +228,7 @@ impl SettingsStore {
             .map(|contents| contents.map(|contents| contents.schema_version))
             .collect();
         let details = detail::details(&db, &backups, &versions)?;
-        let monthly = detail::monthly(&backups);
+        let kept = backup::kept(&backups, clock.now);
         let locals = clock::local(
             &backups
                 .iter()
@@ -227,17 +239,15 @@ impl SettingsStore {
             .into_iter()
             .zip(contents)
             .zip(details)
-            .zip(monthly)
+            .zip(kept)
             .zip(locals)
-            .map(
-                |((((backup, contents), detail), monthly), local)| BackupRow {
-                    backup,
-                    local,
-                    contents,
-                    detail,
-                    monthly,
-                },
-            )
+            .map(|((((backup, contents), detail), kept), local)| BackupRow {
+                backup,
+                local,
+                contents,
+                detail,
+                kept,
+            })
             .collect();
         Ok(BackupsData {
             rows,
@@ -464,10 +474,10 @@ mod tests {
         drop(Database::open(store.database()).unwrap());
         let (backup, contents) = store.back_up().unwrap();
         assert_eq!(contents.unwrap().transactions, 0);
-        let data = store.load_backups().unwrap();
+        let data = store.load_backups(&now().unwrap()).unwrap();
         assert_eq!(data.rows.len(), 1);
         assert_eq!(data.rows[0].backup, backup);
-        assert!(!data.rows[0].monthly);
+        assert_eq!(data.rows[0].kept, backup::Kept::Recent);
         assert!(store.assess(&backup.path).unwrap().is_ready());
         assert!(
             store

@@ -13,7 +13,7 @@ use tempfile::TempDir;
 
 use super::describe::{
     Action, Body, CallDescription, ClientDescription, ClientsDescription, Dialog, Header,
-    Inspector, LogDescription, PanelRow, RequestDescription, Section, SettingsDescription,
+    Inspector, LogDescription, RequestDescription, Section, SettingsDescription,
 };
 use super::*;
 use crate::accounts::Accounts;
@@ -99,8 +99,37 @@ fn redraw(cx: &mut VisualTestContext) {
 }
 
 fn click(id: &str, cx: &mut VisualTestContext) {
-    let id = gpui_kit::SharedString::from(id.to_owned());
-    cx.update(move |window, cx| window.click(id, cx));
+    // Under a v0.1 page's list, its inspector scrolls: down to the control.
+    let name = |id: &str| gpui_kit::ElementId::from(gpui_kit::SharedString::from(id.to_owned()));
+    for _ in 0..20 {
+        let scroller = cx.update(|window, _| {
+            use gpui_kit::test::TestQueryExt as _;
+            let target = window
+                .elements()
+                .into_iter()
+                .find(|element| element.path().last() == Some(&name(id)))?;
+            if target.visible() {
+                return None;
+            }
+            target
+                .path()
+                .contains(&name(INSPECTOR_SCROLL))
+                .then(|| name(INSPECTOR_SCROLL))
+        });
+        let Some(scroller) = scroller else { break };
+        cx.update(|window, cx| {
+            window.scroll(
+                scroller,
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                    gpui_kit::px(0.),
+                    gpui_kit::px(-60.),
+                )),
+                cx,
+            )
+        });
+        redraw(cx);
+    }
+    cx.update(move |window, cx| window.click(name(id), cx));
     redraw(cx);
 }
 
@@ -159,6 +188,23 @@ fn requests(shown: &SettingsDescription) -> Vec<String> {
 /// The log's calls, newest first.
 fn calls(shown: &SettingsDescription) -> Vec<&CallDescription> {
     log(shown).days.iter().flat_map(|day| &day.calls).collect()
+}
+
+/// Opens the selected backup in its row, as ↵ in the list does (Back up
+/// now selects the new backup but leaves it closed).
+fn open_selected(settings: &Entity<SettingsView>, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| settings.update(cx, |view, cx| view.open_selected_backup(cx)));
+    redraw(cx);
+}
+
+/// The open tab's label.
+fn selected_tab(shown: &SettingsDescription) -> &'static str {
+    shown
+        .tabs
+        .iter()
+        .find(|(_, selected)| *selected)
+        .map(|(label, _)| *label)
+        .expect("a tab is open")
 }
 
 fn button(label: &str, enabled: bool) -> Action {
@@ -295,9 +341,7 @@ fn ignore_hides_a_request_and_remove_forgets_a_client(cx: &mut TestAppContext) {
         "{shown:?}"
     );
     assert_eq!(shown.inspector, None);
-    assert_eq!(shown.panel[0].count.as_deref(), Some("0"));
     // Its log stays.
-    assert_eq!(shown.panel[1].count.as_deref(), Some("2"));
     assert_eq!(
         access_log::recent(&scratch.db().reader().unwrap(), 10)
             .unwrap()
@@ -357,7 +401,7 @@ fn the_access_log_shows_calls_and_filters_by_client(cx: &mut TestAppContext) {
     click("open-access-log", cx);
     let shown = describe(&shell, &settings, cx);
     assert_eq!(shown.title, "Access log");
-    assert!(shown.panel[1].selected);
+    assert_eq!(selected_tab(&shown), "MCP");
     assert_eq!(
         log(&shown).filters,
         ("claude-code".to_owned(), "Last 7 days")
@@ -439,18 +483,22 @@ fn back_up_now_then_restore_it(cx: &mut TestAppContext) {
     let Body::Backups(body) = &shown.body else {
         panic!("not Backups: {shown:?}")
     };
-    let recent: Vec<(&str, bool)> = body.groups[0]
+    let recent: Vec<(&str, bool, bool)> = body.groups[0]
         .1
         .iter()
-        .map(|row| (row.reason.as_str(), row.selected))
+        .map(|row| (row.reason.as_str(), row.selected, row.opened))
         .collect();
     assert_eq!(body.groups[0].0, "Recent");
-    assert_eq!(recent, [("Backed up by you", true)]);
-    assert_eq!(shown.panel[2].count.as_deref(), Some("1"));
+    assert_eq!(
+        recent,
+        [("Backed up by you", true, false)],
+        "first in Recent, selected, not opened"
+    );
 
     // A change after the backup, which restoring takes back.
     mcp_client::remove(&mut scratch.db(), &name("claude-code")).unwrap();
 
+    open_selected(&settings, cx);
     click("restore-backup", cx);
     cx.run_until_parked();
     let dialog = describe(&shell, &settings, cx).dialog.expect("the dialog");
@@ -566,10 +614,10 @@ fn since_this_backup_is_read_in_the_background(cx: &mut TestAppContext) {
         .expect("the new backup");
     let since_of = |cx: &mut VisualTestContext| cx.update(|_, cx| settings.read(cx).since.clone());
 
-    // Selecting the older backup starts a read; nothing shows until it
+    // Opening the older backup starts a read; nothing shows until it
     // lands, then its deletion does.
     let path = older.path.clone();
-    cx.update(|_, cx| settings.update(cx, |view, cx| view.select_backup(path, cx)));
+    cx.update(|_, cx| settings.update(cx, |view, cx| view.open_backup(path, cx)));
     assert!(
         since_of(cx).is_none_or(|(read, _)| read != older.path),
         "not read yet"
@@ -612,17 +660,21 @@ fn the_backups_total_and_deleting_a_backup(cx: &mut TestAppContext) {
         manual.taken_at - chrono::TimeDelta::days(1),
     );
     std::fs::write(backup::backups_dir(&scratch.path).join(&automatic), "x").unwrap();
-    click("settings-clients", cx);
+    click("settings-mcp", cx);
     click("settings-backups", cx);
+    open_selected(&settings, cx);
 
     let shown = describe(&shell, &settings, cx);
     let Body::Backups(body) = &shown.body else {
         panic!("not Backups: {shown:?}")
     };
     let total = body.total.clone().expect("the total");
-    assert!(total.starts_with("2 backups · "), "{total}");
-    assert!(total.ends_with(" MB in total"), "{total}");
-    let inspector = shown.inspector.expect("the newest is selected");
+    assert!(total.starts_with("2 backups, "), "{total}");
+    assert!(
+        total.ends_with(" in all. They stay on this computer and are full copies of your books."),
+        "{total}"
+    );
+    let inspector = shown.inspector.expect("the one just taken is open");
     assert_eq!(
         inspector.sections.last().unwrap().actions,
         [button("Delete backup…", true)]
@@ -665,7 +717,7 @@ fn the_backups_total_and_deleting_a_backup(cx: &mut TestAppContext) {
     let Body::Backups(body) = &shown.body else {
         panic!("not Backups: {shown:?}")
     };
-    assert!(body.total.as_deref().unwrap().starts_with("1 backup · "));
+    assert!(body.total.as_deref().unwrap().starts_with("1 backup, "));
 }
 
 #[gpui_kit::test]
@@ -723,12 +775,6 @@ fn the_export_dialog_counts_and_follows_its_toggles(cx: &mut TestAppContext) {
 fn the_sample_clients_are_described_in_full(cx: &mut TestAppContext) {
     let settings = cx.new(SettingsView::fixture_off);
     let shown = cx.update(|cx| settings.read(cx).describe());
-    let panel = |label, count: Option<&str>, selected| PanelRow {
-        label,
-        count: count.map(str::to_owned),
-        flagged: false,
-        selected,
-    };
     let client = |name: &str, level, last: &str, calls: &str, on, selected| ClientDescription {
         name: name.to_owned(),
         level,
@@ -739,18 +785,15 @@ fn the_sample_clients_are_described_in_full(cx: &mut TestAppContext) {
     };
     let row = |label: &str, value: &str| (label.to_owned(), value.to_owned());
     let key = |label: &str, key: &'static str| Action::keyed(label, key, true);
-    let backups = fixture::backups().rows.len().to_string();
     assert_eq!(
         shown,
         SettingsDescription {
-            panel: vec![
-                panel("Clients", Some("3"), true),
-                panel("Access log", Some("226"), false),
-                panel("Backups", Some(&backups), false),
-                panel("Export…", None, false),
-                panel("Month start", Some("25th"), false),
+            tabs: vec![
+                ("MCP", true),
+                ("Backups", false),
+                ("Export", false),
+                ("Month start", false),
             ],
-            data_file: "~/.local/share/orre/orre.db".to_owned(),
             title: "AI clients",
             caption: "Each client sees only what its access level allows · nothing is shared \
                       until you enable a client",
@@ -817,7 +860,6 @@ fn the_sample_clients_are_described_in_full(cx: &mut TestAppContext) {
             }),
             notice: None,
             dialog: None,
-            panel_keys: vec![key("Move up", "up"), key("Move down", "down")],
             list_keys: vec![key("Move up", "up"), key("Move down", "down")],
         }
     );
@@ -1153,7 +1195,7 @@ fn month_start_body(shown: &SettingsDescription) -> &super::describe::MonthStart
 }
 
 /// M4.11: the month start is set from its select and the Weekends control,
-/// applies at once (no Save), and the preview, panel and inspector follow.
+/// applies at once (no Save), and the preview and inspector follow.
 #[gpui_kit::test]
 fn the_month_start_is_set_at_once_from_the_select_and_the_weekends_control(
     cx: &mut TestAppContext,
@@ -1166,13 +1208,7 @@ fn the_month_start_is_set_at_once_from_the_select_and_the_weekends_control(
     click("settings-month-start", cx);
     let shown = describe(&shell, &settings, cx);
     assert_eq!(shown.title, "Month start");
-    assert_eq!(
-        shown
-            .panel
-            .last()
-            .map(|row| (row.label, row.count.as_deref(), row.selected)),
-        Some(("Month start", Some("1st"), true))
-    );
+    assert_eq!(selected_tab(&shown), "Month start");
     let body = month_start_body(&shown);
     assert_eq!(body.starts_on, "1st of the month");
     assert_eq!(body.weekends, "Leave it");
@@ -1198,7 +1234,6 @@ fn the_month_start_is_set_at_once_from_the_select_and_the_weekends_control(
     assert_eq!(body.starts_on, "25th of the month");
     assert_eq!(body.months, month_start::preview(today, the_25th));
     assert!(body.helper.starts_with("Months keep their name."));
-    assert_eq!(shown.panel.last().unwrap().count.as_deref(), Some("25th"));
     let header = &shown.inspector.as_ref().unwrap().header;
     assert_eq!(
         (header.figure.as_deref(), header.caption.as_deref()),
@@ -1232,7 +1267,6 @@ fn the_month_start_is_set_at_once_from_the_select_and_the_weekends_control(
         month_start_body(&shown).months,
         month_start::preview(today, last)
     );
-    assert_eq!(shown.panel.last().unwrap().count.as_deref(), Some("Last"));
 }
 
 /// Sample data can't change: the rule stays and the notification says why.
@@ -1260,4 +1294,5 @@ fn the_sample_month_start_cannot_change(cx: &mut TestAppContext) {
 }
 
 /// The Restore dialog's refusals (SLI-71).
+mod dialog;
 mod refusal;

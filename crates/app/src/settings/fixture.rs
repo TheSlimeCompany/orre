@@ -22,9 +22,6 @@ use super::data::{
     AiData, BackupRow, BackupsData, ClientRow, Clock, ExportChoices, LogRow, RequestRow,
 };
 
-/// The data file's path in the panel's foot (Paper `BRB-0`).
-pub const DATA_FILE: &str = "~/.local/share/orre/orre.db";
-
 /// The sample month start: the 25th, moved to the Friday before a
 /// weekend (Paper `K57-0`).
 pub fn month_start() -> MonthStart {
@@ -368,7 +365,11 @@ pub fn backups() -> BackupsData {
                     rules: 14,
                 }),
                 detail,
-                monthly: index >= 10,
+                kept: if index >= 10 {
+                    backup::Kept::Monthly
+                } else {
+                    backup::Kept::Recent
+                },
             }
         })
         .collect();

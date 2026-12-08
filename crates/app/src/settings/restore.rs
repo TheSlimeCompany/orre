@@ -24,12 +24,24 @@
 //! and SLI-48 one that AI clients are off afterwards, since SLI-71
 //! [`refusal::AI_OFF_PARAGRAPH`] (`orre restore` prints
 //! [`AI_OFF_AFTER_RESTORE`]).
+//!
+//! SLI-162 draws its happy path in 0.2 (`docs/DESIGN.md` → "Backups and
+//! restore"): it takes Settings' place in the scrim, 760 wide with a close
+//! control. While the checks run, their rows are there already, the first
+//! "checking…", the others "not checked yet", and the footer says
+//! "Checking the file… Nothing changes until you restore." with Cancel
+//! focused and Restore off. Once they pass, Restore takes focus. While it
+//! restores, a fourth row says Orre opens the restored books, the footer
+//! says to keep Orre open, and Cancel, Restore and the close control are
+//! off. Restore can't report its steps (backing up, swapping, opening) one
+//! by one without a hook in core's restore, so the row says none of them.
+//! The refusals are drawn as before.
 
 pub mod refusal;
 
 use gpui_kit::{
-    AnyElement, Context, Entity, EventEmitter, FocusHandle, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Task, Window, div,
+    AnyElement, AnyWindowHandle, Context, Entity, EventEmitter, FocusHandle, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Task, Window, div,
 };
 use orre_core::backup::detail::{Assessment, Since};
 
@@ -44,7 +56,27 @@ use gpui_kit::component::Disableable as _;
 
 use super::store::SettingsStore;
 use super::table::{Run, caption, count, mono, plain, plural, rich};
-use super::{RestoreTarget, SettingsView};
+use super::{RestoreTarget, SETTINGS_DIALOG_WIDTH, SettingsView, backups};
+
+/// The footer while the checks run.
+pub const CHECKING: &str = "Checking the file… Nothing changes until you restore.";
+/// The footer once they've passed.
+pub const NOTHING_CHANGES: &str = "Nothing changes until you restore.";
+/// The footer while it restores.
+pub const RESTORING: &str = "Restoring… Keep Orre open until it's done.";
+
+/// The checks' rows before they've run, in order: the labels of
+/// [`refusal::rows`] for a file that passes (a test keeps them the same).
+pub const PENDING_CHECKS: [&str; 3] = [
+    "The file is intact",
+    "This version of Orre can read it",
+    "AI access can be switched off",
+];
+/// What the first row says while the checks run, and the others.
+pub const CHECKING_ROW: &str = "checking…";
+pub const NOT_CHECKED: &str = "not checked yet";
+/// The fourth row, while it restores.
+pub const OPENS_THE_BOOKS: &str = "Orre opens the restored books";
 
 /// Under the checks (composed, R.12): user presets live outside the
 /// database, so a backup neither holds them nor changes them.
@@ -84,6 +116,12 @@ pub struct RestoreDialog {
     /// Row ③, the Details block and "Choose another file…" (SLI-71).
     refusal: refusal::RefusalState,
     focus: FocusHandle,
+    /// Cancel's and Restore's focus: Cancel has it while the checks run,
+    /// Restore once they pass.
+    cancel_focus: FocusHandle,
+    restore_focus: FocusHandle,
+    /// The window it's in, to move focus to Restore when the checks pass.
+    window: Option<AnyWindowHandle>,
     _task: Option<Task<()>>,
     /// Reading `since` in the background: it reads the backup, which may be
     /// large or hostile, so the dialog doesn't wait for it.
@@ -99,8 +137,6 @@ impl RestoreDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let focus = cx.focus_handle();
-        focus.focus(window, cx);
         let store = settings.read(cx).store().ok().cloned();
         let mut dialog = Self {
             settings,
@@ -109,12 +145,17 @@ impl RestoreDialog {
             since: None,
             error: None,
             refusal: refusal::RefusalState::new(cx),
-            focus,
+            focus: cx.focus_handle(),
+            cancel_focus: cx.focus_handle(),
+            restore_focus: cx.focus_handle(),
+            window: Some(window.window_handle()),
             _task: None,
             _since_read: None,
         };
         if dialog.target.from_file {
             dialog.refusal.choose.focus(window, cx);
+        } else {
+            dialog.cancel_focus.focus(window, cx);
         }
         match store {
             Some(store) => {
@@ -145,6 +186,9 @@ impl RestoreDialog {
             error: None,
             refusal: refusal::RefusalState::new(cx),
             focus: cx.focus_handle(),
+            cancel_focus: cx.focus_handle(),
+            restore_focus: cx.focus_handle(),
+            window: None,
             _task: None,
             _since_read: None,
         }
@@ -189,13 +233,33 @@ impl RestoreDialog {
         });
         self._task = Some(cx.spawn(async move |this, cx| {
             let result = work.await;
-            let _ = this.update(cx, |this, cx| {
+            let passed = this.update(cx, |this, cx| {
                 this.stage = match result {
                     Ok(assessment) => Stage::Checked(assessment),
                     Err(error) => Stage::Unreadable(error),
                 };
                 cx.notify();
+                this.can_restore()
+                    .then(|| {
+                        this.window.map(|window| {
+                            (
+                                window,
+                                this.cancel_focus.clone(),
+                                this.restore_focus.clone(),
+                            )
+                        })
+                    })
+                    .flatten()
             });
+            // The checks passed: Restore is the next step, so it takes focus
+            // from Cancel. Focus the user moved meanwhile stays where it is.
+            if let Ok(Some((window, cancel, restore))) = passed {
+                let _ = gpui_kit::AppContext::update_window(cx, window, |_, window, cx| {
+                    if cancel.is_focused(window) {
+                        restore.focus(window, cx)
+                    }
+                });
+            }
         }));
     }
 
@@ -247,7 +311,8 @@ impl RestoreDialog {
         cx.emit(DialogClosed);
     }
 
-    /// "Restore the backup from 10 Nov 2026, 14:02?", or the file's name
+    /// "Restore the backup from 10 Nov 2026, 14:02?" (a dialog always
+    /// says the year, SLI-71), or the file's name
     /// ([`refusal::file_title`]: escaped and capped).
     fn title_runs(&self) -> Vec<Run> {
         match self.target.local {
@@ -275,6 +340,51 @@ impl RestoreDialog {
         rich(typography::TITLE, color::TEXT, self.title_runs()).whitespace_nowrap()
     }
 
+    /// What the footer says before Cancel and Restore: while the checks
+    /// run, once they've passed, and while it restores; nothing for a
+    /// refusal.
+    pub fn footer_caption(&self) -> Option<&'static str> {
+        match &self.stage {
+            Stage::Checking => Some(CHECKING),
+            Stage::Restoring => Some(RESTORING),
+            Stage::Checked(_) if self.can_restore() => Some(NOTHING_CHANGES),
+            Stage::Checked(_) | Stage::Unreadable(_) => None,
+        }
+    }
+
+    /// The rows a stage has before (or besides) the checks' result: the
+    /// three checks while they run, the fourth while it restores. Each is
+    /// its label and what it says.
+    pub fn pending_rows(&self) -> Vec<(&'static str, &'static str)> {
+        match &self.stage {
+            Stage::Checking => PENDING_CHECKS
+                .iter()
+                .enumerate()
+                .map(|(index, label)| {
+                    (
+                        *label,
+                        if index == 0 {
+                            CHECKING_ROW
+                        } else {
+                            NOT_CHECKED
+                        },
+                    )
+                })
+                .collect(),
+            Stage::Restoring => vec![(OPENS_THE_BOOKS, "")],
+            Stage::Checked(_) | Stage::Unreadable(_) => Vec::new(),
+        }
+    }
+
+    /// Whether Cancel and Restore have focus (tests).
+    #[cfg(test)]
+    pub(crate) fn focused(&self, window: &Window) -> (bool, bool) {
+        (
+            self.cancel_focus.is_focused(window),
+            self.restore_focus.is_focused(window),
+        )
+    }
+
     /// What the dialog shows, as plain data (test-only, ROADMAP U.3): its
     /// title, the checklist's rows, body and open Details as fields
     /// (`describe_checks`), the paragraphs of a backup that can be
@@ -285,7 +395,14 @@ impl RestoreDialog {
     pub fn describe(&self) -> crate::ui::describe::Dialog {
         use crate::ui::describe::{Action, Dialog};
         let restoring = self.stage == Stage::Restoring;
+        // The checks' result, then the rows still waiting: a stage has one
+        // or the other, but for the fourth row while it restores.
         let mut fields = self.describe_checks();
+        fields.extend(
+            self.pending_rows()
+                .into_iter()
+                .map(|(label, says)| (format!("pending: {label}"), says.to_owned())),
+        );
         fields.extend(
             self.ready_captions()
                 .into_iter()
@@ -312,12 +429,7 @@ impl RestoreDialog {
             return Vec::new();
         }
         vec![
-            if self.stage == Stage::Restoring {
-                "Restoring… Orre backs up how things are now first."
-            } else {
-                "Orre backs up how things are now before it swaps the files, so you can \
-                 restore that backup to come back."
-            },
+            backups::BACKED_UP_FIRST,
             refusal::AI_OFF_PARAGRAPH,
             PRESETS_NOT_IN_BACKUPS,
         ]
@@ -355,6 +467,34 @@ fn check_row(passed: bool, finding: &str, name: Vec<Run>) -> AnyElement {
                 name,
             )
             .whitespace_nowrap(),
+        )
+        .into_any_element()
+}
+
+/// A row that hasn't a result yet: a check not run, or the restore's
+/// fourth row. `muted` throughout, with what it says on the right.
+fn pending_row(label: &str, says: &str) -> AnyElement {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(spacing::S2)
+        .h(size::CONTROL_SM)
+        .child(Glyph::Minimize.render().text_color(color::TEXT_MUTED))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_role(typography::BODY)
+                .text_color(color::TEXT_SECONDARY)
+                .child(label.to_owned()),
+        )
+        .child(
+            div()
+                .whitespace_nowrap()
+                .text_role(typography::CAPTION)
+                .text_color(color::TEXT_MUTED)
+                .child(says.to_owned()),
         )
         .into_any_element()
 }
@@ -426,10 +566,17 @@ impl Render for RestoreDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut body: Vec<AnyElement> = Vec::new();
         let mut note: Option<SharedString> = None;
-        match &self.stage {
-            Stage::Checking => body.push(caption("Checking the file…").into_any_element()),
-            Stage::Unreadable(error) => body.push(error_caption(error.clone()).into_any_element()),
-            Stage::Restoring | Stage::Checked(_) => {}
+        let mut pending: Vec<AnyElement> = self
+            .pending_rows()
+            .into_iter()
+            .map(|(label, says)| pending_row(label, says))
+            .collect();
+        if let Stage::Unreadable(error) = &self.stage {
+            body.push(error_caption(error.clone()).into_any_element());
+        }
+        if self.stage == Stage::Checking {
+            body.push(div().flex().flex_col().children(pending).into_any_element());
+            pending = Vec::new();
         }
         let assessment = match &self.stage {
             Stage::Checked(assessment) => Some(assessment.clone()),
@@ -480,25 +627,42 @@ impl Render for RestoreDialog {
             body.push(error_caption(error).into_any_element());
         }
 
+        // While it restores, the fourth row follows the checks.
+        body.extend(pending);
+
         let restoring = self.stage == Stage::Restoring;
         let on_cancel = cx.entity().downgrade();
-        let mut dialog = Dialog::with_title(self.title(), &self.focus);
-        if let Some(choose) = self.render_choose(cx) {
-            dialog = dialog.footer_lead(choose);
-        }
+        let on_close = on_cancel.clone();
+        let lead = div()
+            .flex()
+            .items_center()
+            .gap(spacing::S3)
+            .children(self.footer_caption().map(caption))
+            .children(self.render_choose(cx));
+        let dialog = Dialog::with_title(self.title(), &self.focus)
+            .width(SETTINGS_DIALOG_WIDTH)
+            .close(move |_, cx| {
+                let _ = on_close.update(cx, |this, cx| this.cancel(cx));
+            })
+            .close_disabled(restoring)
+            .footer_lead(lead);
         body.into_iter()
             .fold(dialog, |dialog, part| dialog.body(part))
             .action(
                 Button::new("restore-cancel", "Cancel")
-                    .with_variant(ButtonVariant::Secondary)
+                    .with_variant(ButtonVariant::Ghost)
+                    .shortcut("esc")
                     .with_surface(color::FLOAT)
+                    .track_focus(&self.cancel_focus)
                     .disabled(restoring)
                     .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
             )
             .action(
                 Button::new("restore-confirm", "Restore")
                     .with_variant(ButtonVariant::Primary)
+                    .shortcut("↵")
                     .with_surface(color::FLOAT)
+                    .track_focus(&self.restore_focus)
                     .disabled(!self.can_restore() || restoring)
                     .on_click(cx.listener(|this, _, _, cx| this.restore(cx))),
             )

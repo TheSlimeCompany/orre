@@ -381,6 +381,28 @@ fn the_inspector_saves_a_rename_and_refuses_a_blank_name(cx: &mut TestAppContext
     );
 }
 
+/// Enter in a dialog's field still submits through the field: the dialog
+/// leaves Enter to the focused element (`ui::button::init`), and the
+/// field's own Enter comes first.
+#[gpui_kit::test]
+fn enter_in_a_dialogs_field_submits_it(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, accounts, cx) = open(cx, &scratch);
+    click(&row(scratch.current), cx);
+    click("add-balance", cx);
+    type_into("add-balance-amount", "1,284.10", cx);
+
+    press("enter", cx);
+    assert_eq!(
+        describe(&shell, &accounts, cx).dialog,
+        None,
+        "Enter in the field added the balance"
+    );
+    let balances = account::entered_balances(&scratch.db(), scratch.current).unwrap();
+    assert_eq!(balances.len(), 2);
+    assert_eq!(balances[0].balance.minor(), 128_410);
+}
+
 #[gpui_kit::test]
 fn add_balance_records_an_entered_balance(cx: &mut TestAppContext) {
     let scratch = Scratch::new();

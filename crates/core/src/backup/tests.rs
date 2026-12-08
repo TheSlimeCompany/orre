@@ -330,6 +330,189 @@ fn keeps_the_newest_of_each_earlier_month() {
     assert_eq!(deleted(&backups, "2026-11-20 00:00:00.000"), expected);
 }
 
+/// What [`kept`] says of each of `backups` at `now`, by file name.
+fn kept_at<'a>(backups: &'a [Backup], now: &str) -> Vec<(&'a str, Kept)> {
+    backups
+        .iter()
+        .map(|b| b.path.to_str().unwrap())
+        .zip(kept(backups, at(now)))
+        .collect()
+}
+
+/// One a month is the newest automatic backup of each earlier month, for a
+/// year, not every automatic backup past the recent ten. Two in November:
+/// only the newer one; one from 2024: neither.
+#[test]
+fn only_a_months_newest_automatic_backup_in_the_year_is_monthly() {
+    let mut backups = daily("2026-12-01", 10);
+    backups.insert(3, backup(Reason::Manual, "2026-11-30 08:00:00.000"));
+    backups.extend([
+        backup(Reason::Import, "2026-11-15 09:00:00.000"),
+        backup(Reason::Import, "2026-11-02 09:00:00.000"),
+        backup(Reason::Migration, "2026-09-12 10:00:00.000"),
+        backup(Reason::Import, "2024-01-15 09:00:00.000"),
+    ]);
+    let kept = kept_at(&backups, "2026-12-20 00:00:00.000");
+    let names = |want: Kept| -> Vec<&str> {
+        kept.iter()
+            .filter(|(_, kept)| *kept == want)
+            .map(|(name, _)| *name)
+            .collect()
+    };
+    assert_eq!(names(Kept::Recent).len(), 11, "the ten and the user's");
+    let manual = file_name(Reason::Manual, at("2026-11-30 08:00:00.000"));
+    assert!(names(Kept::Recent).contains(&manual.as_str()));
+    assert_eq!(
+        names(Kept::Monthly),
+        [
+            file_name(Reason::Import, at("2026-11-15 09:00:00.000")),
+            file_name(Reason::Migration, at("2026-09-12 10:00:00.000")),
+        ]
+    );
+    let mut not = names(Kept::Not);
+    not.sort();
+    assert_eq!(
+        not,
+        [
+            file_name(Reason::Import, at("2024-01-15 09:00:00.000")),
+            file_name(Reason::Import, at("2026-11-02 09:00:00.000")),
+        ]
+    );
+    // One rule: what isn't kept is what rotation deletes.
+    assert_eq!(deleted(&backups, "2026-12-20 00:00:00.000"), not);
+}
+
+/// The window is the twelve months before now's: the month twelve back is
+/// in, thirteen back is out, and now's own month only counts among the
+/// recent ones. A month whose newest backup is a recent one has no
+/// monthly backup besides it.
+#[test]
+fn the_monthly_window_is_the_twelve_months_before_this_one() {
+    let mut backups = daily("2026-11-05", 10);
+    backups.extend([
+        backup(Reason::Import, "2026-11-01 00:00:00.000"),
+        backup(Reason::Import, "2025-11-01 00:00:00.000"),
+        backup(Reason::Import, "2025-10-31 23:59:59.999"),
+    ]);
+    let kept = kept_at(&backups, "2026-11-19 00:00:00.000");
+    let of = |stamp: &str| {
+        let name = file_name(Reason::Import, at(stamp));
+        kept.iter().find(|(n, _)| *n == name).unwrap().1
+    };
+    assert_eq!(of("2026-11-05 12:00:00.000"), Kept::Recent);
+    assert_eq!(
+        of("2026-11-01 00:00:00.000"),
+        Kept::Not,
+        "this month: recent or nothing"
+    );
+    assert_eq!(
+        of("2025-11-01 00:00:00.000"),
+        Kept::Monthly,
+        "twelve months back"
+    );
+    assert_eq!(of("2025-10-31 23:59:59.999"), Kept::Not, "thirteen back");
+    assert_eq!(kept.len(), backups.len());
+}
+
+/// Fewer than ten automatic backups are all recent, wherever they fall:
+/// two in one month, one from 2024 and the user's own included. None is
+/// monthly and none is deleted.
+#[test]
+fn fewer_than_ten_automatic_backups_are_all_recent() {
+    let backups = [
+        backup(Reason::Import, "2026-11-18 09:00:00.000"),
+        backup(Reason::Manual, "2026-11-10 09:00:00.000"),
+        backup(Reason::Import, "2026-10-20 09:00:00.000"),
+        backup(Reason::Import, "2026-10-03 09:00:00.000"),
+        backup(Reason::Migration, "2026-06-01 09:00:00.000"),
+        backup(Reason::Import, "2025-02-14 09:00:00.000"),
+        backup(Reason::Import, "2024-01-15 09:00:00.000"),
+    ];
+    let kept = kept_at(&backups, "2026-11-19 00:00:00.000");
+    assert_eq!(kept.len(), backups.len());
+    assert!(
+        kept.iter().all(|(_, kept)| *kept == Kept::Recent),
+        "{kept:?}"
+    );
+    assert!(deleted(&backups, "2026-11-19 00:00:00.000").is_empty());
+    assert!(kept_at(&[], "2026-11-19 00:00:00.000").is_empty());
+}
+
+/// The backup just taken is never rotated away, even when ten automatic
+/// backups are dated after it (a clock set back, or planted files), where
+/// it ranks past the recent ones.
+#[test]
+fn a_new_backup_survives_ten_dated_after_it() {
+    let dir = TempDir::new().unwrap();
+    let path = db_path(&dir);
+    let db = Database::open(&path).unwrap();
+    let backups = backups_dir(&path);
+    fs::create_dir_all(&backups).unwrap();
+    for day in 1..=10 {
+        let name = file_name(
+            Reason::Import,
+            at(&format!("2100-01-{day:02} 09:00:00.000")),
+        );
+        fs::write(backups.join(name), "").unwrap();
+    }
+
+    let new = create(&db, Reason::Import).unwrap();
+
+    assert!(new.path.exists());
+    let listed = list(&path).unwrap();
+    assert!(listed.contains(&new), "{listed:?}");
+    assert_eq!(listed.len(), 11);
+}
+
+/// A single backup is kept, and rotation leaves it.
+#[test]
+fn a_single_backup_is_kept() {
+    let dir = TempDir::new().unwrap();
+    let path = db_path(&dir);
+    let db = Database::open(&path).unwrap();
+
+    let new = create(&db, Reason::Import).unwrap();
+
+    let listed = list(&path).unwrap();
+    assert_eq!(listed, std::slice::from_ref(&new));
+    assert_eq!(kept(&listed, new.taken_at), [Kept::Recent]);
+    assert!(to_delete(&listed, new.taken_at).is_empty());
+}
+
+/// The order of the input doesn't change what is kept or deleted, equal
+/// times included (they're ordered by path).
+#[test]
+fn shuffled_backups_are_kept_and_deleted_alike() {
+    let mut sorted = daily("2026-12-01", 10);
+    sorted.extend([
+        backup(Reason::Import, "2026-11-15 09:00:00.000"),
+        backup(Reason::Migration, "2026-11-15 09:00:00.000"),
+        backup(Reason::Import, "2026-11-02 09:00:00.000"),
+        backup(Reason::Manual, "2026-10-30 08:00:00.000"),
+        backup(Reason::Import, "2024-01-15 09:00:00.000"),
+    ]);
+    let mut shuffled = sorted.clone();
+    shuffled.reverse();
+    shuffled.rotate_left(4);
+    let now = "2026-12-20 00:00:00.000";
+
+    let by_name = |backups: &[Backup]| {
+        let mut kept = kept_at(backups, now)
+            .into_iter()
+            .map(|(name, kept)| (name.to_owned(), kept))
+            .collect::<Vec<_>>();
+        kept.sort_by(|a, b| a.0.cmp(&b.0));
+        kept
+    };
+    assert_eq!(by_name(&shuffled), by_name(&sorted));
+    assert_eq!(to_delete(&shuffled, at(now)), to_delete(&sorted, at(now)));
+    assert_eq!(
+        deleted(&sorted, now).len(),
+        3,
+        "a second in a month twice, and 2024"
+    );
+}
+
 #[test]
 fn monthly_backups_are_kept_for_exactly_twelve_months() {
     // At 2026-11-19 the window is 2025-11 to 2026-10.

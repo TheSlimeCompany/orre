@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use orre_core::access_log::LoggedCall;
 use orre_core::access_log::activity::{ClientActivity, Written};
-use orre_core::backup::Backup;
 use orre_core::backup::detail::{Contents, Detail};
+use orre_core::backup::{Backup, Kept};
 use orre_core::db::SchemaVersion;
 use orre_core::id::AccountId;
 use orre_core::mcp_client::{AccessLevel, ClientName};
@@ -146,8 +146,10 @@ pub struct BackupRow {
     /// What it holds, `None` when it couldn't be read.
     pub contents: Option<Contents>,
     pub detail: Detail,
-    /// Listed under "One a month" rather than "Recent".
-    pub monthly: bool,
+    /// Which group lists it, by rotation's own rule ([`Kept`]): Recent,
+    /// One a month, or neither (`Kept::Not`: rotation deletes it next, and
+    /// neither the list nor the footer's total shows it).
+    pub kept: Kept,
 }
 
 /// The Backups screen.
