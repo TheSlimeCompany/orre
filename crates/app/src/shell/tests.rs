@@ -51,7 +51,7 @@ fn secondary(key: &str) -> String {
 }
 
 /// The nav's three places, in order, with ⌘1–⌘3 (`DESIGN.md` → "Nav").
-/// Inbox, Rules and Settings aren't places.
+/// Inbox and Rules aren't places, and Settings is a dialog, not a view.
 #[test]
 fn the_nav_is_exactly_home_ledger_and_accounts() {
     let labels: Vec<_> = View::PLACES.into_iter().map(View::label).collect();
@@ -77,7 +77,7 @@ fn the_nav_is_exactly_home_ledger_and_accounts() {
     ] {
         assert!(!labels.contains(&gone), "{gone} is a place");
     }
-    for view in [View::Inbox, View::Rules, View::Settings] {
+    for view in [View::Inbox, View::Rules] {
         assert!(!view.is_place(), "{view:?}");
     }
     assert_eq!(View::default(), View::Home);
@@ -161,10 +161,7 @@ fn every_view_round_trips_through_its_key() {
         );
     }
     let keys: Vec<_> = View::ALL.into_iter().map(View::key).collect();
-    assert_eq!(
-        keys,
-        ["home", "ledger", "accounts", "inbox", "rules", "settings"]
-    );
+    assert_eq!(keys, ["home", "ledger", "accounts", "inbox", "rules"]);
     assert_eq!(View::from_key("forecast"), None);
 }
 
@@ -196,7 +193,7 @@ fn the_accounts_panel_is_on_home_only() {
 fn the_accounts_panel_shows_on_home_only(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx, View::Home);
     assert!(shows(ACCOUNTS_PANEL, cx), "Home has the panel");
-    for view in [View::Ledger, View::Inbox, View::Rules, View::Settings] {
+    for view in [View::Ledger, View::Inbox, View::Rules] {
         cx.update(|window, cx| shell.update(cx, |shell, cx| shell.show(view, window, cx)));
         redraw(cx);
         assert!(!shows(ACCOUNTS_PANEL, cx), "{view:?} has the panel");
@@ -233,6 +230,17 @@ fn settings_opens_from_the_sidebar_foot_and_cmd_comma(cx: &mut TestAppContext) {
         cx.update(|window, cx| shell.read(cx).describe(window, cx).view),
         "Settings"
     );
+    cx.update(|window, cx| window.click("settings-done", cx));
+    assert!(!settings_open(&shell, cx));
+
+    // ⌘, opens the same dialog over the view; Esc closes it.
+    cx.simulate_keystrokes(&secondary(","));
+    assert!(settings_open(&shell, cx));
+    assert_eq!(view(&shell, cx), View::Inbox, "the view stays under it");
+    redraw(cx);
+    cx.simulate_keystrokes("escape");
+    assert!(!settings_open(&shell, cx), "esc closes it");
+    assert_eq!(view(&shell, cx), View::Inbox);
 }
 
 fn settings_open(shell: &Entity<ShellView>, cx: &mut VisualTestContext) -> bool {
@@ -240,7 +248,7 @@ fn settings_open(shell: &Entity<ShellView>, cx: &mut VisualTestContext) -> bool 
 }
 
 #[gpui_kit::test]
-fn done_and_esc_close_settings_and_the_button_toggles(cx: &mut TestAppContext) {
+fn done_and_esc_close_settings_and_cmd_comma_only_opens_it(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx, View::Ledger);
     cx.update(|window, cx| window.click("nav-settings", cx));
     redraw(cx);
@@ -254,12 +262,7 @@ fn done_and_esc_close_settings_and_the_button_toggles(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     assert!(!settings_open(&shell, cx), "esc closes it");
 
-    // The toggle closes it while it's open (the scrim covers the sidebar, so
-    // through the shell); ⌘, only opens it.
-    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.toggle_settings(window, cx)));
-    assert!(settings_open(&shell, cx));
-    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.toggle_settings(window, cx)));
-    assert!(!settings_open(&shell, cx));
+    // ⌘, only opens it: pressed again while it's open, it stays open.
     cx.simulate_keystrokes(&secondary(","));
     redraw(cx);
     cx.simulate_keystrokes(&secondary(","));
@@ -327,15 +330,39 @@ fn a_first_launch_opens_home(cx: &mut TestAppContext) {
     );
 }
 
+/// Settings isn't a view: a window saved on it before (key "settings")
+/// opens on Home, with no dialog over it.
 #[gpui_kit::test]
-fn a_window_opened_on_settings_opens_it_over_the_default(cx: &mut TestAppContext) {
-    let (shell, cx) = open_shell(cx, View::Settings);
-    assert!(settings_open(&shell, cx));
-    assert_eq!(view(&shell, cx), View::default());
+fn the_old_settings_key_opens_home(cx: &mut TestAppContext) {
+    assert_eq!(View::from_key("settings"), Some(View::Home));
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("orre.db");
+    orre_core::db::Database::open(&path).unwrap();
+    let store = window_state::WindowStore::new(path.clone());
+    store.save(&orre_core::setting::WindowState {
+        mode: WindowMode::Windowed,
+        x: 0,
+        y: 0,
+        width: 1440,
+        height: 900,
+        view: Some("settings".to_owned()),
+    });
+    let launched = window_state::restored_view(store.load().as_ref());
+    assert_eq!(launched, View::Home);
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::component::install(cx);
+        init(cx);
+    });
+    let (shell, cx) = cx.add_window_view(move |window, cx| {
+        ShellView::from_database(launched, Ok(path), window, cx)
+    });
+    cx.run_until_parked();
     redraw(cx);
-    cx.update(|window, cx| window.click("settings-done", cx));
-    assert!(!settings_open(&shell, cx));
-    assert_eq!(view(&shell, cx), View::default());
+    assert_eq!(view(&shell, cx), View::Home);
+    assert!(!settings_open(&shell, cx), "no dialog over it");
+    assert!(cx.update(|_, cx| shell.read(cx).dialog().is_none()));
 }
 
 #[gpui_kit::test]
@@ -658,9 +685,9 @@ fn without_a_data_folder_no_view_shows_sample_data(cx: &mut TestAppContext) {
     });
 }
 
-/// A saved window opens on a place or Settings; one saved on the Inbox or
-/// Rules, which aren't places, or on a view this build doesn't have,
-/// opens on Home.
+/// A saved window opens on a place; one saved on Settings (a dialog), on
+/// the Inbox or Rules, which aren't places, or on a view this build
+/// doesn't have, opens on Home.
 #[test]
 fn a_saved_window_on_a_removed_or_unlisted_view_opens_on_home() {
     let saved = |key: &str| orre_core::setting::WindowState {
@@ -675,7 +702,7 @@ fn a_saved_window_on_a_removed_or_unlisted_view_opens_on_home() {
     assert_eq!(restored("home"), View::Home);
     assert_eq!(restored("ledger"), View::Ledger);
     assert_eq!(restored("accounts"), View::Accounts);
-    assert_eq!(restored("settings"), View::Settings);
+    assert_eq!(restored("settings"), View::Home);
     assert_eq!(restored("overview"), View::Home);
     assert_eq!(restored("transactions"), View::Ledger);
     for key in [

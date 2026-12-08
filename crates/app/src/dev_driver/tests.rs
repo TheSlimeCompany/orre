@@ -32,6 +32,11 @@ fn commands_parse() {
         "an old key"
     );
     assert_eq!(
+        parsed("show settings"),
+        Ok(Command::OpenSettings),
+        "Settings is a dialog, not a view"
+    );
+    assert_eq!(
         parsed("press down  secondary-i"),
         Ok(Command::Press(vec!["down".into(), "secondary-i".into()]))
     );
@@ -168,6 +173,17 @@ fn settle(cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
+/// The shell on Home over `scratch`'s database with the Settings dialog
+/// open, as `show settings` opens it.
+fn open_on_settings<'a>(
+    cx: &'a mut TestAppContext,
+    scratch: &Scratch,
+) -> (Entity<ShellView>, &'a mut VisualTestContext) {
+    let (shell, cx) = open(cx, scratch, View::Home);
+    ok("show settings", &shell, cx);
+    (shell, cx)
+}
+
 /// Sends `line` as `orre dev` would, and lets what it started finish.
 fn send(
     line: &str,
@@ -194,7 +210,7 @@ fn shown(shell: &Entity<ShellView>, cx: &mut VisualTestContext) -> ShellDescript
 #[gpui_kit::test]
 fn describe_says_what_the_window_shows(cx: &mut TestAppContext) {
     let scratch = Scratch::empty();
-    let (shell, cx) = open(cx, &scratch, View::Settings);
+    let (shell, cx) = open_on_settings(cx, &scratch);
     let reply = send("describe", &shell, cx).unwrap();
     assert!(reply.starts_with("ShellDescription {"), "{reply}");
     assert!(reply.contains("view: \"Settings\""), "{reply}");
@@ -206,9 +222,7 @@ fn describe_says_what_the_window_shows(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn show_and_press_open_views(cx: &mut TestAppContext) {
     let scratch = Scratch::empty();
-    let (shell, cx) = open(cx, &scratch, View::Settings);
-    // Settings is a dialog: its scrim takes the clicks until it closes.
-    ok("run Done", &shell, cx);
+    let (shell, cx) = open(cx, &scratch, View::Home);
     ok("show rules", &shell, cx);
     assert_eq!(shown(&shell, cx).view, "Rules");
     assert!(matches!(shown(&shell, cx).screen, Screen::Rules(_)));
@@ -219,14 +233,20 @@ fn show_and_press_open_views(cx: &mut TestAppContext) {
     assert!(matches!(shown(&shell, cx).screen, Screen::Inbox(_)));
     ok("show accounts", &shell, cx);
     assert!(matches!(shown(&shell, cx).screen, Screen::Accounts(_)));
+    // Settings opens as a dialog over the view; its Done closes it.
     ok("show settings", &shell, cx);
     assert_eq!(shown(&shell, cx).view, "Settings");
+    assert!(cx.update(|_, cx| shell.read(cx).settings_open()));
+    assert_eq!(cx.update(|_, cx| shell.read(cx).view()), View::Accounts);
+    ok("run Done", &shell, cx);
+    assert!(!cx.update(|_, cx| shell.read(cx).settings_open()));
+    assert_eq!(shown(&shell, cx).view, "Accounts");
 }
 
 #[gpui_kit::test]
 fn run_clicks_a_button_by_its_label(cx: &mut TestAppContext) {
     let scratch = Scratch::empty();
-    let (shell, cx) = open(cx, &scratch, View::Settings);
+    let (shell, cx) = open_on_settings(cx, &scratch);
     ok("run Export", &shell, cx);
     match shown(&shell, cx).dialog {
         Some(DialogShown::Described(dialog)) => assert_eq!(dialog.title, "Export transactions"),
@@ -276,7 +296,7 @@ fn type_writes_into_the_focused_field(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn what_cant_be_done_is_an_error(cx: &mut TestAppContext) {
     let scratch = Scratch::empty();
-    let (shell, cx) = open(cx, &scratch, View::Settings);
+    let (shell, cx) = open_on_settings(cx, &scratch);
     let error = send("run Approve", &shell, cx).unwrap_err();
     assert!(error.starts_with("nothing labelled `Approve`"), "{error}");
     assert!(error.contains("Export"), "lists what there is: {error}");
@@ -392,7 +412,7 @@ fn every_button_settings_describes_can_be_run(cx: &mut TestAppContext) {
         mcp_client::record_requested(db, &name("my-agent")).unwrap();
     });
     let mut checked = 0;
-    let (shell, cx) = open(cx, &scratch, View::Settings);
+    let (shell, cx) = open_on_settings(cx, &scratch);
     for section in ["Clients", "Access log", "Backups"] {
         ok(&format!("run {section}"), &shell, cx);
         checked += assert_buttons_run(&shell, cx, section);

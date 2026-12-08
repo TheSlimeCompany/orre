@@ -49,6 +49,7 @@ fn a_saved_window_off_the_places_reopens_on_home() {
         "reviews",
         "inbox",
         "rules",
+        "settings",
     ] {
         let saved = WindowState {
             mode: WindowMode::Windowed,

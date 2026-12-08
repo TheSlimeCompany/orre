@@ -17,8 +17,11 @@ earlier one, only the current rule is stated, with the record that set it.
 sidebar (`shell::sidebar`, ⌘1–⌘3 from `shell::place_shortcuts`), with "Import a file"
 and Settings at its foot; the title bar has no tabs or Settings button. Trends,
 Budgets, Net worth and Reviews are gone from the enum; a window saved on one, or on the
-Inbox or Rules (views, not places), reopens on Home. The paragraph below is the 0.1
-shell.
+Inbox or Rules (views, not places), reopens on Home. Settings isn't a view either: it's
+a dialog over the open view (`ShellView::open_settings`), opened by the sidebar's
+Settings item, ⌘, and the "AI access is off" row, and closed by Done or Esc; the view
+under it doesn't change, and a window saved on Settings (key `settings`) reopens on
+Home with no dialog. The paragraph below is the 0.1 shell.
 
 `orre_app::shell` (M3.1; "the app shell and window state", points 1 and 6; "sample data
 and unbuilt tabs stay out of release builds"). `orre` with no subcommand opens one

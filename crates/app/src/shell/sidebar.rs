@@ -3,7 +3,8 @@
 //! wordmark, the three places ([`Place::ALL`]), and at the
 //! foot "Import a file" and Settings, then under a hairline the "AI access
 //! is off" row (SLI-175) while the kill switch is off, and the storage
-//! line.
+//! line. Settings and the AI row open the Settings dialog over the open
+//! view ([`ShellView::open_settings`]), and focus goes into it.
 //!
 //! Keys: every item is a Tab stop, in the order drawn; ↑ and ↓ move focus
 //! between them and stop at the ends; ↵ opens the focused one, as a click
@@ -13,10 +14,10 @@
 //! [`SettingsView::ai_on`](crate::settings::SettingsView::ai_on), which the
 //! shell already redraws on, and Settings reads again when another process
 //! flips it ([`super::live`]). Reading it opens no write path. Clicking it
-//! opens Settings on AI clients ([`ShellView::show_ai_clients`]): opening
-//! Settings reloads the clients, which flushes refused calls into the
-//! access log, and the window state is saved as for any navigation; neither
-//! touches the switch.
+//! opens Settings on AI clients ([`ShellView::show_ai_clients`]). Opening
+//! Settings doesn't change the view under it; its one write is that it
+//! reloads the clients, which flushes refused calls into the access log.
+//! Nothing touches the switch.
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -35,7 +36,7 @@ use crate::ui::status_row::{self, StatusRow};
 use crate::ui::text::TextRoleExt as _;
 use crate::ui::tracked::Tracked;
 
-use super::{IMPORT_KEYS, ShellView, View, place_shortcuts};
+use super::{IMPORT_KEYS, SETTINGS_LABEL, ShellView, View, place_shortcuts};
 
 gpui_kit::actions!(
     orre_sidebar,
@@ -251,7 +252,7 @@ impl ShellView {
                 .into(),
             foot: vec![
                 (IMPORT_LABEL, false),
-                (View::Settings.label(), self.view == View::Settings),
+                (SETTINGS_LABEL, self.settings_open()),
             ],
             ai_access_off: self.ai_access_off(cx).then_some(AI_OFF_NAME),
         }
@@ -277,8 +278,8 @@ impl ShellView {
         cx.notify();
     }
 
-    /// Opens `item`, as a click or ↵ does. A place or Settings keeps focus
-    /// on its item, so ↑ ↓ go on from there.
+    /// Opens `item`, as a click or ↵ does. A place keeps focus on its
+    /// item, so ↑ ↓ go on from there; a dialog takes focus.
     fn open_sidebar_item(&mut self, item: Item, window: &mut Window, cx: &mut Context<Self>) {
         match item {
             Item::Place(place) => self.show(place.view(), window, cx),
@@ -286,8 +287,14 @@ impl ShellView {
                 self.open_import(None, window, cx);
                 return;
             }
-            Item::Settings => self.toggle_settings(window, cx),
-            Item::AiAccessOff => self.show_ai_clients(window, cx),
+            Item::Settings => {
+                self.open_settings(None, window, cx);
+                return;
+            }
+            Item::AiAccessOff => {
+                self.show_ai_clients(window, cx);
+                return;
+            }
         }
         self.sidebar.handle(item).clone().focus(window, cx);
     }
@@ -337,9 +344,8 @@ impl ShellView {
             cx,
         );
         let settings = item(
-            NavItem::new(SETTINGS_ID, Glyph::Settings, View::Settings.label())
+            NavItem::new(SETTINGS_ID, Glyph::Settings, SETTINGS_LABEL)
                 .shortcut(keys("secondary-,"))
-                .current(self.view == View::Settings)
                 .action(),
             Item::Settings,
             cx,

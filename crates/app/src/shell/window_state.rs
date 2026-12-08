@@ -152,7 +152,7 @@ fn title_bar_on(bounds: Bounds<Pixels>, display: Bounds<Pixels>) -> bool {
     overlap.size.width >= token_size::TITLE_BAR && overlap.size.height >= token_size::TITLE_BAR
 }
 
-/// The view to open: the saved one if it's a place or Settings
+/// The view to open: the saved one if it's a place
 /// ([`View::is_restored`]), else [`View::default`]: when there's none, the
 /// key isn't a view this build has (there are no Trends, Budgets, Net
 /// worth or Reviews), or it's the Inbox or Rules, which aren't places.
@@ -315,7 +315,7 @@ mod tests {
     }
 
     #[test]
-    fn the_view_is_restored_when_it_is_a_place_or_settings() {
+    fn the_view_is_restored_when_it_is_a_place() {
         let restored = |key: &str| {
             restored_view(Some(&WindowState {
                 view: Some(key.into()),
@@ -324,7 +324,7 @@ mod tests {
         };
         assert_eq!(restored_view(None), View::Home, "a first launch");
         assert_eq!(restored("accounts"), View::Accounts);
-        assert_eq!(restored("settings"), View::Settings);
+        assert_eq!(restored("settings"), View::Home, "Settings is a dialog");
         assert_eq!(
             restored("forecast"),
             View::default(),

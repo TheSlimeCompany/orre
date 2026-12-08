@@ -24,12 +24,12 @@ use crate::settings::describe::SettingsDescription;
 use crate::transactions::describe::TransactionsDescription;
 use crate::ui::describe::Dialog;
 
-use super::{ShellView, View};
+use super::{SETTINGS_LABEL, ShellView, View};
 
 /// What the window shows ([`ShellView::describe`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShellDescription {
-    /// The open view's label ("Settings" for Settings).
+    /// The open view's label, or "Settings" while its dialog is open.
     pub view: &'static str,
     pub screen: Screen,
     /// The sidebar.
@@ -52,7 +52,8 @@ pub struct ShellDescription {
 pub struct SidebarDescription {
     /// The places, in order: (label, whether it's current).
     pub places: Vec<(&'static str, bool)>,
-    /// The foot's items: (label, whether it's current).
+    /// The foot's items: (label, whether it's open: Settings while its
+    /// dialog is).
     pub foot: Vec<(&'static str, bool)>,
     /// The "AI access is off" row's accessible name, while it shows.
     pub ai_access_off: Option<&'static str>,
@@ -137,15 +138,11 @@ impl ShellView {
                 Screen::Inbox(Box::new(self.inbox.read(cx).describe(self.checks.read(cx))))
             }
             View::Rules => Screen::Rules(Box::new(self.rules.read(cx).describe())),
-            // Never the open view: Settings opens as a dialog over it, and
-            // the guard above describes it. The match still needs the arm
-            // while the variant exists.
-            View::Settings => Screen::Settings(Box::new(self.settings.read(cx).describe())),
         };
         let sidebar = self.sidebar_shown(cx);
         ShellDescription {
             view: if settings {
-                View::Settings.label()
+                SETTINGS_LABEL
             } else {
                 self.view.label()
             },

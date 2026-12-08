@@ -40,8 +40,8 @@
 //!   the 0.2 sidebar: the wordmark, the three places, the foot,
 //!   and the storage line; `-off` with AI access off, so the foot's "AI
 //!   access is off" row shows (SLI-175, board "Nav · AI access off");
-//! - `settings`: Settings · AI clients on sample data (Paper `AQ2-0`, title
-//!   bar `B08-0`); `settings-off`: the same with AI access off (`GR9-0`);
+//! - `settings`: Settings · AI clients on sample data, as a dialog over
+//!   Home (Paper `AQ2-0`); `settings-off`: the same with AI access off (`GR9-0`);
 //!   `settings-log` (`DC6-0`); `settings-backups` (`F63-0`);
 //!   `settings-backed-up`: the notification after "Back up now" (`HF7-0`);
 //!   `settings-enable` (`GYO-0`), `settings-restore` (`H6D-0`),
@@ -147,7 +147,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use gpui_kit::{AnyView, App, AppContext as _, Entity, HeadlessAppContext, Window, size};
+use gpui_kit::{AnyView, App, AppContext as _, Context, Entity, HeadlessAppContext, Window, size};
 
 use orre_app::accounts::{Accounts, fixture as accounts_fixture};
 use orre_app::checks::store::ChecksStore;
@@ -342,7 +342,7 @@ fn main() -> Result<()> {
         snapshot_then(&mut cx, &out, name, build, then)?;
     }
     snapshot(&mut cx, &out, "settings", |window, cx| {
-        cx.new(|cx| ShellView::new(View::Settings, window, cx))
+        cx.new(|cx| with_settings_open(ShellView::new(View::Home, window, cx), window, cx))
             .into()
     })?;
     for (name, section) in [
@@ -350,7 +350,8 @@ fn main() -> Result<()> {
         ("settings-backups", Section::Backups),
     ] {
         snapshot(&mut cx, &out, name, move |window, cx| {
-            let shell = cx.new(|cx| ShellView::new(View::Settings, window, cx));
+            let shell =
+                cx.new(|cx| with_settings_open(ShellView::new(View::Home, window, cx), window, cx));
             let settings = shell.read(cx).settings().clone();
             settings.update(cx, |settings, cx| settings.show(section, cx));
             shell.into()
@@ -375,18 +376,25 @@ fn main() -> Result<()> {
                 }
             });
             settings.update(cx, |settings, cx| settings.show(Section::MonthStart, cx));
-            cx.new(|cx| ShellView::with_settings(View::Settings, accounts, settings, window, cx))
-                .into()
+            cx.new(|cx| {
+                let shell = ShellView::with_settings(View::Home, accounts, settings, window, cx);
+                with_settings_open(shell, window, cx)
+            })
+            .into()
         })?;
     }
     snapshot(&mut cx, &out, "settings-off", |window, cx| {
         let accounts = cx.new(|_| Accounts::fixture(accounts_fixture::accounts()));
         let settings = cx.new(SettingsView::fixture_off);
-        cx.new(|cx| ShellView::with_settings(View::Settings, accounts, settings, window, cx))
-            .into()
+        cx.new(|cx| {
+            let shell = ShellView::with_settings(View::Home, accounts, settings, window, cx);
+            with_settings_open(shell, window, cx)
+        })
+        .into()
     })?;
     snapshot(&mut cx, &out, "settings-backed-up", |window, cx| {
-        let shell = cx.new(|cx| ShellView::new(View::Settings, window, cx));
+        let shell =
+            cx.new(|cx| with_settings_open(ShellView::new(View::Home, window, cx), window, cx));
         let settings = shell.read(cx).settings().clone();
         settings.update(cx, |settings, cx| {
             settings.show(Section::Backups, cx);
@@ -408,7 +416,8 @@ fn main() -> Result<()> {
         ("settings-export", SettingsDialog::Export),
     ] {
         snapshot(&mut cx, &out, name, move |window, cx| {
-            let shell = cx.new(|cx| ShellView::new(View::Settings, window, cx));
+            let shell =
+                cx.new(|cx| with_settings_open(ShellView::new(View::Home, window, cx), window, cx));
             let settings = shell.read(cx).settings().clone();
             settings.update(cx, |settings, cx| match dialog {
                 SettingsDialog::Enable => settings.request_enable(
@@ -590,6 +599,16 @@ enum TableStep {
 
 /// Which suggestion an Inbox snapshot opens.
 type Pick = fn(&Entry) -> bool;
+
+/// `shell` with the Settings dialog open over its view, as ⌘, opens it.
+fn with_settings_open(
+    mut shell: ShellView,
+    window: &mut Window,
+    cx: &mut Context<ShellView>,
+) -> ShellView {
+    shell.open_settings(None, window, cx);
+    shell
+}
 
 fn is_pattern(entry: &Entry, pattern: &str) -> bool {
     matches!(&entry.suggestion.payload, Payload::Rule(rule) if rule.pattern().as_str() == pattern)

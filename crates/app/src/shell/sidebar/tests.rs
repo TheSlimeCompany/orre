@@ -99,6 +99,31 @@ fn view(shell: &Entity<ShellView>, cx: &mut VisualTestContext) -> View {
     cx.update(|_, cx| shell.read(cx).view())
 }
 
+fn settings_open(shell: &Entity<ShellView>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|_, cx| shell.read(cx).settings_open())
+}
+
+/// Puts keyboard focus on `item`, as Tab or ↓ would.
+fn focus(item: Item, shell: &Entity<ShellView>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        let handle = shell.read(cx).sidebar.handle(item).clone();
+        handle.focus(window, cx);
+    });
+    redraw(cx);
+}
+
+/// Whether focus is in the dialog: on something, but not on a sidebar item
+/// or the shell itself.
+fn focus_in_the_dialog(shell: &Entity<ShellView>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| {
+        let shell = shell.read(cx);
+        shell.sidebar.focused(window).is_none()
+            && window
+                .focused(cx)
+                .is_some_and(|focused| focused != shell.focus)
+    })
+}
+
 #[test]
 fn the_brand_is_the_accent_mark_and_the_capitalised_wordmark() {
     // SLI-108, moved here from the title bar: the mark isn't the logo's
@@ -266,14 +291,65 @@ fn enter_opens_the_focused_place(cx: &mut TestAppContext) {
     );
     press("down enter", cx);
     assert_eq!(view(&shell, cx), View::Accounts);
+    // ↵ on Settings opens its dialog over the view, with focus in it.
     press("down down enter", cx);
-    assert_eq!(view(&shell, cx), View::Settings);
-    press("up enter", cx);
+    assert!(settings_open(&shell, cx));
+    assert_eq!(view(&shell, cx), View::Accounts, "the view stays under it");
+    assert!(focus_in_the_dialog(&shell, cx));
+    press("escape", cx);
+    assert!(!settings_open(&shell, cx));
+    // ↵ on "Import a file" opens Import.
+    focus(Item::Import, &shell, cx);
+    press("enter", cx);
     assert!(
         cx.update(|_, cx| shell.read(cx).dialog().is_some()),
         "Import a file"
     );
-    assert_eq!(view(&shell, cx), View::Settings);
+    assert_eq!(view(&shell, cx), View::Accounts);
+}
+
+/// The foot's Settings item opens Settings as a dialog over the open view,
+/// and focus goes into it, not back onto the item; Done closes it.
+#[gpui_kit::test]
+fn the_settings_row_opens_the_dialog_over_the_view(cx: &mut TestAppContext) {
+    let (shell, mut cx) = open(cx, View::Ledger, SettingsView::fixture);
+    let cx = &mut cx;
+    cx.update(|window, cx| window.click(SETTINGS_ID, cx));
+    redraw(cx);
+    assert!(settings_open(&shell, cx));
+    assert_eq!(view(&shell, cx), View::Ledger, "the view stays under it");
+    assert!(focus_in_the_dialog(&shell, cx), "not on {SETTINGS_ID}");
+    cx.update(|window, cx| window.click("settings-done", cx));
+    redraw(cx);
+    assert!(!settings_open(&shell, cx));
+    assert_eq!(view(&shell, cx), View::Ledger);
+}
+
+/// ↵ on a focused item runs it once, with the shell's keys (and every
+/// button's, which `shell::init` binds) in place: a place opens with no
+/// dialog, and the AI row opens Settings on MCP over the view.
+#[gpui_kit::test]
+fn enter_on_a_focused_nav_item_and_the_ai_row_activates_them_once(cx: &mut TestAppContext) {
+    let (shell, mut cx) = open(cx, View::Home, SettingsView::fixture_off);
+    let cx = &mut cx;
+    press("tab down", cx);
+    assert_eq!(focused(&shell, cx), Some(Item::Place(Place::Ledger)));
+    press("enter", cx);
+    assert_eq!(view(&shell, cx), View::Ledger);
+    assert!(cx.update(|_, cx| shell.read(cx).dialog().is_none()));
+    assert!(!settings_open(&shell, cx));
+
+    focus(Item::AiAccessOff, &shell, cx);
+    assert_eq!(focused(&shell, cx), Some(Item::AiAccessOff));
+    press("enter", cx);
+    assert_eq!(
+        on_clients(&shell, cx),
+        (true, View::Ledger, Section::Clients)
+    );
+    assert!(focus_in_the_dialog(&shell, cx));
+    let shown = cx.update(|window, cx| shell.read(cx).describe(window, cx));
+    assert_eq!(shown.view, "Settings");
+    assert_eq!(shown.dialog, None, "Settings alone, nothing over it");
 }
 
 // AI access off (SLI-175) --------------------------------------------------------
@@ -392,16 +468,22 @@ fn switched_off() -> (TempDir, std::path::PathBuf) {
     (dir, path)
 }
 
-fn on_clients(shell: &Entity<ShellView>, cx: &mut VisualTestContext) -> (View, Section) {
+/// Whether Settings is open, the view under it, and Settings' section.
+fn on_clients(shell: &Entity<ShellView>, cx: &mut VisualTestContext) -> (bool, View, Section) {
     cx.update(|_, cx| {
         let shell = shell.read(cx);
-        (shell.view(), shell.settings().read(cx).section())
+        (
+            shell.settings_open(),
+            shell.view(),
+            shell.settings().read(cx).section(),
+        )
     })
 }
 
 /// Opening Settings writes: it reloads the clients, which flushes refused
-/// calls into the access log, and the window state is saved as for any
-/// navigation. Neither changes the switch, and nothing else is written.
+/// calls into the access log. The view under it doesn't change, so the
+/// window state never names Settings. Nothing changes the switch, and
+/// nothing else is written.
 #[gpui_kit::test]
 fn clicking_or_entering_it_opens_settings_on_mcp_and_never_changes_the_switch(
     cx: &mut TestAppContext,
@@ -440,33 +522,48 @@ fn clicking_or_entering_it_opens_settings_on_mcp_and_never_changes_the_switch(
 
     cx.update(|window, cx| window.click(AI_OFF_ID, cx));
     cx.run_until_parked();
-    assert_eq!(on_clients(&shell, cx), (View::Settings, Section::Clients));
+    assert_eq!(on_clients(&shell, cx), (true, View::Home, Section::Clients));
     unchanged(cx);
+    let window_states: Vec<_> = setting_rows(&path)
+        .into_iter()
+        .filter(|(key, _)| key == setting::WINDOW_STATE)
+        .collect();
     assert!(
-        setting_rows(&path)
+        window_states
             .iter()
-            .any(|(key, _)| key == setting::WINDOW_STATE),
-        "the window state was saved, as for any navigation"
+            .all(|(_, value)| !String::from_utf8_lossy(value).contains("settings")),
+        "a window never saves Settings as its view"
     );
 
-    // Back to Home on another section; then ↵ on the row.
-    cx.update(|window, cx| {
+    // Closed with Done, Settings left on another section; then ↵ on the row.
+    cx.update(|window, cx| window.click("settings-done", cx));
+    redraw(cx);
+    assert!(!settings_open(&shell, cx));
+    cx.update(|_, cx| {
         shell.update(cx, |shell, cx| {
             shell
                 .settings()
                 .update(cx, |settings, cx| settings.show(Section::Backups, cx));
-            shell.show(View::Home, window, cx);
         })
     });
     redraw(cx);
     press("tab tab tab tab tab tab", cx);
     assert_eq!(focused(&shell, cx), Some(Item::AiAccessOff));
     press("enter", cx);
-    assert_eq!(on_clients(&shell, cx), (View::Settings, Section::Clients));
+    assert_eq!(on_clients(&shell, cx), (true, View::Home, Section::Clients));
     unchanged(cx);
-    // Pressed again while Settings is open: still Settings, still off.
-    press("enter", cx);
-    assert_eq!(on_clients(&shell, cx), (View::Settings, Section::Clients));
+    // Asked again while Settings is open (the scrim covers the row, so
+    // through the shell): back on Clients, still off.
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell
+                .settings()
+                .update(cx, |settings, cx| settings.show(Section::Backups, cx));
+            shell.show_ai_clients(window, cx);
+        })
+    });
+    redraw(cx);
+    assert_eq!(on_clients(&shell, cx), (true, View::Home, Section::Clients));
     unchanged(cx);
 }
 
@@ -499,7 +596,7 @@ fn opening_settings_from_it_logs_a_pending_call_and_leaves_the_switch_off(cx: &m
     cx.update(|window, cx| window.click(AI_OFF_ID, cx));
     cx.executor().advance_clock(SAVE_DELAY);
     cx.run_until_parked();
-    assert_eq!(on_clients(&shell, cx), (View::Settings, Section::Clients));
+    assert_eq!(on_clients(&shell, cx), (true, View::Home, Section::Clients));
     assert_eq!(
         logged_calls(&path),
         [(

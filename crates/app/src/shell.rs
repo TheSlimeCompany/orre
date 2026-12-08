@@ -6,14 +6,17 @@
 //! "Import a file" and Settings at its foot. Beside it, top to bottom: the
 //! title bar (the drag area and window controls), and the body, with the
 //! view's left panel and its canvas (and inspector); the status bar runs
-//! under both. Home has the accounts panel ([`crate::accounts::panel`]);
+//! under both, and dialogs open over everything. Home has the accounts panel ([`crate::accounts::panel`]);
 //! Accounts draws the same content as its canvas. The Inbox and Rules
 //! aren't places: the status bar, Home and the views open them, with their
 //! own lists.
 //!
+//! Settings is a dialog over the open view, not a view: the sidebar's
+//! Settings item, ⌘, and the "AI access is off" row open it
+//! ([`ShellView::open_settings`]), and Done or Esc closes it.
+//!
 //! Keyboard: ⌘1–⌘3 open the places and ⌘, opens Settings (Ctrl on Linux
-//! and Windows); in the sidebar ↑ ↓ move and ↵ opens. The Settings item
-//! while Settings is open goes back to the view it was opened from.
+//! and Windows); in the sidebar ↑ ↓ move and ↵ opens.
 //!
 //! The shell owns which view is open and the window's saved state
 //! ([`window_state`]): [`open`] restores the bounds and the view from the
@@ -148,8 +151,9 @@ gpui_kit::actions!(
     ]
 );
 
-/// One of Orre's views: a place in the sidebar, the Inbox or Rules (opened
-/// from the status bar and the views), or Settings.
+/// One of Orre's views: a place in the sidebar, or the Inbox or Rules
+/// (opened from the status bar and the views). Settings isn't a view: it's
+/// a dialog over the open one ([`ShellView::open_settings`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum View {
     /// The view a first launch opens, the first place: how the month is
@@ -164,25 +168,24 @@ pub enum View {
     Inbox,
     /// Not a place: the Ledger's rule prompts and the categories open it.
     Rules,
-    /// Not a tab, and never the open view: the route the title bar's
-    /// Settings button, ⌘, and a saved window take to the Settings dialog,
-    /// which opens over the open view (`DESIGN.md` → "Settings: a dialog").
-    Settings,
 }
+
+/// Settings' name: on the sidebar's item, and as the window's title while
+/// its dialog is open.
+pub const SETTINGS_LABEL: &str = "Settings";
 
 impl View {
     /// The sidebar's places, in order, each opened by ⌘ and its number
     /// (`DESIGN.md` → "Nav").
     pub const PLACES: [View; 3] = [View::Home, View::Ledger, View::Accounts];
 
-    /// Every view: the places, the Inbox, Rules, then Settings.
-    pub const ALL: [View; 6] = [
+    /// Every view: the places, the Inbox, then Rules.
+    pub const ALL: [View; 5] = [
         View::Home,
         View::Ledger,
         View::Accounts,
         View::Inbox,
         View::Rules,
-        View::Settings,
     ];
 
     /// The key the window state saves the view under. Stable: changing one
@@ -194,16 +197,15 @@ impl View {
             View::Accounts => "accounts",
             View::Inbox => "inbox",
             View::Rules => "rules",
-            View::Settings => "settings",
         }
     }
 
     /// The view saved under `key`, if this build has it. Windows saved
     /// under the old keys `overview` and `transactions` open on Home and
-    /// the Ledger.
+    /// the Ledger, and one saved on `settings`, now a dialog, on Home.
     pub fn from_key(key: &str) -> Option<View> {
         match key {
-            "overview" => Some(View::Home),
+            "overview" | "settings" => Some(View::Home),
             "transactions" => Some(View::Ledger),
             key => View::ALL.into_iter().find(|view| view.key() == key),
         }
@@ -217,7 +219,6 @@ impl View {
             View::Accounts => "Accounts",
             View::Inbox => "Inbox",
             View::Rules => "Rules",
-            View::Settings => "Settings",
         }
     }
 
@@ -228,7 +229,7 @@ impl View {
             View::Home => Some("nav-home"),
             View::Ledger => Some("nav-ledger"),
             View::Accounts => Some("nav-accounts"),
-            View::Inbox | View::Rules | View::Settings => None,
+            View::Inbox | View::Rules => None,
         }
     }
 
@@ -237,9 +238,9 @@ impl View {
         View::PLACES.contains(&self)
     }
 
-    /// Whether a saved window reopens on it: a place, or Settings.
+    /// Whether a saved window reopens on it: a place.
     pub fn is_restored(self) -> bool {
-        self.is_place() || self == View::Settings
+        self.is_place()
     }
 
     /// Whether the view filters by account, and so has the accounts panel
@@ -255,7 +256,7 @@ impl View {
             View::Home => Some(Box::new(ShowHome)),
             View::Ledger => Some(Box::new(ShowLedger)),
             View::Accounts => Some(Box::new(ShowAccounts)),
-            View::Inbox | View::Rules | View::Settings => None,
+            View::Inbox | View::Rules => None,
         }
     }
 }
@@ -435,7 +436,7 @@ impl Dialogs {
 
 /// The window's root view: the shell around the open view.
 pub struct ShellView {
-    /// The open view; never [`View::Settings`], which opens the dialog.
+    /// The open view, under the Settings dialog while that's open.
     view: View,
     transactions: Entity<TransactionsView>,
     /// The Overview (M4.1): the month's figures, the chart, categories and
@@ -662,9 +663,6 @@ impl ShellView {
             imports,
             overview,
         } = parts;
-        // Settings opens over the default view.
-        let open_settings = view == View::Settings;
-        let view = if open_settings { View::default() } else { view };
         let focus = cx.focus_handle();
         // Focused from the start, so the shortcuts work before any click.
         focus.focus(window, cx);
@@ -782,9 +780,6 @@ impl ShellView {
             _subscriptions: subscriptions,
         };
         shell.install_overview(overview, window, cx);
-        if open_settings {
-            shell.open_settings(None, window, cx);
-        }
         shell
     }
 
@@ -1600,10 +1595,6 @@ impl ShellView {
     /// Transactions table) may have left the window, and a focus outside the
     /// window would leave the shortcuts nowhere to go.
     pub fn show(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
-        if view == View::Settings {
-            self.open_settings(None, window, cx);
-            return;
-        }
         if self.view == view {
             return;
         }
@@ -1641,16 +1632,6 @@ impl ShellView {
         self.see_on_show(cx);
         self.remember(window, cx);
         cx.notify();
-    }
-
-    /// The Settings button: opens Settings, or closes it while it's open.
-    /// ⌘, only opens it.
-    pub fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settings_open() {
-            self.settings.update(cx, |settings, cx| settings.close(cx));
-        } else {
-            self.open_settings(None, window, cx);
-        }
     }
 
     /// Saves the window state to `store` from now on: shortly after the
@@ -1861,8 +1842,6 @@ impl Render for ShellView {
                 }
                 View::Inbox => this.child(self.inbox_view.clone()),
                 View::Rules => this.child(self.rules_view.clone()),
-                // Never the open view: Settings opens as a dialog over it.
-                View::Settings => this,
             })
             .children(notice)
             .children(closed);
@@ -1887,7 +1866,7 @@ impl Render for ShellView {
                     this.show(View::Accounts, window, cx)
                 }))
                 .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
-                    this.show(View::Settings, window, cx)
+                    this.open_settings(None, window, cx)
                 }))
                 .on_action(cx.listener(|this, _: &ImportStatement, window, cx| {
                     this.open_import(None, window, cx)

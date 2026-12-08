@@ -10,8 +10,11 @@ use crate::shell::View;
 pub enum Command {
     /// The window as plain data.
     Describe,
-    /// Open a view, as clicking its tab does.
+    /// Open a view, as clicking its sidebar item does.
     Show(View),
+    /// Open the Settings dialog over the view (`show settings`), as ⌘,
+    /// does.
+    OpenSettings,
     /// Keystrokes, in order, as the tests write them ("down", "secondary-i").
     Press(Vec<String>),
     /// Text into the focused field.
@@ -33,8 +36,8 @@ impl fmt::Display for Unparsed {
 }
 
 /// The usage line, for errors.
-pub const USAGE: &str = "commands: describe | show <view> | press <keys…> | type <text> | \
-                         click <element id> | run <label>";
+pub const USAGE: &str = "commands: describe | show <view or settings> | press <keys…> | \
+                         type <text> | click <element id> | run <label>";
 
 impl FromStr for Command {
     type Err = Unparsed;
@@ -48,8 +51,11 @@ impl FromStr for Command {
             "describe" if rest.is_empty() => Ok(Command::Describe),
             "describe" => Err(Unparsed(format!("`describe` takes nothing; {USAGE}"))),
             "show" if rest.is_empty() => Err(needs("a view")),
+            // Settings is a dialog, not a view (its old saved key opens Home).
+            "show" if rest == "settings" => Ok(Command::OpenSettings),
             "show" => View::from_key(rest).map(Command::Show).ok_or_else(|| {
-                let views: Vec<_> = View::ALL.iter().map(|view| view.key()).collect();
+                let mut views: Vec<_> = View::ALL.iter().map(|view| view.key()).collect();
+                views.push("settings");
                 Unparsed(format!(
                     "no view `{rest}`; the views are {}",
                     views.join(", ")

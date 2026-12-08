@@ -545,7 +545,8 @@ fn a_merchant_name_added_outside_shows_in_transactions(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn a_client_enabled_outside_shows_in_settings_and_the_status_bar(cx: &mut TestAppContext) {
     let scratch = Scratch::seeded();
-    let (shell, cx) = open(cx, &scratch, View::Settings);
+    let (shell, cx) = open(cx, &scratch, View::Home);
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_settings(None, window, cx)));
     let name = ClientName::new("cursor").unwrap();
     let enabled = |shell: &Entity<ShellView>, cx: &mut VisualTestContext| {
         cx.update(|_, cx| shell.read(cx).settings().read(cx).ai().enabled())

@@ -31,6 +31,10 @@ pub fn act(
             shell.update(cx, |shell, cx| shell.show(*view, window, cx));
             Ok(DONE.to_owned())
         }
+        Command::OpenSettings => {
+            shell.update(cx, |shell, cx| shell.open_settings(None, window, cx));
+            Ok(DONE.to_owned())
+        }
         Command::Press(keys) => {
             for key in keys {
                 Keystroke::parse_with_os(key, cx.platform_info().os)

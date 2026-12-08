@@ -215,7 +215,8 @@ per call through its own store and changes data only through core.
   `View::PLACES` Home, Ledger and Accounts on ⌘1–⌘3, the foot's "Import a file" and
   Settings ⌘,, the "AI access is off" row and the storage line; ↑ ↓ ↵), the title bar
   (drag area and window controls), the dialog slot (a base dialog and at most one
-  stacked over it; Settings opens as the base dialog over the open view), the view's
+  stacked over it; Settings, not a view, opens as the base dialog over the open view
+  from the sidebar's Settings, ⌘, and the AI row: `ShellView::open_settings`), the view's
   left panel (the accounts panel on Home; Accounts draws it as its canvas), the status
   bar, and
   the window state (bounds, mode, open view) restored on launch
