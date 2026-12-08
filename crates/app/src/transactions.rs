@@ -2378,67 +2378,85 @@ impl TransactionsView {
             .child(body)
     }
 
-    /// The bulk-action bar for `count` selected rows, with Categorise's
-    /// menu above it while open.
+    /// The bulk-action bar for `count` selected rows, in two lanes, with
+    /// Categorise's menu above Categorise while open.
     fn render_bulk_bar(&self, count: String, cx: &mut Context<Self>) -> AnyElement {
-        div()
+        let categorise = div()
             .relative()
+            .flex()
+            .flex_none()
             .child(
-                BulkActionBar::new(count)
-                    .action(
-                        self.menu_trigger(
-                            Menu::Bulk,
-                            Button::new("bulk-categorise", CATEGORISE)
-                                .with_variant(ButtonVariant::Toolbar)
-                                .on_click(cx.listener(Self::keyboard_toggle(Menu::Bulk))),
-                            cx,
-                        ),
-                    )
-                    .action(
-                        Button::new("bulk-transfer", MARK_AS_TRANSFER)
-                            .with_variant(ButtonVariant::Toolbar)
-                            .disabled(self.markable_selection().is_none())
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.mark_selected_as_transfer(cx)),
-                            ),
-                    )
-                    .action(
-                        Button::new("bulk-rule", CREATE_RULE)
-                            .with_variant(ButtonVariant::Toolbar)
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.create_rule_from_selection(cx)),
-                            ),
-                    )
-                    .on_clear(cx.listener(|this, _, _, cx| this.clear_selection(cx))),
+                self.menu_trigger(
+                    Menu::Bulk,
+                    Button::new("bulk-categorise", CATEGORISE)
+                        .with_variant(ButtonVariant::Toolbar)
+                        .on_click(cx.listener(Self::keyboard_toggle(Menu::Bulk))),
+                    cx,
+                ),
             )
             .when(self.menu == Some(Menu::Bulk), |this| {
-                this.child(menu::above(spacing::S1, self.menu_list(Menu::Bulk, cx)))
-            })
+                // 4px above the bar, as from the bar's own top: Categorise
+                // sits 4px inside it.
+                this.child(menu::above(spacing::S2, self.menu_list(Menu::Bulk, cx)))
+            });
+        BulkActionBar::new(count)
+            .two_lanes()
+            .action(categorise)
+            .action(
+                Button::new("bulk-transfer", MARK_AS_TRANSFER)
+                    .with_variant(ButtonVariant::Toolbar)
+                    .disabled(self.markable_selection().is_none())
+                    .on_click(cx.listener(|this, _, _, cx| this.mark_selected_as_transfer(cx))),
+            )
+            .action(
+                Button::new("bulk-rule", CREATE_RULE)
+                    .with_variant(ButtonVariant::Toolbar)
+                    .on_click(cx.listener(|this, _, _, cx| this.create_rule_from_selection(cx))),
+            )
+            .on_clear(cx.listener(|this, _, _, cx| this.clear_selection(cx)))
             .into_any_element()
     }
 
     fn render_floating(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let bar = match self.bar_text()? {
-            BarText::Failed(message) => NotificationBar::new(message)
-                .failed(true)
-                .action(
-                    Button::new("edit-failure-show", SHOW)
-                        .with_variant(ButtonVariant::Outline)
-                        .on_click(cx.listener(|this, _, _, cx| this.show_failed_edit(cx))),
+        // The bulk-action and undo bars span the table, 24px in from each
+        // edge, in two lanes that never swap (SLI-145): what just happened,
+        // with Undo, at the left; what to do next at the right. The failure
+        // bar stays centred, as before, without the inset.
+        let (bar, two_lanes) = match self.bar_text()? {
+            BarText::Failed(message) => (
+                NotificationBar::new(message)
+                    .failed(true)
+                    .action(
+                        Button::new("edit-failure-show", SHOW)
+                            .with_variant(ButtonVariant::Outline)
+                            .on_click(cx.listener(|this, _, _, cx| this.show_failed_edit(cx))),
+                    )
+                    .on_dismiss(cx.listener(|this, _, _, cx| {
+                        this.edit_failure = None;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+                false,
+            ),
+            BarText::Undo(message) => {
+                // A categorise's message keeps its count whole and cuts only
+                // the category short.
+                let split = present::categorised_message_parts(&message);
+                let mut bar = UndoBar::new(message).two_lanes();
+                if let Some((count, category)) = split {
+                    bar = bar.message_split(count, category);
+                }
+                (
+                    bar.on_undo(cx.listener(|this, _, _, cx| this.undo_change(cx)))
+                        .on_dismiss(cx.listener(|this, _, _, cx| {
+                            this.undo = None;
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                    true,
                 )
-                .on_dismiss(cx.listener(|this, _, _, cx| {
-                    this.edit_failure = None;
-                    cx.notify();
-                }))
-                .into_any_element(),
-            BarText::Undo(message) => UndoBar::new(message)
-                .on_undo(cx.listener(|this, _, _, cx| this.undo_change(cx)))
-                .on_dismiss(cx.listener(|this, _, _, cx| {
-                    this.undo = None;
-                    cx.notify();
-                }))
-                .into_any_element(),
-            BarText::Bulk(count) => self.render_bulk_bar(count, cx),
+            }
+            BarText::Bulk(count) => (self.render_bulk_bar(count, cx), true),
         };
         Some(
             div()
@@ -2446,6 +2464,7 @@ impl TransactionsView {
                 .left_0()
                 .right_0()
                 .bottom(spacing::S6)
+                .when(two_lanes, |this| this.px(spacing::S6))
                 .flex()
                 .justify_center()
                 .child(bar)
