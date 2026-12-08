@@ -361,14 +361,37 @@ pub fn date_preset(key: &str) -> Option<DatePreset> {
         .find(|preset| date_key(*preset) == key)
 }
 
-/// The undo bar's message: "Categorised 3 transactions as Shopping".
+/// What joins the count and the category in the undo bar's message.
+const SET_TO: &str = " set to ";
+
+/// The undo bar's message after a categorise, in its two parts: "12 set to "
+/// and "Groceries". The count always shows; the bar may cut the category
+/// short.
+pub fn categorised_parts(count: usize, label: &str) -> (SharedString, SharedString) {
+    parts(count, label)
+}
+
+/// The undo bar's message: "12 set to Groceries", "1 set to Bills".
 pub fn categorised_message(count: usize, label: &str) -> SharedString {
-    let what = if count == 1 {
-        "1 transaction".to_owned()
-    } else {
-        format!("{count} transactions")
-    };
-    format!("Categorised {what} as {label}").into()
+    let (count, label) = categorised_parts(count, label);
+    format!("{count}{label}").into()
+}
+
+/// The parts of a stored undo message that [`categorised_message`] wrote
+/// ([`categorised_parts`]), or `None` for any other message ("Excluded as
+/// bank error"): the undo offer keeps only the whole string.
+pub fn categorised_message_parts(message: &str) -> Option<(SharedString, SharedString)> {
+    let (count, label) = message.split_once(SET_TO)?;
+    let counted = !count.is_empty() && count.bytes().all(|b| b.is_ascii_digit());
+    (counted && !label.is_empty()).then(|| parts(count, label))
+}
+
+/// "{count} set to " and the label: the one place the shape is written.
+fn parts(count: impl std::fmt::Display, label: &str) -> (SharedString, SharedString) {
+    (
+        format!("{count}{SET_TO}").into(),
+        SharedString::from(label.to_owned()),
+    )
 }
 
 /// The failure bar's message after an edit typed on a row the user then
@@ -713,13 +736,43 @@ mod tests {
     #[test]
     fn the_undo_message_counts() {
         assert_eq!(
-            categorised_message(3, "Shopping").as_ref(),
-            "Categorised 3 transactions as Shopping"
+            categorised_message(12, "Groceries").as_ref(),
+            "12 set to Groceries"
         );
+        assert_eq!(categorised_message(1, "Bills").as_ref(), "1 set to Bills");
+    }
+
+    #[test]
+    fn the_undo_message_is_its_parts() {
+        for (count, label) in [(12, "Groceries"), (1, "Repairs and maintenance")] {
+            let (head, tail) = categorised_parts(count, label);
+            assert_eq!(
+                format!("{head}{tail}"),
+                categorised_message(count, label).as_ref()
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_categorised_message_gives_its_parts_back() {
         assert_eq!(
-            categorised_message(1, "Bills").as_ref(),
-            "Categorised 1 transaction as Bills"
+            categorised_message_parts("12 set to Groceries"),
+            Some(("12 set to ".into(), "Groceries".into()))
         );
+        let message = categorised_message(3, "Clothing");
+        assert_eq!(
+            categorised_message_parts(&message),
+            Some(categorised_parts(3, "Clothing"))
+        );
+        for other in [
+            "Excluded as bank error",
+            "Couldn't undo: 3 set to x",
+            "12 set to ",
+            " set to Bills",
+            "+3 set to Bills",
+        ] {
+            assert_eq!(categorised_message_parts(other), None, "{other}");
+        }
     }
 
     #[test]

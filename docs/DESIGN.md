@@ -785,6 +785,10 @@ the register, and a 40px `sheet-footer` footer.
 - **Not drawn yet:** the exclude-reason popover, a struck-through row in context, the
   failed-save footer. Compose them from these parts.
 
+#### Bulk-action and undo bars
+
+The bulk-action bar and the undo bar float 24px above the bottom of the table and span its width, 24px in from each edge. Each has two lanes. The bulk bar shows the count on the left and its actions (Categorise, Mark as transfer, Create rule) and ✕ in the right lane. The undo bar shows check, message and Undo in the left lane, and keeps the right lane empty, at least as wide as the bulk actions, with only ✕ at its end. So when one bar replaces the other, Undo never lands where an action was. When space runs short, the undo message takes the remaining width and ellipsizes the category name first; the count and 'set to' always show, and the full text is shown in a tooltip. Other screens (accounts, rules, checks) keep the single centred undo bar.
+
 ### Review: the review sheet (SLI-145, page "Review")
 
 Review is a sheet over Home, not a place, and it replaces Inbox. It holds the rows still
