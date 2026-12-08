@@ -16,20 +16,40 @@
 //! and Escape asks to cancel. The owner keeps whether the dialog is open
 //! (it renders it only then), so cancelling just calls back; the owner
 //! closes it and puts focus back where it was.
+//!
+//! Options for the 0.2 dialogs (SLI-162; `docs/DESIGN.md` → "Dialog"), each
+//! off unless asked for, so a dialog that doesn't ask draws as before: a
+//! width other than the two above ([`Dialog::width`]), a fixed height whose
+//! body parts can fill it ([`Dialog::height`]), the header's close control
+//! ([`Dialog::close`]; DESIGN's dialogs have one, a confirm over another
+//! dialog doesn't), and a layer above another open dialog
+//! ([`Dialog::layer`]: a second scrim, its own focus trap, drawn on top).
 
 use std::rc::Rc;
 
+use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, FocusHandle, IntoElement, ParentElement as _, RenderOnce, Rgba, SharedString,
-    Styled as _, Window, div,
+    AnyElement, App, FocusHandle, IntoElement, ParentElement as _, Pixels, RenderOnce, Rgba,
+    SharedString, Styled as _, Window, div,
 };
 
 use crate::theme::tokens::{color, opacity, radius, shadow, size, spacing, typography};
+use crate::ui::button::IconButton;
+use crate::ui::icon::Glyph;
 use crate::ui::text::TextRoleExt as _;
 use crate::ui::tracked::Tracked;
 
 type Cancel = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// The close control's element id.
+pub const CLOSE_ID: &str = "dialog-close";
+
+/// The header's close control: what it does, and whether it's off.
+struct Close {
+    on_click: Cancel,
+    disabled: bool,
+}
 
 /// The backdrop behind a dialog: `chrome` at `opacity-muted`.
 fn backdrop_color() -> Rgba {
@@ -55,6 +75,13 @@ pub struct Dialog {
     /// Before the actions, taking the footer's free width (Paper `HDF-0`).
     footer_lead: Option<AnyElement>,
     on_cancel: Option<Cancel>,
+    /// Replaces the width `wide` picks.
+    width: Option<Pixels>,
+    /// A fixed height; the body's parts can fill what's left.
+    height: Option<Pixels>,
+    close: Option<Close>,
+    /// 0 for a dialog over the window, 1 for one over another dialog.
+    layer: usize,
 }
 
 impl Dialog {
@@ -83,7 +110,51 @@ impl Dialog {
             footer: Vec::new(),
             footer_lead: None,
             on_cancel: None,
+            width: None,
+            height: None,
+            close: None,
+            layer: 0,
         }
+    }
+
+    /// Draws the dialog `width` wide, in place of the 440 or 760 that
+    /// [`Self::wide`] picks between.
+    pub fn width(mut self, width: Pixels) -> Self {
+        self.width = Some(width);
+        self
+    }
+
+    /// Draws the dialog `height` tall, whatever its body holds: a body part
+    /// that is `flex_1` takes the height left, and scrolls inside it.
+    pub fn height(mut self, height: Pixels) -> Self {
+        self.height = Some(height);
+        self
+    }
+
+    /// Adds the header's close control (28, `Close`, accessible name
+    /// "Close"), which runs `handler`. Without it the dialog has none.
+    pub fn close(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.close = Some(Close {
+            on_click: Rc::new(handler),
+            disabled: false,
+        });
+        self
+    }
+
+    /// Turns the close control off (while a restore runs). No effect
+    /// without [`Self::close`].
+    pub fn close_disabled(mut self, disabled: bool) -> Self {
+        if let Some(close) = self.close.as_mut() {
+            close.disabled = disabled;
+        }
+        self
+    }
+
+    /// Draws the dialog over another open one: 1 for a confirm over
+    /// Settings. It gets its own scrim and focus trap, and paints on top.
+    pub fn layer(mut self, layer: usize) -> Self {
+        self.layer = layer;
+        self
     }
 
     /// The wide dialog (Import): 760px, its footer above a hairline.
@@ -135,6 +206,17 @@ impl RenderOnce for Dialog {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let on_cancel = self.on_cancel;
         let wide = self.wide;
+        let width = self.width.unwrap_or(if wide {
+            size::DIALOG_WIDE
+        } else {
+            size::DIALOG
+        });
+        let close = self.close.map(|close| {
+            let handler = close.on_click;
+            IconButton::new(CLOSE_ID, Glyph::Close, "Close")
+                .disabled(close.disabled)
+                .on_click(move |_, window, cx| handler(window, cx))
+        });
         let title = div()
             .flex()
             .flex_col()
@@ -154,11 +236,8 @@ impl RenderOnce for Dialog {
             .flex()
             .flex_col()
             .gap(spacing::S4)
-            .w(if wide {
-                size::DIALOG_WIDE
-            } else {
-                size::DIALOG
-            })
+            .w(width)
+            .when_some(self.height, |this, height| this.h(height))
             .p(spacing::S4)
             .bg(color::FLOAT)
             .border(size::HAIRLINE)
@@ -178,7 +257,8 @@ impl RenderOnce for Dialog {
                         }
                     })
                     .child(title)
-                    .children(self.title_trailing),
+                    .children(self.title_trailing)
+                    .children(close),
             )
             .children(self.body)
             .child(
@@ -198,6 +278,7 @@ impl RenderOnce for Dialog {
                     .children(self.footer),
             );
         gpui_kit::base::Dialog::new(cx)
+            .layer(self.layer, true)
             .focus_handle(self.focus)
             .close_on_escape(true)
             // A short form: a stray click outside shouldn't lose it.
@@ -228,5 +309,85 @@ mod tests {
             (color::CHROME.r, color::CHROME.g, color::CHROME.b)
         );
         assert_eq!(backdrop.a, opacity::MUTED);
+    }
+
+    /// A dialog with or without the close control, counting its closes.
+    struct Probe {
+        focus: gpui_kit::FocusHandle,
+        close: Option<bool>,
+        closed: std::rc::Rc<std::cell::Cell<usize>>,
+    }
+
+    impl gpui_kit::Render for Probe {
+        fn render(&mut self, _: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
+            let dialog = Dialog::new("Probe", &self.focus);
+            match self.close {
+                None => dialog,
+                Some(disabled) => {
+                    let closed = self.closed.clone();
+                    dialog
+                        .close(move |_, _| closed.set(closed.get() + 1))
+                        .close_disabled(disabled)
+                }
+            }
+        }
+    }
+
+    fn open(
+        close: Option<bool>,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (
+        std::rc::Rc<std::cell::Cell<usize>>,
+        &mut gpui_kit::VisualTestContext,
+    ) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::component::install(cx);
+        });
+        let closed = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counter = closed.clone();
+        let (_, cx) = cx.add_window_view(move |_, cx| Probe {
+            focus: cx.focus_handle(),
+            close,
+            closed: counter,
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        (closed, cx)
+    }
+
+    fn has_close(cx: &mut gpui_kit::VisualTestContext) -> bool {
+        use gpui_kit::test::TestQueryExt as _;
+        let wanted = gpui_kit::ElementId::from(gpui_kit::SharedString::from(CLOSE_ID));
+        cx.update(|window, _| {
+            window
+                .elements()
+                .into_iter()
+                .any(|element| element.visible() && element.path().last() == Some(&wanted))
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_dialog_has_no_close_control_unless_asked(cx: &mut gpui_kit::TestAppContext) {
+        let (_, cx) = open(None, cx);
+        assert!(!has_close(cx), "today's dialogs are unchanged");
+    }
+
+    #[gpui_kit::test]
+    fn the_close_control_closes(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt as _;
+        let (closed, cx) = open(Some(false), cx);
+        assert!(has_close(cx));
+        cx.update(|window, cx| window.click(CLOSE_ID, cx));
+        assert_eq!(closed.get(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn a_disabled_close_control_does_nothing(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt as _;
+        let (closed, cx) = open(Some(true), cx);
+        assert!(has_close(cx));
+        cx.update(|window, cx| window.click(CLOSE_ID, cx));
+        assert_eq!(closed.get(), 0);
     }
 }

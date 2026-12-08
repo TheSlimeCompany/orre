@@ -211,7 +211,8 @@ per call through its own store and changes data only through core.
 
 - `shell.rs` (M3.1): the title bar's view tabs (`View::TABS`: the four shipped ones,
   ⌘1–⌘4, in a release build; Paper's eight, ⌘1–⌘8, in tests and `dev-samples`
-  builds) and Settings button (⌘,), the
+  builds) and Settings button (⌘,, opening the Settings dialog), the dialog slot (a
+  base dialog and at most one stacked over it), the
   view's left panel (the accounts panel on the five money views), the status bar, and
   the window state (bounds, mode, open view) restored on launch
   (`shell::window_state`). Actions such as `shell::ImportStatement` (⌘I) and
@@ -365,10 +366,11 @@ per call through its own store and changes data only through core.
 
 ### Settings (M3.15, M3.16)
 
-- `settings/`: `SettingsView` (every change through `store::SettingsStore`), the panel,
+- `settings/`: `SettingsView` (every change through `store::SettingsStore`), drawn as a
+  dialog with `tabs` (SLI-162), the footer's lane and its one optional element,
   `clients` (kill switch, clients, requests, the client inspector), `log` (the access log
-  and call inspector; never the result hash), `backups` (list, Back up now, the backup
-  inspector, the total, Delete backup…), the `enable`, `remove`, `restore` (checks shown
+  and call inspector; never the result hash), `backups` (Recent and One a month, Back up
+  now, a backup opened in its row, the total, Delete backup…), the `enable`, `remove`, `restore` (checks shown
   one by one, then `backup::restore` on a background thread; `restore::refusal`: the
   checklist rows, each refusal's body and Details, "Choose another file…", SLI-71), `delete` (R.12) and
   `export` dialogs, `month_start` (M4.11: the start day and weekend choice, the preview

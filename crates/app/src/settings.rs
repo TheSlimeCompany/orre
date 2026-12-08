@@ -1,9 +1,15 @@
 //! Settings (ROADMAP M3.15, M3.16; `docs/DESIGN.md` → "Settings"; Paper
 //! `AQ2-0`, `DC6-0`, `F63-0`, states `GQA-0`): AI access and the data.
 //!
-//! The title bar's Settings button (⌘,) opens it. The left panel ([`panel`])
-//! has AI ACCESS: Clients and Access log; DATA: Backups and Export…;
-//! CALENDAR: Month start; and at its foot the data file's path.
+//! A dialog over the window (SLI-162; `docs/DESIGN.md` → "Settings: a
+//! dialog"), opened by the title bar's Settings button (⌘,): the title, the
+//! close control, the tabs ([`tabs`]: MCP · Backups · Export · Month
+//! start), the open page, and the footer. The footer's left lane says what
+//! just happened (Back up now, a restore, a saved copy, a deletion, a
+//! failure), or the page's own line when nothing has; it stays until the
+//! next or until Settings closes, and never takes a button's place. Then
+//! the page's one optional footer element (`SettingsView::footer_element`)
+//! and Done. Esc closes an opened backup first, then Settings.
 //!
 //! - [`clients`]: the kill switch, the enabled clients (level, last call,
 //!   calls in 7 days, on/off), the clients that asked to connect (Ignore,
@@ -14,14 +20,16 @@
 //!   client's untrusted words). Never the result hash (decided with the
 //!   user, as `orre ai-access log`).
 //! - [`backups`]: Recent and One a month, Back up now, Restore from a
-//!   file…, and the backup inspector (what it holds, what restoring would
-//!   undo, Restore…, Show in folder, Save a copy…).
-//! - [`month_start`] (M4.11, Paper `K57-0`), under CALENDAR in the panel:
+//!   file…, and a backup opened in its row (what restoring would undo, what
+//!   it holds, Restore this backup…, Show in folder, Save a copy…, Delete
+//!   backup…).
+//! - [`month_start`] (M4.11, Paper `K57-0`), its own tab:
 //!   the day months start on and what a weekend does to it, a preview of
 //!   last, this and next month, and what follows the rule. A choice
 //!   applies at once.
-//! - Dialogs, opened by the shell over everything: [`enable`], [`remove`],
-//!   [`restore`] and [`export`].
+//! - Dialogs, opened by the shell: [`enable`], [`remove`], [`restore`] and
+//!   [`export`] take Settings' place in the scrim and give it back when they
+//!   close; [`delete`] stacks over Settings, on a second scrim.
 //!
 //! [`SettingsView`] holds what the screens show and makes every change
 //! through [`store::SettingsStore`], which opens the database per call; the
@@ -40,19 +48,20 @@ pub mod export;
 pub mod fixture;
 pub mod log;
 pub mod month_start;
-pub mod panel;
 pub mod remove;
 pub mod restore;
 pub mod store;
 pub(crate) mod table;
+pub mod tabs;
 
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, ScrollHandle, SharedString, Styled as _, Task, Window, div,
+    ParentElement as _, Pixels, Render, ScrollHandle, SharedString, Styled as _, Task, Window, div,
 };
 use orre_core::access_log::activity::Cursor;
 use orre_core::backup::detail::Since;
@@ -60,19 +69,46 @@ use orre_core::mcp_client::{AccessLevel, ClientName};
 use orre_core::reporting::period::MonthStart;
 use orre_core::watch::Topic;
 
+use crate::accounts::DialogClosed;
 use crate::accounts::store::StoreError;
 use crate::shell::live::Wrote;
-use crate::theme::tokens::{color, spacing};
+use crate::theme::tokens::{color, size, spacing};
+use crate::ui::button::{Button, ButtonVariant};
+use crate::ui::dialog::Dialog;
 use crate::ui::list::{self, Move};
 use crate::ui::menu::SelectState;
+use crate::ui::segmented::Segmented;
 
 use data::{AiData, BackupsData, Clock, LogFilter, LogRow, Period};
 use store::SettingsStore;
 
-/// Binds the arrow keys of Settings' panel and lists. Call once.
+/// The Settings and Restore dialogs' width.
+///
+/// SLI-171 brings it as `theme::…::v0_2::size::DIALOG` (760; Havoc via
+/// Aris, 8 Dec): on that rebase this line becomes that constant. Until then
+/// 0.1's wide dialog, which is the same 760.
+pub(crate) const SETTINGS_DIALOG_WIDTH: Pixels = size::DIALOG_WIDE;
+
+/// The width of a dialog over Settings (the Delete backup confirm).
+///
+/// SLI-171 brings it as `theme::…::v0_2::size::DIALOG_NARROW` (600; Havoc
+/// via Aris, 8 Dec): on that rebase this line becomes that constant. Until
+/// then 0.1's dialog, 440: the one visible difference from DESIGN.
+pub(crate) const NARROW_DIALOG_WIDTH: Pixels = size::DIALOG;
+
+/// How tall the Settings dialog is: the window less a title bar above and
+/// below, at most what that leaves at the smallest window, so switching
+/// tabs never resizes it (composed: DESIGN gives the width only).
+fn dialog_height(window: &Window) -> Pixels {
+    let limit = |height: Pixels| height - size::TITLE_BAR * 2.;
+    limit(window.viewport_size().height).min(limit(size::WINDOW_MIN_HEIGHT))
+}
+
+/// Binds the keys of Settings' tabs, lists and Backups page. Call once.
 pub fn init(cx: &mut App) {
-    panel::KEYS.bind(cx);
+    tabs::bind(cx);
     table::LIST_KEYS.bind(cx);
+    backups::bind(cx);
 }
 
 /// Which screen Settings shows.
@@ -87,7 +123,7 @@ pub enum Section {
 }
 
 impl Section {
-    /// In panel order.
+    /// In tab order (Clients and Access log are both MCP).
     pub const ALL: [Section; 4] = [
         Section::Clients,
         Section::Log,
@@ -95,7 +131,7 @@ impl Section {
         Section::MonthStart,
     ];
 
-    /// What the panel calls it.
+    /// What it's called: MCP's switch, the page's title.
     pub const fn label(self) -> &'static str {
         match self {
             Section::Clients => "Clients",
@@ -124,7 +160,8 @@ pub struct RestoreTarget {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeleteTarget {
     pub path: PathBuf,
-    /// When it was taken, as the title names it.
+    /// When it was taken, as the title names it: with the year, as a
+    /// dialog always says it (SLI-71).
     pub taken: String,
     pub reason: orre_core::backup::Reason,
 }
@@ -153,7 +190,7 @@ pub enum SettingsEvent {
     AiAccessChanged,
 }
 
-/// What just happened, in the notification bar.
+/// What just happened, in the footer's left lane.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notice {
     pub message: NoticeMessage,
@@ -223,8 +260,6 @@ pub struct SettingsView {
     source: Source,
     section: Section,
     clock: Clock,
-    /// The data file, as the panel's foot shows it (`~` for home).
-    data_file: SharedString,
 
     ai: AiData,
     ai_error: LoadError,
@@ -239,6 +274,8 @@ pub struct SettingsView {
     client_filter: SelectState,
     period_filter: SelectState,
     log_scroll: ScrollHandle,
+    /// The backups list's scroll: Back up now brings the new one into view.
+    backups_scroll: ScrollHandle,
 
     backups: BackupsData,
     backups_error: LoadError,
@@ -261,7 +298,11 @@ pub struct SettingsView {
     notice: Option<Notice>,
     /// What the last restore in this window did (session only).
     last_restore: Option<LastRestore>,
-    panel_focus: FocusHandle,
+    /// The backup opened in its row: one at a time, none until ↵ or a click.
+    opened_backup: Option<PathBuf>,
+    /// The dialog's own focus, which its focus trap keeps inside.
+    dialog_focus: FocusHandle,
+    tabs_focus: FocusHandle,
     list_focus: FocusHandle,
     _task: Option<Task<()>>,
     /// The AI clients being read in the background (`reload_clients`). A
@@ -272,6 +313,17 @@ pub struct SettingsView {
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
 impl EventEmitter<Wrote> for SettingsView {}
+/// Done, esc or the close control: the shell takes Settings off the window.
+impl EventEmitter<DialogClosed> for SettingsView {}
+
+/// The name of a file the user saved to, as the footer's lane says it:
+/// escaped and capped like a chosen file's ([`restore::refusal::file_title`]),
+/// so a control or bidi character in it can't reorder or hide the line.
+fn shown_file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| restore::refusal::file_title(&name.to_string_lossy()))
+        .unwrap_or_default()
+}
 
 /// `path` with the home directory written as `~`.
 pub fn display_path(path: &Path) -> String {
@@ -294,8 +346,7 @@ impl SettingsView {
     /// Settings over the database `store` opens, read now.
     pub fn from_store(store: SettingsStore, cx: &mut Context<Self>) -> Self {
         let clock = clock_now();
-        let data_file = display_path(store.database()).into();
-        let mut view = Self::empty(Source::Database(store), clock, data_file, cx);
+        let mut view = Self::empty(Source::Database(store), clock, cx);
         view.reload(cx);
         view
     }
@@ -303,12 +354,7 @@ impl SettingsView {
     /// Settings showing sample data, which can't change.
     #[cfg(any(test, feature = "dev-samples"))]
     pub fn fixture(cx: &mut Context<Self>) -> Self {
-        let mut view = Self::empty(
-            Source::Fixture,
-            fixture::clock(),
-            fixture::DATA_FILE.into(),
-            cx,
-        );
+        let mut view = Self::empty(Source::Fixture, fixture::clock(), cx);
         view.ai = fixture::ai();
         view.log = fixture::log();
         view.backups = fixture::backups();
@@ -340,12 +386,7 @@ impl SettingsView {
     /// Settings with nothing to show and why: no data folder.
     pub fn unavailable(reason: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
         let reason = reason.into();
-        let mut view = Self::empty(
-            Source::Unavailable(reason.clone()),
-            clock_now(),
-            "".into(),
-            cx,
-        );
+        let mut view = Self::empty(Source::Unavailable(reason.clone()), clock_now(), cx);
         view.ai_error = Some(reason.clone());
         view.log_error = Some(reason.clone());
         view.month_start_error = Some(reason.clone());
@@ -353,17 +394,11 @@ impl SettingsView {
         view
     }
 
-    fn empty(
-        source: Source,
-        clock: Clock,
-        data_file: SharedString,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    fn empty(source: Source, clock: Clock, cx: &mut Context<Self>) -> Self {
         Self {
             source,
             section: Section::default(),
             clock,
-            data_file,
             ai: AiData::default(),
             ai_error: None,
             selected_client: None,
@@ -376,6 +411,7 @@ impl SettingsView {
             client_filter: SelectState::new(cx),
             period_filter: SelectState::new(cx),
             log_scroll: ScrollHandle::new(),
+            backups_scroll: ScrollHandle::new(),
             backups: BackupsData::default(),
             backups_error: None,
             selected_backup: None,
@@ -387,7 +423,9 @@ impl SettingsView {
             day_select: SelectState::new(cx),
             notice: None,
             last_restore: None,
-            panel_focus: cx.focus_handle(),
+            opened_backup: None,
+            dialog_focus: cx.focus_handle(),
+            tabs_focus: cx.focus_handle(),
             list_focus: cx.focus_handle(),
             _task: None,
             clients_read: None,
@@ -429,6 +467,11 @@ impl SettingsView {
 
     pub fn selected_backup(&self) -> Option<&PathBuf> {
         self.selected_backup.as_ref()
+    }
+
+    /// The backup opened in its row.
+    pub fn opened_backup(&self) -> Option<&PathBuf> {
+        self.opened_backup.as_ref()
     }
 
     pub fn selected_call(&self) -> Option<i64> {
@@ -691,6 +734,13 @@ impl SettingsView {
         {
             self.selected_backup = self.backups.rows.first().map(|row| row.backup.path.clone());
         }
+        if self
+            .opened_backup
+            .as_ref()
+            .is_some_and(|path| self.backups.row(path).is_none())
+        {
+            self.opened_backup = None;
+        }
         self.load_since(cx);
     }
 
@@ -763,9 +813,65 @@ impl SettingsView {
     }
 
     pub fn select_backup(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.opened_backup.as_ref() != Some(&path) {
+            self.opened_backup = None;
+        }
         self.selected_backup = Some(path);
         self.load_since(cx);
         cx.notify();
+    }
+
+    /// Opens the backup at `path` in its row (a click, or ↵ on the selected
+    /// one), closing any other.
+    pub fn open_backup(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.backups.row(&path).is_none() {
+            return;
+        }
+        self.select_backup(path.clone(), cx);
+        self.opened_backup = Some(path);
+        cx.notify();
+    }
+
+    /// ↵ in the list: opens the selected backup.
+    pub fn open_selected_backup(&mut self, cx: &mut Context<Self>) {
+        if let Some(path) = self.selected_backup.clone() {
+            self.open_backup(path, cx);
+        }
+    }
+
+    /// Closes the opened backup; the selection stays on it.
+    pub fn close_backup(&mut self, cx: &mut Context<Self>) {
+        if self.opened_backup.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Esc, and the close control: an opened backup closes first; then
+    /// Settings does.
+    pub fn cancel(&mut self, cx: &mut Context<Self>) {
+        if self.section == Section::Backups && self.opened_backup.is_some() {
+            self.close_backup(cx);
+        } else {
+            self.close(cx);
+        }
+    }
+
+    /// Done: Settings closes. What just happened goes with it.
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.notice = None;
+        self.opened_backup = None;
+        self.day_select.dismiss();
+        cx.emit(DialogClosed);
+        cx.notify();
+    }
+
+    /// Settings has just opened over the window: focus goes into it, to
+    /// the open page's list where it has one.
+    pub fn opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.section {
+            Section::MonthStart => self.tabs_focus.focus(window, cx),
+            Section::Clients | Section::Log | Section::Backups => self.list_focus.focus(window, cx),
+        }
     }
 
     /// Moves the selection in the open list (the arrow keys,
@@ -823,14 +929,6 @@ impl SettingsView {
             Err(error) => self.fail(error, cx),
         }
         cx.notify();
-    }
-
-    /// Moves to the next or previous section in the panel (the arrow keys
-    /// there).
-    pub fn show_next(&mut self, to: Move, cx: &mut Context<Self>) {
-        if let Some(section) = list::step(&Section::ALL, Some(&self.section), to) {
-            self.show(section, cx);
-        }
     }
 
     /// Runs a change through the store, then reads the clients again and
@@ -946,15 +1044,19 @@ impl SettingsView {
         cx.emit(SettingsEvent::ExportRequested);
     }
 
-    /// "Restore…" on the selected backup.
+    /// "Restore this backup…" (R) on the opened backup; nothing for one
+    /// this version can't restore.
     pub fn request_restore_selected(&mut self, cx: &mut Context<Self>) {
         let Some(row) = self
-            .selected_backup
+            .opened_backup
             .as_ref()
             .and_then(|path| self.backups.row(path))
         else {
             return;
         };
+        if !backups::readable(row, self.backups.supported) {
+            return;
+        }
         cx.emit(SettingsEvent::RestoreRequested(RestoreTarget {
             path: row.backup.path.clone(),
             taken_at: Some(row.backup.taken_at),
@@ -989,8 +1091,8 @@ impl SettingsView {
         }));
     }
 
-    /// "Back up now": a manual backup on a background thread, then the
-    /// notification.
+    /// "Back up now" (B): a manual backup on a background thread; it's first
+    /// in Recent, selected, and the footer says what it holds.
     pub fn back_up_now(&mut self, cx: &mut Context<Self>) {
         if self.backing_up {
             return;
@@ -1014,7 +1116,11 @@ impl SettingsView {
                 this.backing_up = false;
                 this.notice = Some(match result {
                     Ok((backup, contents)) => {
+                        // Selected, not opened; the newest is first in
+                        // Recent, so the list goes back to its top.
                         this.selected_backup = Some(backup.path.clone());
+                        this.opened_backup = None;
+                        this.backups_scroll.set_offset(Default::default());
                         Notice {
                             message: NoticeMessage::BackedUp {
                                 transactions: contents.map(|contents| contents.transactions),
@@ -1047,7 +1153,7 @@ impl SettingsView {
                 return;
             }
         };
-        let Some(from) = self.selected_backup.clone() else {
+        let Some(from) = self.opened_backup.clone() else {
             return;
         };
         let name = from
@@ -1065,10 +1171,7 @@ impl SettingsView {
                 this.notice = Some(match result {
                     Ok(()) => Notice {
                         message: NoticeMessage::Copied {
-                            file: to
-                                .file_name()
-                                .map(|name| name.to_string_lossy().into_owned())
-                                .unwrap_or_default(),
+                            file: shown_file_name(&to),
                         },
                         reveal: Some(to),
                     },
@@ -1084,11 +1187,11 @@ impl SettingsView {
         }));
     }
 
-    /// "Delete backup…" on the selected backup: the shell opens the Delete
-    /// backup dialog, which asks first.
+    /// "Delete backup…" on the opened backup: the shell opens the Delete
+    /// backup dialog over Settings, which asks first.
     pub fn request_delete_selected(&mut self, cx: &mut Context<Self>) {
         let Some(row) = self
-            .selected_backup
+            .opened_backup
             .as_ref()
             .and_then(|path| self.backups.row(path))
         else {
@@ -1096,7 +1199,7 @@ impl SettingsView {
         };
         cx.emit(SettingsEvent::DeleteRequested(DeleteTarget {
             path: row.backup.path.clone(),
-            taken: backups::taken(row, self.clock.today),
+            taken: restore::refusal::when(row.local),
             reason: row.backup.reason,
         }));
     }
@@ -1160,7 +1263,9 @@ impl SettingsView {
                 .as_ref()
                 .map(|backup| backup.path.clone()),
         });
+        self.section = Section::Backups;
         self.selected_backup = None;
+        self.opened_backup = None;
         self.since = None;
         self.reload(cx);
         cx.emit(SettingsEvent::Restored);
@@ -1172,10 +1277,7 @@ impl SettingsView {
         self.notice = Some(Notice {
             message: NoticeMessage::Exported {
                 rows,
-                file: path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
+                file: shown_file_name(&path),
             },
             reveal: Some(path),
         });
@@ -1190,70 +1292,199 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// Shows `notice` in the notification bar (snapshots of the states
-    /// board).
+    /// Shows `notice` in the footer's left lane (snapshots).
     pub fn set_notice(&mut self, notice: Option<Notice>, cx: &mut Context<Self>) {
         self.notice = notice;
         cx.notify();
     }
 
-    pub fn dismiss_notice(&mut self, cx: &mut Context<Self>) {
-        self.notice = None;
-        cx.notify();
+    /// The page's one optional footer element, between the left lane and
+    /// Done (SLI-157 puts MCP's kill switch here; Categories and Merchant
+    /// names their caption). No page has one yet.
+    fn footer_element(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<AnyElement> {
+        match self.section {
+            Section::Clients | Section::Log | Section::Backups | Section::MonthStart => None,
+        }
     }
 
-    /// The notification bar, centred 24px above the canvas's foot.
-    fn render_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let notice = self.notice.as_ref()?;
-        let bar = table::notice_bar(notice, cx);
-        Some(
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom(spacing::S6)
-                .flex()
-                .justify_center()
-                .child(bar)
-                .into_any_element(),
-        )
+    /// The footer's left lane: what just happened, or the page's own line.
+    fn render_lane(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        match &self.notice {
+            Some(notice) => Some(table::footer_lane(notice, cx).into_any_element()),
+            None => (self.section == Section::Backups)
+                .then(|| backups::total(&self.backups.rows))
+                .flatten()
+                .map(|total| table::lane_text(total).into_any_element()),
+        }
     }
-}
 
-impl Render for SettingsView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let canvas = match self.section {
-            Section::Clients => self.render_clients(window, cx),
-            Section::Log => self.render_log(window, cx),
-            Section::Backups => self.render_backups(window, cx),
-            Section::MonthStart => self.render_month_start(window, cx),
+    /// The open page under the tabs, taking the height left.
+    fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let (canvas, inspector) = match self.section {
+            Section::Clients => (
+                self.render_clients(window, cx),
+                self.render_client_inspector(window, cx),
+            ),
+            Section::Log => (self.render_log(window, cx), self.render_call_inspector(cx)),
+            Section::Backups => (self.render_backups(window, cx), None),
+            Section::MonthStart => (
+                self.render_month_start(window, cx),
+                Some(self.render_month_start_inspector()),
+            ),
         };
-        let inspector = match self.section {
-            Section::Clients => self.render_client_inspector(window, cx),
-            Section::Log => self.render_call_inspector(cx),
-            Section::Backups => self.render_backup_inspector(cx),
-            Section::MonthStart => Some(self.render_month_start_inspector()),
-        };
-        let notice = self.render_notice(cx);
+        let mcp = matches!(self.section, Section::Clients | Section::Log).then(|| {
+            // MCP's two v0.1 pages, until SLI-157 draws it ("Clients /
+            // Access log").
+            let view = cx.entity().downgrade();
+            div().flex().pb(spacing::S3).child(
+                Segmented::new("settings", self.section_key())
+                    .segment("clients", Section::Clients.label())
+                    .segment("log", Section::Log.label())
+                    .on_choose(move |key, _, cx| {
+                        let section = if key.as_ref() == "log" {
+                            Section::Log
+                        } else {
+                            Section::Clients
+                        };
+                        let _ = view.update(cx, |this, cx| this.show(section, cx));
+                    }),
+            )
+        });
         div()
+            .id("settings-page")
             .flex()
+            .flex_col()
             .flex_1()
-            .min_w_0()
             .min_h_0()
-            .child(self.render_panel(window, cx))
+            .children(mcp)
             .child(
+                // v0.1's pages keep their inspector until they're redrawn
+                // (SLI-157, SLI-176); 760 wide can't hold it beside the
+                // list, so it goes under it; each scrolls on its own.
                 div()
-                    .id("settings-canvas")
-                    .relative()
                     .flex()
                     .flex_col()
                     .flex_1()
-                    .min_w_0()
-                    .bg(color::CANVAS)
-                    .child(canvas)
-                    .when_some(notice, |this, notice| this.child(notice)),
+                    .min_h_0()
+                    .overflow_hidden()
+                    .rounded(crate::theme::tokens::radius::MD)
+                    .border(size::HAIRLINE)
+                    .border_color(color::HAIRLINE)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .min_w_0()
+                            .bg(color::CANVAS)
+                            .child(canvas),
+                    )
+                    .when_some(inspector, |this, inspector| {
+                        this.child(
+                            div()
+                                .flex()
+                                .flex_1()
+                                .min_h_0()
+                                .border_t(size::HAIRLINE)
+                                .border_color(color::HAIRLINE)
+                                .child(
+                                    div()
+                                        .id(INSPECTOR_SCROLL)
+                                        .flex()
+                                        .flex_none()
+                                        .w(size::INSPECTOR)
+                                        .child(inspector)
+                                        .test_support(),
+                                ),
+                        )
+                    }),
             )
-            .children(inspector)
+            .into_any_element()
+    }
+
+    /// MCP's switch key for the open page.
+    fn section_key(&self) -> &'static str {
+        match self.section {
+            Section::Log => "log",
+            _ => "clients",
+        }
+    }
+}
+
+/// The footer's right side: the page's one optional element, then Done.
+/// With no element, the slot isn't there at all.
+fn footer_actions(element: Option<AnyElement>, done: Button) -> gpui_kit::Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(spacing::S3)
+        .when_some(element, |this, element| {
+            this.child(
+                div()
+                    .id(FOOTER_SLOT)
+                    .flex()
+                    .items_center()
+                    .child(element)
+                    .test_support(),
+            )
+        })
+        .child(done)
+}
+
+/// Around a v0.1 page's inspector, under its list (it scrolls itself).
+pub const INSPECTOR_SCROLL: &str = "settings-inspector";
+
+/// The id of the footer slot's wrapper, present only when a page fills it.
+pub const FOOTER_SLOT: &str = "settings-footer-slot";
+
+impl Render for SettingsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tabs = self.render_tabs(window, cx);
+        let page = self.render_page(window, cx);
+        let lane = self.render_lane(cx);
+        let element = self.footer_element(window, cx);
+        let done = Button::new("settings-done", "Done")
+            .with_variant(ButtonVariant::Ghost)
+            .shortcut("esc")
+            .with_surface(color::FLOAT)
+            .on_click(cx.listener(|this, _, _, cx| this.close(cx)));
+        // The tabs and the page, in one key context so the page's keys
+        // (Backups' B, R and ⌘O) work from the tabs too.
+        let content = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap(spacing::S4)
+            .when(self.section == Section::Backups, |this| {
+                this.key_context(backups::CONTEXT)
+                    .on_action(
+                        cx.listener(|this, _: &backups::BackUpNow, _, cx| this.back_up_now(cx)),
+                    )
+                    .on_action(cx.listener(|this, _: &backups::RestoreBackup, _, cx| {
+                        this.request_restore_selected(cx)
+                    }))
+                    .on_action(cx.listener(|this, _: &backups::RestoreFromFile, _, cx| {
+                        this.restore_from_file(cx)
+                    }))
+            })
+            .child(tabs)
+            .child(page);
+        let view = cx.entity().downgrade();
+        let close = view.clone();
+        Dialog::new("Settings", &self.dialog_focus)
+            .width(SETTINGS_DIALOG_WIDTH)
+            .height(dialog_height(window))
+            .close(move |_, cx| {
+                let _ = close.update(cx, |this, cx| this.close(cx));
+            })
+            .body(content)
+            .when_some(lane, |dialog, lane| dialog.footer_lead(lane))
+            .action(footer_actions(element, done))
+            .on_cancel(move |_, cx| {
+                let _ = view.update(cx, |this, cx| this.cancel(cx));
+            })
     }
 }
 

@@ -1,41 +1,40 @@
-//! Settings · backups (ROADMAP M3.16; `docs/DESIGN.md` → "Settings" →
-//! **Backups**; Paper `F63-0`).
+//! Settings · Backups (SLI-162; `docs/DESIGN.md` → "Backups and restore",
+//! SLI-161, page "Backups").
 //!
-//! Two groups: Recent (the automatic backups rotation keeps as recent, and
-//! every manual one) and One a month (automatic backups kept as their
-//! month's newest). Each row: when (local time), why, the transactions it
-//! holds, its size. "Back up now" takes a manual backup (the notification
-//! says what it holds); "Restore from a file…" opens the system's file
-//! dialog, then the Restore dialog. The inspector shows the selected
-//! backup: what it holds, its schema against this version's, what
-//! restoring would undo, Restore…, and its file (Show in folder, Save a
-//! copy…).
+//! The toolbar: the retention caption, quiet "Restore from a file…" ⌘O and
+//! "Back up now" B. Then two groups, Recent (the automatic backups rotation
+//! keeps as recent, and every one the user took) and One a month (automatic
+//! backups kept as their month's newest), newest first, each row's lanes
+//! Taken, why, transactions and size. A backup opens in its row, one at a
+//! time (↵ or a click; esc or another row closes it): on the left what
+//! restoring it undoes, that the books are backed up first, and Restore
+//! this backup… R; on the right what it holds, its schema and its file,
+//! with Show in folder and Save a copy…; under both the deletion caption and
+//! Delete backup…. A backup newer than this version says so on its Schema
+//! line and can't be restored. The totals sit in the dialog's footer lane
+//! until something happens there.
 //!
-//! R.12 adds the total size and count under the table, and "Delete
-//! backup…" at the foot of the inspector (any backup, manual or automatic),
-//! which asks first in a destructive dialog ("The file is deleted for good").
-//!
-//! Composed for M3.16 (decided with the user; not drawn): reasons name the
-//! import's file only where the current database still records it, and a
-//! restore backup reads "Before restoring a backup" (which one isn't
-//! recorded); a backup that can't be read shows "—" and the reason in its
-//! inspector; with no backups the canvas says how one is taken; "Since this
-//! backup" with nothing to undo says so; while "Back up now" runs its
-//! button is disabled.
+//! Kept from M3.16 and R.12, not redrawn here: reasons name the import's
+//! file only where the current database still records it; a backup that
+//! can't be read shows "—"; with no backups the page says how one is taken
+//! (the first-run state is SLI-169's); while "Back up now" runs its button
+//! is disabled.
 
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Rgba,
-    StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement, KeyBinding,
+    KeyBindingContextPredicate, ParentElement as _, Rgba, StatefulInteractiveElement as _,
+    Styled as _, Window, div,
 };
 use orre_core::backup::Reason;
 use orre_core::backup::detail::{Detail, Since};
 use orre_core::db::SchemaVersion;
 
-use crate::theme::tokens::{color, size, spacing, typography};
-use crate::ui::button::{Button, ButtonVariant};
+use crate::theme::tokens::{color, radius, size, spacing, typography};
+use crate::ui::button::Button;
 use crate::ui::list::{ListKeysExt as _, Move};
+use crate::ui::list_row::selection_bar;
 use crate::ui::muted_for;
 use crate::ui::text::TextRoleExt as _;
 use gpui_kit::component::Disableable as _;
@@ -45,8 +44,55 @@ use super::data::BackupRow;
 use super::display_path;
 use super::table::{
     self, caption, cell, column_label, count, file_size, group, group_title, mono, plain, plural,
-    rich, row, section, selectable_row, toolbar, value_row,
+    rich, row, selectable_row, value_row,
 };
+
+/// The Backups page's key context, around the tabs and the page: B, R and
+/// ⌘O anywhere on it.
+pub const CONTEXT: &str = "OrreSettingsBackups";
+
+gpui_kit::actions!(
+    orre_settings_backups,
+    [
+        /// ↵ in the list: open the selected backup in its row.
+        OpenBackup,
+        /// B: Back up now.
+        BackUpNow,
+        /// R: Restore this backup… on the opened one.
+        RestoreBackup,
+        /// ⌘O: Restore from a file….
+        RestoreFromFile,
+    ]
+);
+
+/// The keys ⌘O is bound to, in GPUI's syntax.
+pub const RESTORE_FROM_FILE_KEYS: &str = "secondary-o";
+
+/// Binds the Backups page's keys. Call once.
+pub fn bind(cx: &mut App) {
+    // ↵ only where the list has focus: on a focused button it presses it.
+    let list = format!("{CONTEXT} > {}", table::LIST_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("enter", OpenBackup, Some(&list)),
+        KeyBinding::new("b", BackUpNow, Some(CONTEXT)),
+        KeyBinding::new("r", RestoreBackup, Some(CONTEXT)),
+    ]);
+    // `KeyBinding::new` can't resolve `secondary-` (⌘ on macOS, Ctrl
+    // elsewhere); `load` asks the platform, as the shell's shortcuts do.
+    let context = std::rc::Rc::new(
+        KeyBindingContextPredicate::parse(CONTEXT).expect("the key context parses"),
+    );
+    let open = KeyBinding::load(
+        RESTORE_FROM_FILE_KEYS,
+        Box::new(RestoreFromFile),
+        Some(context),
+        false,
+        None,
+        cx,
+    )
+    .expect("⌘O parses");
+    cx.bind_keys([open]);
+}
 
 /// When a backup was taken, in a row: `10 Nov, 14:02`, with the year when
 /// it isn't this one.
@@ -77,33 +123,31 @@ pub fn reason(detail: &Detail, muted: Rgba) -> Vec<table::Run> {
     }
 }
 
-/// The toolbar's title and caption.
+/// The tab's name, and the retention caption in the toolbar.
 pub const TITLE: &str = "Backups";
-pub const CAPTION: &str = "Taken before every import, restore and update · the last 10 and one a month for a year are kept";
+pub const CAPTION: &str =
+    "Orre keeps the last 10, one a month for a year, and every one you take until you delete it.";
 
-/// The total under the table (composed, R.12): "13 backups · 4.2 MB in
-/// total". `None` with no backups.
+/// The footer lane's line while nothing has happened: "14 backups, 61.9 MB
+/// in all. They stay on this computer and are full copies of your books."
+/// `None` with no backups.
 pub fn total(rows: &[BackupRow]) -> Option<String> {
     if rows.is_empty() {
         return None;
     }
     let size: u64 = rows.iter().map(|row| row.backup.size).sum();
     Some(format!(
-        "{} {} · {} in total",
+        "{} {}, {} in all. They stay on this computer and are full copies of your books.",
         count(rows.len() as u64),
         plural(rows.len() as u64, "backup"),
         file_size(size)
     ))
 }
 
-/// The Delete backup confirmation's title: "Delete the backup from `10 Nov,
-/// 14:02`?" (composed, R.12).
-pub fn delete_title(taken: &str) -> Vec<table::Run> {
-    vec![
-        plain("Delete the backup from "),
-        mono(taken.to_owned()),
-        plain("?"),
-    ]
+/// The Delete backup confirm's title: "Delete the backup from 28 Nov
+/// 2026, 16:35?", the year always, as the Restore title says it.
+pub fn delete_title(taken: &str) -> String {
+    format!("Delete the backup from {taken}?")
 }
 
 /// What the confirmation says (composed, R.12): the deletion is for good.
@@ -116,7 +160,7 @@ pub fn delete_note(reason: Reason) -> &'static str {
     }
 }
 
-/// The inspector's note above Delete backup… (composed, R.12).
+/// Under both sides of an opened backup, above Delete backup….
 pub const DELETE_CAPTION: &str = "Everything in a backup stays on disk until it's deleted, \
                                   including what you've since deleted from Orre.";
 
@@ -128,23 +172,46 @@ pub const MONTHLY: &str = "One a month";
 pub const NO_BACKUPS: &str = "No backups yet. Orre takes one before every import and update; \
                               Back up now takes one at any time.";
 
-/// What "Since this backup" says when nothing would be undone.
-pub const NOTHING_SINCE: &str = "Nothing has been imported, edited in bulk or suggested since.";
+/// The heading of what restoring an opened backup would undo, and its
+/// muted end: "Since this backup · restoring it undoes".
+pub const SINCE: &str = "Since this backup";
+pub const SINCE_UNDOES: &str = " · restoring it undoes";
 
-/// The inspector's title: "Backup from 10 Nov, 14:02".
-pub fn backup_title(row: &BackupRow, today: chrono::NaiveDate) -> Vec<table::Run> {
-    vec![plain("Backup from "), mono(taken(row, today))]
+/// What it says when nothing would be undone.
+pub const NOTHING_SINCE: &str = "Nothing has been imported, changed in bulk or suggested since.";
+
+/// The opened backup's caption above Restore this backup…, as the
+/// Restore dialog's confirm says it.
+pub const BACKED_UP_FIRST: &str = "Your books as they are now are backed up first.";
+
+/// The line above Restore this backup…: that the books are backed up
+/// first when it can be restored, that a newer Orre made it when it's from
+/// one, nothing when it couldn't be read.
+pub fn restore_note(row: &BackupRow, supported: SchemaVersion) -> Option<String> {
+    let contents = row.contents?;
+    Some(if contents.schema_version > supported {
+        format!(
+            "Made by a newer Orre (schema {}). Update Orre to restore it.",
+            contents.schema_version
+        )
+    } else {
+        BACKED_UP_FIRST.to_owned()
+    })
 }
 
-/// The inspector's caption under the figure.
-pub fn backup_caption(row: &BackupRow) -> &'static str {
-    match row.contents {
-        Some(_) => "Transactions in this backup",
-        None => "Orre couldn't read this backup",
-    }
-}
+/// Its buttons.
+pub const RESTORE_THIS: &str = "Restore this backup…";
+pub const SHOW_IN_FOLDER: &str = "Show in folder";
+pub const SAVE_A_COPY: &str = "Save a copy…";
+pub const DELETE: &str = "Delete backup…";
+pub const RESTORE_FROM_FILE: &str = "Restore from a file…";
+pub const BACK_UP_NOW: &str = "Back up now";
 
-/// The inspector's Taken, and Holds and Schema when it could be read.
+/// What an opened backup says when Orre couldn't read it (M3.16).
+pub const UNREADABLE: &str = "Orre couldn't read this backup";
+
+/// What it holds, its schema against this version's, and when it was
+/// taken, when it could be read.
 pub fn backup_rows(
     row: &BackupRow,
     supported: SchemaVersion,
@@ -328,14 +395,15 @@ impl SettingsView {
 
     fn backup_row(&self, row: &BackupRow, cx: &mut Context<Self>) -> AnyElement {
         let path = row.backup.path.clone();
-        let selected = self.selected_backup.as_ref() == Some(&path);
-        selectable_row(
+        let opened = self.opened_backup.as_ref() == Some(&path);
+        let selected = opened || self.selected_backup.as_ref() == Some(&path);
+        let line = selectable_row(
             format!("backup-{}", row.backup.taken_at.timestamp_millis()),
-            selected,
+            selected && !opened,
         )
         .on_click(cx.listener(move |this, _, window, cx| {
             this.list_focus.focus(window, cx);
-            this.select_backup(path.clone(), cx)
+            this.open_backup(path.clone(), cx)
         }))
         .child(
             cell(Some(size::COLUMN_ACCOUNT))
@@ -365,21 +433,165 @@ impl SettingsView {
                 .text_color(color::TEXT_SECONDARY)
                 .child(file_size(row.backup.size)),
         )
-        .test_support()
-        .into_any_element()
+        .test_support();
+        if !opened {
+            return line.into_any_element();
+        }
+        // Opened, as a Ledger row: the hover fill and the bar, around the
+        // row and what it opens.
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .rounded(radius::MD)
+            .bg(color::HOVER)
+            .child(selection_bar())
+            .child(line)
+            .child(self.render_opened(row, cx))
+            .into_any_element()
+    }
+
+    /// What an opened backup shows under its row.
+    fn render_opened(&self, row: &BackupRow, cx: &mut Context<Self>) -> AnyElement {
+        let supported = self.backups.supported;
+        let mut since_rows: Vec<AnyElement> = match self.since_for(row) {
+            Some(since) if since.is_empty() => vec![caption(NOTHING_SINCE).into_any_element()],
+            Some(since) => since_lines(since)
+                .into_iter()
+                .map(|(label, value)| since_row(label, value))
+                .collect(),
+            None => Vec::new(),
+        };
+        since_rows.extend(
+            self.restore_lines(row)
+                .into_iter()
+                .map(|(label, value)| since_row(label, value)),
+        );
+        let left = column()
+            .child(rich(
+                typography::SECTION_TITLE,
+                color::TEXT,
+                vec![plain(SINCE), plain(SINCE_UNDOES).color(color::TEXT_MUTED)],
+            ))
+            .children(since_rows)
+            .children(restore_note(row, supported).map(|note| {
+                div()
+                    .text_role(typography::CAPTION)
+                    .text_color(color::TEXT_SECONDARY)
+                    .child(note)
+            }))
+            .child(
+                div().flex().pt(spacing::S1).child(
+                    Button::new("restore-backup", RESTORE_THIS)
+                        .shortcut("R")
+                        .with_surface(color::HOVER)
+                        .disabled(!readable(row, supported))
+                        .on_click(cx.listener(|this, _, _, cx| this.request_restore_selected(cx))),
+                ),
+            );
+
+        let (dir, name) = file_lines(row);
+        let reveal = row.backup.path.clone();
+        let right = column()
+            .when(row.contents.is_none(), |this| {
+                this.child(caption(UNREADABLE))
+            })
+            .children(
+                backup_rows(row, supported)
+                    .into_iter()
+                    .filter(|(label, _)| *label != "Taken")
+                    .map(|(label, runs)| {
+                        value_row(label, rich(typography::BODY, color::TEXT, runs))
+                    }),
+            )
+            .child(value_row(
+                "File",
+                div()
+                    .flex()
+                    .flex_col()
+                    .text_role(typography::MONO_VALUE)
+                    .text_color(color::TEXT_SECONDARY)
+                    .child(dir)
+                    .child(name),
+            ))
+            .child(
+                div()
+                    .flex()
+                    .gap(spacing::S2)
+                    .child(
+                        Button::new("backup-show-in-folder", SHOW_IN_FOLDER)
+                            .with_surface(color::HOVER)
+                            .on_click(cx.listener(move |this, _, _, cx| this.reveal(&reveal, cx))),
+                    )
+                    .child(
+                        Button::new("backup-save-copy", SAVE_A_COPY)
+                            .with_surface(color::HOVER)
+                            .on_click(cx.listener(|this, _, _, cx| this.save_copy(cx))),
+                    ),
+            );
+
+        div()
+            .id("backup-opened")
+            .flex()
+            .flex_col()
+            .gap(spacing::S3)
+            .px(spacing::S2)
+            .pt(spacing::S2)
+            .pb(spacing::S3)
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(spacing::S6)
+                    .child(left)
+                    .child(right),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(spacing::S3)
+                    .pt(spacing::S3)
+                    .border_t(size::HAIRLINE)
+                    .border_color(color::HAIRLINE)
+                    .child(caption(DELETE_CAPTION).flex_1().min_w_0())
+                    .child(
+                        Button::new("delete-backup", DELETE)
+                            .with_surface(color::HOVER)
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.request_delete_selected(cx)),
+                            ),
+                    ),
+            )
+            .into_any_element()
     }
 
     pub(super) fn render_backups(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let actions = div()
+        let toolbar = div()
             .flex()
+            .flex_none()
             .items_center()
             .gap(spacing::S2)
+            .py(spacing::S3)
+            .px(spacing::S4)
+            .border_b(size::HAIRLINE)
+            .border_color(color::HAIRLINE)
+            .child(caption(CAPTION).flex_1().min_w_0())
             .child(
-                Button::new("restore-from-file", "Restore from a file…")
+                Button::new("restore-from-file", RESTORE_FROM_FILE)
+                    .shortcut(
+                        crate::ui::kbd::shortcut_label(
+                            RESTORE_FROM_FILE_KEYS,
+                            cx.platform_info().os,
+                        )
+                        .unwrap_or_default(),
+                    )
                     .on_click(cx.listener(|this, _, _, cx| this.restore_from_file(cx))),
             )
             .child(
-                Button::new("back-up-now", "Back up now")
+                Button::new("back-up-now", BACK_UP_NOW)
+                    .shortcut("B")
                     .disabled(self.backing_up)
                     .on_click(cx.listener(|this, _, _, cx| this.back_up_now(cx))),
             );
@@ -423,19 +635,25 @@ impl SettingsView {
         }
         let empty = rows.is_empty() && self.backups_error.is_none();
 
+        // B, R and ⌘O are bound around the tabs and this page
+        // (`SettingsView::render`).
         div()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
-            .child(toolbar(TITLE, CAPTION, actions))
+            .child(toolbar)
             .child(
                 table::body("backups-body")
+                    .track_scroll(&self.backups_scroll)
                     .key_context(table::LIST_CONTEXT)
                     .track_focus(&self.list_focus.clone().tab_stop(true))
                     .on_list_move(
                         &table::LIST_KEYS,
                         cx.listener(|this, to: &Move, _, cx| this.select_next(*to, cx)),
+                    )
+                    .on_action(
+                        cx.listener(|this, _: &OpenBackup, _, cx| this.open_selected_backup(cx)),
                     )
                     .when_some(self.backups_error.clone(), |this, error| {
                         this.child(
@@ -455,143 +673,15 @@ impl SettingsView {
                                 .child(caption(NO_BACKUPS)),
                         )
                     })
-                    .children(groups)
-                    .child(
-                        div()
-                            .pt(spacing::S3)
-                            .px(spacing::S2)
-                            .when(!empty, |this| {
-                                this.border_t(size::HAIRLINE).border_color(color::HAIRLINE)
-                            })
-                            .flex()
-                            .flex_col()
-                            .gap(spacing::S1)
-                            .when_some(total(&rows), |this, total| {
-                                this.child(
-                                    div()
-                                        .id("backups-total")
-                                        .text_role(typography::MONO_VALUE)
-                                        .text_color(color::TEXT_SECONDARY)
-                                        .child(total),
-                                )
-                            })
-                            .child(caption(
-                                "Backups you take yourself stay until you delete them. Backups stay on \
-                                 this computer, next to your data and readable only by you. \
-                                 They're full copies, so keep any you move elsewhere as safe as \
-                                 your bank statements.",
-                            )),
-                    ),
+                    .children(groups),
             )
             .into_any_element()
     }
+}
 
-    pub(super) fn render_backup_inspector(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let row = self
-            .selected_backup
-            .as_ref()
-            .and_then(|path| self.backups.row(path))?
-            .clone();
-        let header = table::inspector_header(
-            rich(
-                typography::TITLE,
-                color::TEXT,
-                backup_title(&row, self.clock.today),
-            )
-            .whitespace_nowrap()
-            .into_any_element(),
-            row.contents.map(|contents| count(contents.transactions)),
-            caption(backup_caption(&row)).into_any_element(),
-        );
-
-        let supported = self.backups.supported;
-        let details = backup_rows(&row, supported)
-            .into_iter()
-            .fold(section(None), |section, (label, runs)| {
-                section.child(value_row(label, rich(typography::BODY, color::TEXT, runs)))
-            })
-            .child(value_row(
-                "Size",
-                div()
-                    .text_role(typography::MONO_AMOUNT)
-                    .text_color(color::TEXT)
-                    .child(file_size(row.backup.size)),
-            ));
-
-        let mut since_rows: Vec<AnyElement> = match self.since_for(&row) {
-            Some(since) if since.is_empty() => vec![caption(NOTHING_SINCE).into_any_element()],
-            Some(since) => since_lines(since)
-                .into_iter()
-                .map(|(label, value)| since_row(label, value))
-                .collect(),
-            None => Vec::new(),
-        };
-        since_rows.extend(
-            self.restore_lines(&row)
-                .into_iter()
-                .map(|(label, value)| since_row(label, value)),
-        );
-        let readable = readable(&row, supported);
-        let restore = section(Some("Since this backup"))
-            .children(since_rows)
-            .child(caption(
-                "Restoring takes Orre back to this point. A backup of how things are now is \
-                 taken first, so you can come back.",
-            ))
-            .child(
-                div().flex().pt(spacing::S1).child(
-                    Button::new("restore-backup", "Restore…")
-                        .with_variant(ButtonVariant::Primary)
-                        .with_surface(color::CHROME)
-                        .disabled(!readable)
-                        .on_click(cx.listener(|this, _, _, cx| this.request_restore_selected(cx))),
-                ),
-            );
-
-        let (dir, name) = file_lines(&row);
-        let reveal = row.backup.path.clone();
-        let file = section(Some("File"))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .text_role(typography::MONO_VALUE)
-                    .text_color(color::TEXT_SECONDARY)
-                    .child(dir)
-                    .child(name),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(spacing::S2)
-                    .child(
-                        Button::new("backup-show-in-folder", "Show in folder")
-                            .on_click(cx.listener(move |this, _, _, cx| this.reveal(&reveal, cx))),
-                    )
-                    .child(
-                        Button::new("backup-save-copy", "Save a copy…")
-                            .on_click(cx.listener(|this, _, _, cx| this.save_copy(cx))),
-                    ),
-            );
-
-        let delete = section(None).child(caption(DELETE_CAPTION)).child(
-            div().flex().child(
-                Button::new("delete-backup", "Delete backup…")
-                    .with_variant(ButtonVariant::DestructiveCompact)
-                    .on_click(cx.listener(|this, _, _, cx| this.request_delete_selected(cx))),
-            ),
-        );
-
-        Some(
-            table::inspector("backup-inspector")
-                .child(header)
-                .child(details)
-                .child(restore)
-                .child(file)
-                .child(delete)
-                .into_any_element(),
-        )
-    }
+/// A side of an opened backup: its parts 8px apart, sharing the width.
+fn column() -> gpui_kit::Div {
+    div().flex().flex_col().flex_1().min_w_0().gap(spacing::S2)
 }
 
 #[cfg(test)]

@@ -145,6 +145,7 @@ The Settings view, AI clients and their access, local backups and restore.
 - Decision record: backup retention and presets (2026-11-19)
 - Decision record: a restore switches AI access off (2026-11-28)
 - Decision record: restore checks the backup's schema (2026-11-28)
+- Decision record: Settings as a dialog (2026-12-08)
 
 ### [Reporting](architecture/reporting.md)
 

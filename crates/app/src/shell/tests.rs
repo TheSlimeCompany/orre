@@ -153,35 +153,50 @@ fn the_open_view_is_the_selected_tab(cx: &mut TestAppContext) {
     assert_eq!(selected_tabs(cx), [View::Reviews]);
 }
 
-#[gpui_kit::test]
-fn the_settings_button_opens_settings(cx: &mut TestAppContext) {
-    let (shell, cx) = open_shell(cx, View::Inbox);
-    cx.update(|window, cx| window.click("open-settings", cx));
-    assert_eq!(view(&shell, cx), View::Settings);
-    redraw(cx);
-    assert!(!shows(ACCOUNTS_PANEL, cx));
-    assert!(selected_tabs(cx).is_empty(), "no tab is active in Settings");
+fn settings_open(shell: &Entity<ShellView>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|_, cx| shell.read(cx).settings_open())
 }
 
 #[gpui_kit::test]
-fn clicking_settings_again_goes_back(cx: &mut TestAppContext) {
+fn the_settings_button_opens_settings_over_the_view(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx, View::Inbox);
+    cx.update(|window, cx| window.click("open-settings", cx));
+    assert!(settings_open(&shell, cx));
+    assert_eq!(view(&shell, cx), View::Inbox, "the view stays under it");
+    redraw(cx);
+    assert!(shows("settings-done", cx));
+    assert_eq!(
+        cx.update(|window, cx| shell.read(cx).describe(window, cx).view),
+        "Settings"
+    );
+}
+
+#[gpui_kit::test]
+fn done_and_esc_close_settings_and_the_button_toggles(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx, View::Budgets);
     cx.update(|window, cx| window.click("open-settings", cx));
-    assert_eq!(view(&shell, cx), View::Settings);
     redraw(cx);
-    cx.update(|window, cx| window.click("open-settings", cx));
-    assert_eq!(
-        view(&shell, cx),
-        View::Budgets,
-        "back to where it was opened"
-    );
+    cx.update(|window, cx| window.click("settings-done", cx));
+    assert!(!settings_open(&shell, cx));
+    assert_eq!(view(&shell, cx), View::Budgets, "where it was opened");
     redraw(cx);
     assert!(shows(ACCOUNTS_PANEL, cx));
 
-    // ⌘, only opens Settings; it never closes it.
+    cx.update(|window, cx| window.click("open-settings", cx));
+    redraw(cx);
+    cx.simulate_keystrokes("escape");
+    assert!(!settings_open(&shell, cx), "esc closes it");
+
+    // The button closes it while it's open (the scrim covers the button, so
+    // through the shell); ⌘, only opens it.
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.toggle_settings(window, cx)));
+    assert!(settings_open(&shell, cx));
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.toggle_settings(window, cx)));
+    assert!(!settings_open(&shell, cx));
     cx.simulate_keystrokes(&secondary(","));
+    redraw(cx);
     cx.simulate_keystrokes(&secondary(","));
-    assert_eq!(view(&shell, cx), View::Settings);
+    assert!(settings_open(&shell, cx));
 }
 
 #[gpui_kit::test]
@@ -222,9 +237,13 @@ fn a_first_launch_opens_the_overview(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_window_opened_on_settings_goes_back_to_the_default(cx: &mut TestAppContext) {
+fn a_window_opened_on_settings_opens_it_over_the_default(cx: &mut TestAppContext) {
     let (shell, cx) = open_shell(cx, View::Settings);
-    cx.update(|window, cx| window.click("open-settings", cx));
+    assert!(settings_open(&shell, cx));
+    assert_eq!(view(&shell, cx), View::default());
+    redraw(cx);
+    cx.update(|window, cx| window.click("settings-done", cx));
+    assert!(!settings_open(&shell, cx));
     assert_eq!(view(&shell, cx), View::default());
 }
 
@@ -241,7 +260,7 @@ fn shortcuts_open_the_views(cx: &mut TestAppContext) {
         );
     }
     cx.simulate_keystrokes(&secondary(","));
-    assert_eq!(view(&shell, cx), View::Settings);
+    assert!(settings_open(&shell, cx));
 }
 
 #[gpui_kit::test]
@@ -596,4 +615,122 @@ fn only_shown_views_are_restored() {
             "{view:?}"
         );
     }
+}
+
+/// A dialog that only closes: for the dialog slot's tests.
+struct Probe;
+
+impl gpui_kit::EventEmitter<DialogClosed> for Probe {}
+
+impl Render for Probe {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        gpui_kit::div()
+    }
+}
+
+fn top_is(
+    shell: &Entity<ShellView>,
+    entity: gpui_kit::EntityId,
+    cx: &mut VisualTestContext,
+) -> bool {
+    cx.update(|_, cx| {
+        shell
+            .read(cx)
+            .dialog()
+            .is_some_and(|dialog| dialog.entity_id() == entity)
+    })
+}
+
+#[gpui_kit::test]
+fn a_stacked_dialog_needs_a_base(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx, View::Transactions);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            let probe = cx.new(|_| Probe);
+            shell.stack_dialog(probe, window, cx);
+        })
+    });
+    assert!(
+        cx.update(|_, cx| shell.read(cx).dialog().is_none()),
+        "nothing to stack over: nothing opens"
+    );
+}
+
+#[gpui_kit::test]
+fn closing_a_stacked_dialog_goes_back_to_its_base(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx, View::Transactions);
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_settings(None, window, cx)));
+    let settings = cx.update(|_, cx| shell.read(cx).settings.entity_id());
+    assert!(top_is(&shell, settings, cx), "Settings alone");
+
+    let probe = cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            let probe = cx.new(|_| Probe);
+            shell.stack_dialog(probe.clone(), window, cx);
+            probe
+        })
+    });
+    redraw(cx);
+    assert!(top_is(&shell, probe.entity_id(), cx), "stacked on top");
+    assert!(settings_open(&shell, cx), "Settings still under it");
+
+    cx.update(|_, cx| probe.update(cx, |_, cx| cx.emit(DialogClosed)));
+    cx.run_until_parked();
+    assert!(top_is(&shell, settings, cx), "back to Settings");
+}
+
+#[gpui_kit::test]
+fn a_dialog_that_replaces_settings_gives_it_back(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx, View::Transactions);
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_settings(None, window, cx)));
+    let probe = cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            let probe = cx.new(|_| Probe);
+            shell.replace_settings(probe.clone(), window, cx);
+            probe
+        })
+    });
+    assert!(top_is(&shell, probe.entity_id(), cx));
+    assert!(!settings_open(&shell, cx), "one scrim, one dialog");
+
+    cx.update(|_, cx| probe.update(cx, |_, cx| cx.emit(DialogClosed)));
+    cx.run_until_parked();
+    assert!(settings_open(&shell, cx), "Settings is back");
+}
+
+/// `close_dialog` closes as the dialog on top's own Cancel would: a stacked
+/// one goes back to its base, one in Settings' place gives Settings back.
+#[gpui_kit::test]
+fn close_dialog_closes_the_top_one_as_its_cancel_would(cx: &mut TestAppContext) {
+    let (shell, cx) = open_shell(cx, View::Transactions);
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_settings(None, window, cx)));
+    let close = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| shell.update(cx, |shell, cx| shell.close_dialog(window, cx)));
+        cx.run_until_parked();
+    };
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            let probe = cx.new(|_| Probe);
+            shell.stack_dialog(probe, window, cx)
+        })
+    });
+    close(cx);
+    assert!(
+        settings_open(&shell, cx),
+        "the stacked one closed, Settings stays"
+    );
+
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            let probe = cx.new(|_| Probe);
+            shell.replace_settings(probe, window, cx)
+        })
+    });
+    assert!(!settings_open(&shell, cx));
+    close(cx);
+    assert!(settings_open(&shell, cx), "Settings is back");
+
+    close(cx);
+    assert!(!settings_open(&shell, cx), "then Settings itself closes");
+    assert!(cx.update(|_, cx| shell.read(cx).dialog().is_none()));
 }

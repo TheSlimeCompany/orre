@@ -1,7 +1,7 @@
-//! What Settings shows, as plain data, for tests (ROADMAP U.3): the left
-//! panel and its foot, the open screen's toolbar and table, the selection,
-//! the inspector, the notification bar, a dialog, and the keys of the
-//! panel and the list.
+//! What Settings shows, as plain data, for tests (ROADMAP U.3): the tabs,
+//! the open screen's toolbar and table, the selection, the inspector (on
+//! Backups, the opened backup), the footer's left lane, a dialog, and the
+//! keys of the list.
 //!
 //! Compiled for tests and the dev driver only (the `dev-driver` feature,
 //! debug builds): it isn't in a release build, and nothing but the tests and
@@ -9,9 +9,9 @@
 //! included (`docs/architecture/app.md` → "Decision record: views that
 //! describe themselves stay out of the release binary").
 //!
-//! Every string comes from the code the screens draw with ([`super::panel`],
-//! [`super::clients`], [`super::log`], [`super::backups`], [`super::table`]),
-//! so a purpose (the client's untrusted words) is described as shown:
+//! Every string comes from the code the screens draw with ([`super::tabs`],
+//! [`super::clients`], [`super::log`], [`super::backups`],
+//! [`super::table`]), so a purpose (the client's untrusted words) is described as shown:
 //! through [`crate::cli::ai_access::one_line`], cut as the row cuts it.
 //! Client names are [`ClientName`]s, which can't hold anything to clean.
 //! Styling (tones, mono runs, icons) is left out, but for a call's kind
@@ -25,7 +25,7 @@
 
 use gpui_kit::{AnyView, App};
 
-pub use crate::ui::describe::{Action, Dialog, Header, Inspector, PanelRow, Section};
+pub use crate::ui::describe::{Action, Dialog, Header, Inspector, Section};
 
 use super::data::{BackupRow, LogRow};
 use super::delete::DeleteBackupDialog;
@@ -34,30 +34,28 @@ use super::export::ExportDialog;
 use super::remove::RemoveDialog;
 use super::restore::RestoreDialog;
 use super::table::{self, NoticeText, Run, count, file_size};
-use super::{Section as Screen, SettingsView, backups, clients, log, month_start, panel};
+use super::tabs::Tab;
+use super::{Section as Screen, SettingsView, backups, clients, log, month_start};
 
 /// What Settings shows ([`SettingsView::describe`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingsDescription {
-    /// The panel's rows: Clients, Access log, Backups, Export…, then Month
-    /// start, the open screen selected.
-    pub panel: Vec<PanelRow>,
-    /// The panel's foot: where the data lives.
-    pub data_file: String,
-    /// The toolbar's title and caption.
+    /// The tabs, in order, and whether each is the open one.
+    pub tabs: Vec<(&'static str, bool)>,
+    /// The open page's title and its caption.
     pub title: &'static str,
     pub caption: &'static str,
     /// Why the screen's data couldn't be read, under the toolbar.
     pub error: Option<String>,
     pub body: Body,
-    /// The selected row's inspector; none with nothing selected.
+    /// The selected row's inspector; none with nothing selected. On
+    /// Backups, the opened backup.
     pub inspector: Option<Inspector>,
+    /// What just happened, in the footer's left lane.
     pub notice: Option<NoticeDescription>,
     /// The dialog open over the window, when it's one of Settings'
     /// (`SettingsDescription::with_dialog`).
     pub dialog: Option<Dialog>,
-    /// The panel's keys (↑↓ between the screens).
-    pub panel_keys: Vec<Action>,
     /// The open list's keys, and whether it has rows to move through.
     pub list_keys: Vec<Action>,
 }
@@ -165,7 +163,8 @@ pub struct BackupsDescription {
     pub groups: Vec<(&'static str, Vec<BackupDescription>)>,
     /// What it says with no backups.
     pub empty: Option<&'static str>,
-    /// The count and total size of every backup under the table.
+    /// The footer lane's line while nothing has happened: the count and
+    /// total size of every backup.
     pub total: Option<String>,
 }
 
@@ -177,15 +176,17 @@ pub struct BackupDescription {
     pub transactions: String,
     pub size: String,
     pub selected: bool,
+    /// Opened in its row.
+    pub opened: bool,
 }
 
-/// The notification bar.
+/// The footer's left lane, after something happened.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoticeDescription {
     pub message: String,
-    /// Shown as a failure (`danger`).
+    /// Shown as a failure (`danger`, no check).
     pub failed: bool,
-    /// "Show in folder", when it names a file.
+    /// Open MCP after a restore; "Show in folder", when it names a file.
     pub actions: Vec<Action>,
 }
 
@@ -359,6 +360,7 @@ impl SettingsView {
                 .map_or_else(|| "—".to_owned(), |contents| count(contents.transactions)),
             size: file_size(row.backup.size),
             selected: self.selected_backup.as_ref() == Some(&row.backup.path),
+            opened: self.opened_backup.as_ref() == Some(&row.backup.path),
         }
     }
 
@@ -380,8 +382,8 @@ impl SettingsView {
             .collect();
         Body::Backups(BackupsDescription {
             actions: vec![
-                Action::button("Restore from a file…", true),
-                Action::button("Back up now", !self.backing_up),
+                Action::button(backups::RESTORE_FROM_FILE, true),
+                Action::button(backups::BACK_UP_NOW, !self.backing_up),
             ],
             groups,
             empty: (self.backups.rows.is_empty() && self.backups_error.is_none())
@@ -390,50 +392,61 @@ impl SettingsView {
         })
     }
 
-    fn describe_backup_inspector(&self) -> Option<Inspector> {
+    /// The opened backup: its row's time as the title, what restoring it
+    /// undoes (and what the last restore kept) with Restore this backup…,
+    /// what it holds and its file, then Delete backup….
+    fn describe_opened_backup(&self) -> Option<Inspector> {
         let row = self
-            .selected_backup
+            .opened_backup
             .as_ref()
             .and_then(|path| self.backups.row(path))?;
         let supported = self.backups.supported;
-        let details = rows_section(None, backups::backup_rows(row, supported))
-            .row("Size", file_size(row.backup.size));
         let since = match self.since_for(row) {
             Some(since) if since.is_empty() => {
-                Section::titled("Since this backup").row("", backups::NOTHING_SINCE)
+                Section::titled(backups::SINCE).row("", backups::NOTHING_SINCE)
             }
             Some(since) => backups::since_lines(since).into_iter().fold(
-                Section::titled("Since this backup"),
+                Section::titled(backups::SINCE),
                 |section, (label, value)| section.row(joined(&label), value),
             ),
-            None => Section::titled("Since this backup"),
+            None => Section::titled(backups::SINCE),
         };
         let since = self
             .restore_lines(row)
             .into_iter()
+            .chain(backups::restore_note(row, supported).map(|note| (Vec::new(), note)))
             .fold(since, |section, (label, value)| {
                 section.row(joined(&label), value)
             })
             .action(Action::button(
-                "Restore…",
+                backups::RESTORE_THIS,
                 backups::readable(row, supported),
             ));
         let (dir, name) = backups::file_lines(row);
-        let file = Section::titled("File")
-            .row("", format!("{dir}{name}"))
-            .action(Action::button("Show in folder", true))
-            .action(Action::button("Save a copy…", true));
+        let details = rows_section(
+            None,
+            backups::backup_rows(row, supported)
+                .into_iter()
+                .filter(|(label, _)| *label != "Taken"),
+        )
+        .row("File", format!("{dir}{name}"))
+        .action(Action::button(backups::SHOW_IN_FOLDER, true))
+        .action(Action::button(backups::SAVE_A_COPY, true));
         Some(Inspector {
             header: Header {
-                title: joined(&backups::backup_title(row, self.clock.today)),
+                title: backups::taken(row, self.clock.today),
                 figure: row.contents.map(|contents| count(contents.transactions)),
-                caption: Some(backups::backup_caption(row).to_owned()),
+                caption: row
+                    .contents
+                    .is_none()
+                    .then(|| backups::UNREADABLE.to_owned()),
             },
             sections: vec![
-                details,
                 since,
-                file,
-                Section::default().action(Action::button("Delete backup…", true)),
+                details,
+                Section::default()
+                    .row("", backups::DELETE_CAPTION)
+                    .action(Action::button(backups::DELETE, true)),
             ],
         })
     }
@@ -480,25 +493,10 @@ impl SettingsView {
     /// What Settings shows now, as plain data (module docs). A dialog is
     /// the shell's: add it with `SettingsDescription::with_dialog`.
     pub fn describe(&self) -> SettingsDescription {
-        let row = |section: Screen| PanelRow {
-            label: section.label(),
-            count: Some(self.panel_count(section)),
-            flagged: false,
-            selected: self.section == section,
-        };
-        // As the panel draws them: Export… ends DATA, before CALENDAR.
-        let panel = vec![
-            row(Screen::Clients),
-            row(Screen::Log),
-            row(Screen::Backups),
-            PanelRow {
-                label: panel::EXPORT,
-                count: None,
-                flagged: false,
-                selected: false,
-            },
-            row(Screen::MonthStart),
-        ];
+        let tabs = Tab::ALL
+            .into_iter()
+            .map(|tab| (tab.label(), tab == self.tab()))
+            .collect();
         let (title, caption, error, body, inspector, rows) = match self.section {
             Screen::Clients => (
                 clients::TITLE,
@@ -521,7 +519,7 @@ impl SettingsView {
                 backups::CAPTION,
                 &self.backups_error,
                 self.describe_backups(),
-                self.describe_backup_inspector(),
+                self.describe_opened_backup(),
                 !self.backups.rows.is_empty(),
             ),
             Screen::MonthStart => (
@@ -534,8 +532,7 @@ impl SettingsView {
             ),
         };
         SettingsDescription {
-            panel,
-            data_file: self.data_file.to_string(),
+            tabs,
             title,
             caption,
             error: error.as_ref().map(ToString::to_string),
@@ -548,7 +545,7 @@ impl SettingsView {
                 },
                 failed: matches!(notice.message, super::NoticeMessage::Failed(_)),
                 actions: matches!(notice.message, super::NoticeMessage::Restored { .. })
-                    .then(|| Action::button(super::clients::TITLE, true))
+                    .then(|| Action::button(table::OPEN_MCP, true))
                     .into_iter()
                     .chain(
                         notice
@@ -559,7 +556,6 @@ impl SettingsView {
                     .collect(),
             }),
             dialog: None,
-            panel_keys: Action::moves(&panel::KEYS, true),
             list_keys: Action::moves(&table::LIST_KEYS, rows),
         }
     }

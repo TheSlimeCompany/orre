@@ -446,11 +446,7 @@ fn a_backup_that_can_be_restored_passes_three_rows(cx: &mut TestAppContext) {
                 &format!("schema {supported}")
             ),
             field("check: AI access can be switched off", "AI access"),
-            field(
-                "caption",
-                "Orre backs up how things are now before it swaps the files, so you can \
-                 restore that backup to come back."
-            ),
+            field("caption", "Your books as they are now are backed up first."),
             field(
                 "caption",
                 "Every AI client is switched off after a restore. Turn each one back on under \
@@ -595,6 +591,7 @@ fn the_bar_after_a_restore_says_when_and_offers_ai_clients(cx: &mut TestAppConte
     let (shell, settings, cx) = open(cx, &scratch);
     click("settings-backups", cx);
     click("back-up-now", cx);
+    open_selected(&settings, cx);
     click("restore-backup", cx);
     cx.run_until_parked();
     let row_local = cx.update(|_, cx| settings.read(cx).backups().rows[0].local);
@@ -617,7 +614,7 @@ fn the_bar_after_a_restore_says_when_and_offers_ai_clients(cx: &mut TestAppConte
     );
     assert_eq!(
         notice.actions,
-        [button("AI clients", true), button("Show in folder", true)]
+        [button("Open MCP", true), button("Show in folder", true)]
     );
     click("notice-ai-clients", cx);
     let shown = describe(&shell, &settings, cx);
@@ -637,6 +634,7 @@ fn what_a_restore_kept_shows_on_the_backup_it_took_first(cx: &mut TestAppContext
     let (shell, settings, cx) = open(cx, &scratch);
     click("settings-backups", cx);
     click("back-up-now", cx);
+    open_selected(&settings, cx);
     // A call logged after the backup: the restore keeps it.
     access_log::append(
         &mut scratch.db(),

@@ -13,15 +13,18 @@ earlier one, only the current rule is stated, with the record that set it.
 
 ### The Settings view
 
-`orre_app::settings` (M3.15, M3.16; `DESIGN.md` → "Settings"). The title bar's
-Settings button or ⌘, opens it. Its panel has AI ACCESS (Clients, Access log) and DATA
-(Backups, Export…), with the data file's path at its foot. `SettingsView` makes every
+`orre_app::settings` (M3.15, M3.16; `DESIGN.md` → "Settings: a dialog"). The title
+bar's Settings button or ⌘, opens it as a dialog over the open view (SLI-162, record
+"Settings as a dialog"): tabs MCP (Clients, Access log), Backups, Export and Month
+start; a footer whose left lane says what just happened and whose one optional slot a
+page can fill; Done. `SettingsView` makes every
 change through `settings::store::SettingsStore`, which opens the database per call
 through `backup::gate::open` (see `app.md` → "The app"); the rules are core's, and the
 CLI's `ai-access`, `backup`, `restore` and `export` are the reference behaviour.
 Reads run on the UI thread; backing up, checking a backup and restoring run on a
 background thread. The Enable, Remove client, Delete backup, Restore and Export dialogs
-are opened by the shell from `SettingsEvent`s. Times are read and made local through
+are opened by the shell from `SettingsEvent`s: Delete backup stacks over Settings, the
+others take its place and give it back when they close. Times are read and made local through
 SQLite (`orre_core::clock`; "Settings, AI access and backups (built)", point 4).
 Export… writes the file the system's save dialog names, through `export::to_file`,
 which refuses the database and its sidecar files (`Error::IsDatabase`); the columns are
@@ -521,3 +524,50 @@ of "Decision record: a restore switches AI access off" had read back as done.
    `ORRE_UPDATE_SCHEMA_SNAPSHOT=1 cargo test -p orre-core --lib
    db::schema_snapshot_tests` rewrites the file. It writes only when the variable is
    exactly `1`.
+
+### Decision record: Settings as a dialog (2026-12-08)
+
+SLI-162 (`DESIGN.md` → "Settings: a dialog", "Backups and restore", "Dialog").
+
+1. **Settings is a dialog, not a view.** `SettingsView` renders itself as a
+   `ui::dialog::Dialog` over the open view. `View::Settings` stays only as a route: the
+   title bar's button, ⌘, and the dev driver's `show settings` open the dialog through
+   it, and the shell's open view is never `Settings`, so the saved window state never
+   holds it: Settings doesn't reopen on relaunch, by intent. Removing
+   the variant would have touched the window state, the dev driver's commands and the
+   snapshots for no behaviour; a later change can drop it.
+2. **The shell's dialog slot is a base and at most one stacked dialog**
+   (`shell::Dialogs { base, stacked: Option<_> }`), so a stacked dialog without a base
+   can't be represented; `stack_dialog` with nothing open does nothing. Escape and
+   focus go to the one on top. The Delete backup confirm stacks over Settings (layer
+   1). Restore, Enable, Remove client and Export replace Settings in the same scrim and
+   reopen it when they close (`replace_settings`); each open dialog keeps what its
+   closing does, so `close_dialog` (as the dialog's Cancel) gives Settings back too. A
+   restore comes back to Settings
+   → Backups with the report in the footer. `open_settings(Some(section))` opens it on
+   a page (the status bar's AI item; SLI-175's "AI access is off").
+3. **The footer's left lane replaces the notification bar.** What just happened stays
+   until the next thing happens, a tab changes, or Settings closes. One optional footer
+   element per page sits between the lane and Done (`footer_element`): the one control
+   a page owns, no lane system; SLI-157 puts MCP's kill switch there. A page's own line
+   (Backups' total, SLI-176's Categories and Merchant names lines) goes in the lane.
+   The lane's figures are tabular Inter in `text-secondary`, never mono (SLI-177's
+   rule).
+4. **A backup opens in its row**, one at a time (`opened_backup`), apart from the
+   selection the arrows move. Restore, Delete, Show in folder and Save a copy act on the
+   opened one. B, R and ⌘O are bound around the tabs and the Backups page, ↵ in the
+   list. Back up now selects the new backup, scrolled into view, without opening it; the
+   lane says what it holds. Above Restore this backup… the opened row says the books are
+   backed up first only when it can be restored, that a newer Orre made it when it did
+   ("Made by a newer Orre (schema N). Update Orre to restore it."), and nothing when it
+   couldn't be read. Both the Restore and Delete titles say the year (SLI-71), though
+   the row leaves the current year out.
+5. **Widths** come from two constants in `settings.rs`: `SETTINGS_DIALOG_WIDTH`
+   (`size::DIALOG_WIDE`, 760) and `NARROW_DIALOG_WIDTH` (`size::DIALOG`, 440, until
+   SLI-171 brings 0.2's `DIALOG_NARROW`, 600). `ui::dialog::Dialog` gained additive
+   `width`, `height`, `close`, `close_disabled` and `layer`; without them a dialog is
+   drawn as before, with no close control.
+6. **Not changed:** which restores are refused and the checks behind them, retention,
+   when backups are taken, and how the failures of Back up now, Save a copy and Delete
+   are shown. Restore can't report its steps one by one without a progress hook in
+   core's restore; its fourth row says only that Orre opens the restored books.
