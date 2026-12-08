@@ -26,8 +26,11 @@
 //! window's activation (losing it first forgets every key down, as their
 //! key-ups go to another app) and at every frame, as the key can come up
 //! while focus is away and focus come back with no frame between, so the
-//! toggle sees neither the key-up nor a focus change. The pointer never
-//! touches the guard: mouse clicks always switch (`KeyGuard`).
+//! toggle sees neither the key-up nor a focus change. A mouse click always
+//! switches it, and leaves it waiting for a fresh press, after the release
+//! of any key still down: GPUI's pending click from an Enter or Space that
+//! went down before the click would otherwise switch it back on that key's
+//! release, one gesture switching it twice (`KeyGuard`).
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -128,7 +131,10 @@ pub fn release_key(event: &KeyUpEvent, _: &mut Window, cx: &mut App) {
 /// switch on the key-up of an Enter or Space it saw go down, so a key held
 /// on whatever moved focus here (the AI row's ↵, which focuses Settings'
 /// kill switch) would switch it on release: `is_held` can't tell, as X11
-/// reports repeats without it.
+/// reports repeats without it. A mouse click always switches it, and
+/// resets the guard as focus does: to wait for a fresh press, or, with a
+/// key still down, for that key's release first, as an Enter or Space
+/// armed before the click still owes GPUI's click on its release.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum KeyGuard {
     /// Focus came while this key was down: wait for its release.
@@ -144,6 +150,9 @@ enum KeyGuard {
 enum KeyInput {
     /// Focus arrived, with the key pressed last still down, if any.
     Focus(Option<Keystroke>),
+    /// A mouse click switched the toggle, with the key pressed last still
+    /// down, if any. The click itself is never filtered.
+    PointerClick(Option<Keystroke>),
     /// Enter or Space, unmodified, down (or repeating) on the toggle.
     ActivationDown,
     /// A key released on the toggle, or, read off `PressedKeys` at a
@@ -159,8 +168,12 @@ impl KeyGuard {
     /// The state after `input`, and whether the toggle switches.
     fn next(self, input: KeyInput) -> (Self, bool) {
         match (self, input) {
-            (_, KeyInput::Blur | KeyInput::Focus(None)) => (Self::Idle, false),
-            (_, KeyInput::Focus(Some(held))) => (Self::Opening(held), false),
+            (_, KeyInput::Blur | KeyInput::Focus(None) | KeyInput::PointerClick(None)) => {
+                (Self::Idle, false)
+            }
+            (_, KeyInput::Focus(Some(held)) | KeyInput::PointerClick(Some(held))) => {
+                (Self::Opening(held), false)
+            }
             (Self::Opening(held), KeyInput::KeyUp(up)) if same_key(&held, &up) => {
                 (Self::Idle, false)
             }
@@ -361,9 +374,14 @@ impl RenderOnce for Toggle {
             .when_some(self.on_change, |this, handler| {
                 let state = state.clone();
                 this.on_change(move |next, event, window, cx| {
-                    if event.is_keyboard()
-                        && !state.update(cx, |state, _| state.step(KeyInput::KeyboardClick))
-                    {
+                    let input = if event.is_keyboard() {
+                        KeyInput::KeyboardClick
+                    } else {
+                        KeyInput::PointerClick(PressedKeys::latest(cx))
+                    };
+                    // A mouse click switches whatever the guard says.
+                    let switches = state.update(cx, |state, _| state.step(input));
+                    if event.is_keyboard() && !switches {
                         return;
                     }
                     handler(&next, window, cx)
@@ -463,6 +481,22 @@ mod tests {
             run(&[opened, Blur, ActivationDown, KeyboardClick]),
             (Idle, 1)
         );
+    }
+
+    /// A mouse click resets an armed guard: with the armed key still down,
+    /// to wait for its release, so GPUI's click on that release doesn't
+    /// switch the toggle back; with no key down, to wait for a fresh press.
+    #[test]
+    fn a_pointer_click_resets_the_guard() {
+        use KeyGuard::{Armed, Idle, Opening};
+        use KeyInput::{KeyUp, KeyboardClick, PointerClick};
+        let space = || stroke("space");
+        let (state, switched) = Armed.next(PointerClick(Some(space())));
+        assert_eq!((state.clone(), switched), (Opening(space()), false));
+        let (state, switched) = state.next(KeyboardClick);
+        assert_eq!((state.clone(), switched), (Opening(space()), false));
+        assert_eq!(state.next(KeyUp(space())), (Idle, false));
+        assert_eq!(Armed.next(PointerClick(None)), (Idle, false));
     }
 
     #[test]
@@ -700,8 +734,8 @@ mod tests {
     }
 
     /// A mouse click while the held key is still down switches the toggle,
-    /// and leaves the wait alone: the held key's repeats and release don't
-    /// switch it back.
+    /// and keeps it waiting for that key: the held key's repeats and release
+    /// don't switch it back.
     #[gpui_kit::test]
     fn a_click_while_a_key_is_held_switches_once(cx: &mut TestAppContext) {
         let (pair, mut cx) = open_pair(cx);
@@ -721,6 +755,31 @@ mod tests {
             on(&pair, cx),
             [true, false],
             "and the held Enter doesn't undo it"
+        );
+    }
+
+    /// Space goes down on the focused toggle (arming it), a mouse click
+    /// switches it, then Space comes up: GPUI's pending click from that
+    /// Space mustn't switch it back. A fresh Space then switches it again.
+    #[gpui_kit::test]
+    fn a_click_during_an_armed_press_switches_once(cx: &mut TestAppContext) {
+        let (pair, mut cx) = open_pair(cx);
+        let cx = &mut cx;
+        tap("tab", cx);
+
+        key_down("space", false, cx);
+        redraw(cx);
+        cx.update(|window, cx| window.click("plain", cx));
+        redraw(cx);
+        key_up("space", cx);
+        redraw(cx);
+        assert_eq!(on(&pair, cx), [true, false], "one gesture, one switch");
+
+        tap("space", cx);
+        assert_eq!(
+            on(&pair, cx),
+            [false, false],
+            "a fresh Space switches it back"
         );
     }
 
