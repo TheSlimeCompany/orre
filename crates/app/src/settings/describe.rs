@@ -94,8 +94,6 @@ pub struct ClientsDescription {
     pub footer_line: String,
     /// "Add a client…", in the toolbar.
     pub add_client: Action,
-    /// Whether the Clients group is drawn faded (never: SLI-179).
-    pub faded: bool,
     /// The banner's title while AI access is off.
     pub off_banner: Option<&'static str>,
     /// The banner's body while AI access is off: the calls refused today.
@@ -228,7 +226,6 @@ impl SettingsView {
             ai_access: self.ai.on,
             footer_line: clients::kill_switch_line(self.ai.on, &self.ai.clients),
             add_client: Action::button(clients::ADD_CLIENT, true),
-            faded: clients::clients_opacity(self.ai.on).is_some(),
             off_banner: (!self.ai.on).then_some(clients::OFF_TITLE),
             off_body: (!self.ai.on).then(|| clients::off_body(self.ai.refused_today)),
             clients: self

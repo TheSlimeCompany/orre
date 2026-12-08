@@ -198,13 +198,6 @@ pub fn kill_switch_label(on: bool) -> &'static str {
     if on { "AI access is on" } else { OFF_TITLE }
 }
 
-/// The Clients group's opacity: none, whether AI access is on or off. Off,
-/// the rows stay usable at full contrast and the off banner and the footer
-/// line alone say so (SLI-179). Render and `describe` both read it.
-pub(super) fn clients_opacity(_on: bool) -> Option<f32> {
-    None
-}
-
 /// The footer lane's line on MCP: which clients can read Orre, by the
 /// names of the enabled ones ("a", "a and b", "a, b and c").
 pub fn kill_switch_line(on: bool, clients: &[ClientRow]) -> String {
@@ -694,22 +687,18 @@ impl SettingsView {
             .iter()
             .map(|client| self.client_row(client, cx))
             .collect();
-        let clients = group(false)
-            .when_some(clients_opacity(on), |this, opacity| this.opacity(opacity))
-            .child(clients_header)
-            .children(rows)
-            .when(
-                self.ai.clients.is_empty() && self.ai_error.is_none(),
-                |this| {
-                    this.child(
-                        div()
-                            .px(spacing::S2)
-                            .pl(spacing::S2 + LEAD + spacing::S2)
-                            .py(spacing::S1)
-                            .child(rich(typography::CAPTION, color::TEXT_MUTED, no_clients())),
-                    )
-                },
-            );
+        let clients = group(false).child(clients_header).children(rows).when(
+            self.ai.clients.is_empty() && self.ai_error.is_none(),
+            |this| {
+                this.child(
+                    div()
+                        .px(spacing::S2)
+                        .pl(spacing::S2 + LEAD + spacing::S2)
+                        .py(spacing::S1)
+                        .child(rich(typography::CAPTION, color::TEXT_MUTED, no_clients())),
+                )
+            },
+        );
 
         let requests = (!self.ai.requests.is_empty()).then(|| {
             let header = row()

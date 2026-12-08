@@ -275,9 +275,12 @@ pub fn place_shortcuts<P: Copy>(places: &[P]) -> Vec<(String, P)> {
 /// shown in hints through [`crate::ui::kbd::shortcut_label`].
 pub const IMPORT_KEYS: &str = "secondary-i";
 
-/// Binds the shell's shortcuts and the Transactions table's keys. Call once,
-/// before [`open`] or the first [`ShellView`].
+/// Binds the shell's shortcuts and the Transactions table's keys, and
+/// starts recording which keys are down (for the toggles' guard). Call
+/// once, before [`open`] or the first [`ShellView`].
 pub fn init(cx: &mut App) {
+    // Before any toggle is drawn: a key held as focus reaches one counts.
+    crate::ui::toggle::track_pressed_keys(cx);
     let places = place_shortcuts(&View::PLACES)
         .into_iter()
         .filter_map(|(keys, view)| Some((keys, view.show_action()?)));
@@ -1869,6 +1872,9 @@ impl Render for ShellView {
             div()
                 .key_context(SHELL_CONTEXT)
                 .track_focus(&self.focus)
+                // On every focused element's path, so the toggles' record
+                // of which keys are down hears every key-up.
+                .capture_key_up(crate::ui::toggle::release_key)
                 .on_action(
                     cx.listener(|this, _: &ShowHome, window, cx| this.show(View::Home, window, cx)),
                 )

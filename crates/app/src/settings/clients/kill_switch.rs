@@ -694,18 +694,15 @@ fn the_off_banner_counts_todays_refusals(cx: &mut TestAppContext) {
     assert_eq!((shown.off_banner, shown.off_body), (None, None));
 }
 
-/// With AI access off the Clients group is drawn at full contrast, not
-/// faded: the off banner and the footer line alone say it's off, and a
-/// row's level select and switch still save (SLI-179).
+/// With AI access off the off banner says so, and a row's level select
+/// and switch still save (SLI-179).
 #[gpui_kit::test]
-fn with_ai_access_off_the_rows_keep_full_contrast_and_still_save(cx: &mut TestAppContext) {
+fn with_ai_access_off_the_rows_still_save(cx: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (_shell, settings, cx) = open(cx, &scratch);
-    assert!(!described(&settings, cx).faded, "on: not faded");
     click(KILL_SWITCH, cx);
     assert!(!ai_on(&settings, cx));
     let shown = described(&settings, cx);
-    assert!(!shown.faded, "off: the rows keep full contrast");
     assert_eq!(
         shown.off_banner,
         Some("AI access is off"),
@@ -733,7 +730,6 @@ fn with_ai_access_off_the_rows_keep_full_contrast_and_still_save(cx: &mut TestAp
         "and back on, at the level it had"
     );
     assert!(!ai_on(&settings, cx), "the rows left the kill switch alone");
-    assert!(!described(&settings, cx).faded);
 }
 
 /// DESIGN's Tab order ends on the footer switch, then Done.

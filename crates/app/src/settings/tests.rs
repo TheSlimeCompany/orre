@@ -810,7 +810,6 @@ fn the_sample_clients_are_described_in_full(cx: &mut TestAppContext) {
                               their levels."
                     .to_owned(),
                 add_client: button("Add a client…", true),
-                faded: false,
                 off_banner: Some("AI access is off"),
                 off_body: Some(
                     "No client can read Orre. No calls refused so far today. Every switch and \

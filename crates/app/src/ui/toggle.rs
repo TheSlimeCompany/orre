@@ -17,15 +17,18 @@
 //! start; hover `track`. Only Settings · MCP uses it.
 //!
 //! A keyboard click switches it only after a fresh press (F1, SLI-157):
-//! focus that arrives with a key down disarms it, its repeats and release
-//! don't count, and only an Enter or Space down after a key-up arms it.
-//! Blur disarms it; focus that came with the pointer, or a mouse press,
-//! doesn't wait. Mouse clicks always switch (`KeyGuard`).
+//! focus that arrives while a key is down (`PressedKeys`) waits for that
+//! key's release, and that key's repeats, its release and any other key
+//! don't count; only an Enter or Space down after it arms the toggle.
+//! Focus with no key down, and blur, leave it waiting for a fresh press.
+//! The pointer never touches the guard: mouse clicks always switch
+//! (`KeyGuard`).
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Context, ElementId, FocusHandle, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, RenderOnce, SharedString, Styled as _, Subscription, Window, div,
+    App, Context, ElementId, FocusHandle, Global, InteractiveElement as _, IntoElement, KeyUpEvent,
+    Keystroke, ParentElement as _, RenderOnce, SharedString, Styled as _, Subscription, Window,
+    div,
 };
 
 use crate::theme::focus::{FocusRingExt as _, FocusRingPlacement};
@@ -33,15 +36,83 @@ use crate::theme::tokens::{color, opacity, radius, size, spacing, v0_2};
 
 type Change = Box<dyn Fn(&bool, &mut Window, &mut App)>;
 
+/// The keys down now, app-wide, oldest press first. GPUI can't say which
+/// keys are down, and the key that moves focus to a toggle went down on
+/// another element, so the toggle never saw it: the app's keystroke
+/// interceptor ([`track_pressed_keys`]) records key-downs, which it sees
+/// wherever focus is, and a capture-phase key-up listener on each window's
+/// root element ([`release_key`]) records key-ups, which interceptors never
+/// see. Modifiers aren't kept: one is never the key that opens a toggle.
+#[derive(Default)]
+struct PressedKeys {
+    down: Vec<Keystroke>,
+}
+
+impl Global for PressedKeys {}
+
+impl PressedKeys {
+    /// `stroke` went down; a repeat of a key already down changes nothing.
+    fn press(&mut self, stroke: &Keystroke) {
+        if !is_modifier(&stroke.key) && !self.down.iter().any(|down| same_key(down, stroke)) {
+            self.down.push(stroke.clone());
+        }
+    }
+
+    /// `stroke`'s key came up (with whatever modifiers are down now).
+    fn release(&mut self, stroke: &Keystroke) {
+        self.down.retain(|down| !same_key(down, stroke));
+    }
+
+    /// The key pressed last of those still down.
+    fn latest(cx: &App) -> Option<Keystroke> {
+        cx.try_global::<Self>()?.down.last().cloned()
+    }
+}
+
+/// Whether `a` and `b` are the same key, whatever modifiers each carried
+/// (GPUI names keys in lower case, but not every platform's are).
+fn same_key(a: &Keystroke, b: &Keystroke) -> bool {
+    a.key.eq_ignore_ascii_case(&b.key)
+}
+
+/// GPUI's names for the modifier keys, as a key-down of one alone (or the
+/// interceptor's keystroke for a lone modifier tap) names it.
+fn is_modifier(key: &str) -> bool {
+    matches!(key, "shift" | "control" | "alt" | "platform" | "function")
+}
+
+/// Starts recording key-downs in `PressedKeys`, once per app. The shell's
+/// `init` calls it, so keys pressed before any toggle is drawn count; a
+/// toggle calls it too, for windows without the shell.
+pub fn track_pressed_keys(cx: &mut App) {
+    if cx.has_global::<PressedKeys>() {
+        return;
+    }
+    cx.set_global(PressedKeys::default());
+    cx.intercept_keystrokes(|event, _, cx| {
+        cx.global_mut::<PressedKeys>().press(&event.keystroke);
+    })
+    .detach();
+}
+
+/// Records a key-up in `PressedKeys`. Install it with `capture_key_up` on
+/// a window's root element, which is on every focused element's dispatch
+/// path, so it hears every key-up (the shell's root does).
+pub fn release_key(event: &KeyUpEvent, _: &mut Window, cx: &mut App) {
+    if cx.has_global::<PressedKeys>() {
+        cx.global_mut::<PressedKeys>().release(&event.keystroke);
+    }
+}
+
 /// Whether a keyboard click may switch the toggle. GPUI clicks a focused
 /// switch on the key-up of an Enter or Space it saw go down, so a key held
 /// on whatever moved focus here (the AI row's ↵, which focuses Settings'
 /// kill switch) would switch it on release: `is_held` can't tell, as X11
 /// reports repeats without it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum KeyGuard {
-    /// Focus came with a key that may still be down: wait for a key-up.
-    Opening,
+    /// Focus came while this key was down: wait for its release.
+    Opening(Keystroke),
     /// Waiting for a fresh Enter or Space.
     Idle,
     /// Enter or Space went down on the focused toggle: its click counts.
@@ -49,16 +120,14 @@ enum KeyGuard {
 }
 
 /// What [`KeyGuard`] hears.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum KeyInput {
+    /// Focus arrived, with the key pressed last still down, if any.
+    Focus(Option<Keystroke>),
     /// Enter or Space, unmodified, down (or repeating) on the toggle.
     ActivationDown,
-    /// Any key released on the toggle.
-    KeyUp,
-    /// A mouse press on the toggle.
-    PointerDown,
-    /// Focus arrived while the last input was the pointer's.
-    PointerFocus,
+    /// A key released on the toggle.
+    KeyUp(Keystroke),
     /// GPUI's click from the keyboard.
     KeyboardClick,
     /// Focus left.
@@ -69,8 +138,9 @@ impl KeyGuard {
     /// The state after `input`, and whether the toggle switches.
     fn next(self, input: KeyInput) -> (Self, bool) {
         match (self, input) {
-            (_, KeyInput::Blur) => (Self::Opening, false),
-            (Self::Opening, KeyInput::KeyUp | KeyInput::PointerDown | KeyInput::PointerFocus) => {
+            (_, KeyInput::Blur | KeyInput::Focus(None)) => (Self::Idle, false),
+            (_, KeyInput::Focus(Some(held))) => (Self::Opening(held), false),
+            (Self::Opening(held), KeyInput::KeyUp(up)) if same_key(&held, &up) => {
                 (Self::Idle, false)
             }
             (Self::Idle | Self::Armed, KeyInput::ActivationDown) => (Self::Armed, false),
@@ -85,39 +155,48 @@ impl KeyGuard {
 struct ToggleState {
     focus: FocusHandle,
     guard: KeyGuard,
-    _focus_in: Subscription,
-    _blur: Subscription,
+    /// Whether the toggle was focused when last drawn: focus arriving and
+    /// leaving are read off this, not GPUI's focus listeners, which skip
+    /// a window that isn't active (as in tests).
+    was_focused: bool,
+    _activation: Subscription,
 }
 
 impl ToggleState {
     fn new(focus: FocusHandle, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // Focus listeners run when a frame is drawn, after a key-up that may
-        // already have come, so focus-in never disarms: only blur does, and
-        // a toggle starts disarmed unless the pointer already focused it.
-        let guard = if focus.is_focused(window) && !window.last_input_was_keyboard() {
-            KeyGuard::Idle
-        } else {
-            KeyGuard::Opening
-        };
-        let focus_in = cx.on_focus_in(&focus, window, |this, window, _| {
-            if !window.last_input_was_keyboard() {
-                this.step(KeyInput::PointerFocus);
+        // A window that loses activation never hears the release of a key
+        // held as it went: forget them, so none waits for a lost key-up.
+        let activation = cx.observe_window_activation(window, |_, window, cx| {
+            if !window.is_window_active() && cx.has_global::<PressedKeys>() {
+                cx.global_mut::<PressedKeys>().down.clear();
             }
-        });
-        let blur = cx.on_blur(&focus, window, |this, _, _| {
-            this.step(KeyInput::Blur);
         });
         Self {
             focus,
-            guard,
-            _focus_in: focus_in,
-            _blur: blur,
+            guard: KeyGuard::Idle,
+            was_focused: false,
+            _activation: activation,
         }
+    }
+
+    /// Steps the guard when focus arrived or left since the last frame.
+    /// Key events come between frames, so a key down as focus moved here
+    /// is still in `PressedKeys` unless its key-up came before this frame.
+    fn track_focus(&mut self, focused: bool, cx: &App) {
+        if focused == self.was_focused {
+            return;
+        }
+        self.was_focused = focused;
+        self.step(if focused {
+            KeyInput::Focus(PressedKeys::latest(cx))
+        } else {
+            KeyInput::Blur
+        });
     }
 
     /// Moves the guard on `input`; whether the toggle switches.
     fn step(&mut self, input: KeyInput) -> bool {
-        let (next, switches) = self.guard.next(input);
+        let (next, switches) = std::mem::replace(&mut self.guard, KeyGuard::Idle).next(input);
         self.guard = next;
         switches
     }
@@ -185,11 +264,14 @@ impl RenderOnce for Toggle {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let on = self.on;
         let accent = self.accent;
+        track_pressed_keys(cx);
         let owner = self.focus.clone();
         let state = window.use_keyed_state(self.id.clone(), cx, |window, cx| {
             ToggleState::new(owner.unwrap_or_else(|| cx.focus_handle()), window, cx)
         });
         let focus = self.focus.unwrap_or_else(|| state.read(cx).focus.clone());
+        let focused = focus.is_focused(window);
+        state.update(cx, |state, cx| state.track_focus(focused, cx));
         // 0.2: an 18px track, a 14px knob, and 14px of travel (32 wide).
         let (knob_size, width, height) = if accent {
             (v0_2::spacing::S3_5, v0_2::spacing::S8, v0_2::size::KEY_CAP)
@@ -260,11 +342,9 @@ impl RenderOnce for Toggle {
                 }
             }
         };
-        let on_key_up = {
-            let state = state.clone();
-            move |_: &gpui_kit::KeyUpEvent, _: &mut Window, cx: &mut App| {
-                state.update(cx, |state, _| state.step(KeyInput::KeyUp));
-            }
+        let on_key_up = move |event: &KeyUpEvent, _: &mut Window, cx: &mut App| {
+            let up = event.keystroke.clone();
+            state.update(cx, |state, _| state.step(KeyInput::KeyUp(up)));
         };
         // The ring's corners follow the wrapper's, concentric with the track.
         div()
@@ -273,9 +353,6 @@ impl RenderOnce for Toggle {
             .rounded(if accent { height } else { radius::SURFACE })
             .on_key_down(on_key_down)
             .on_key_up(on_key_up)
-            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                state.update(cx, |state, _| state.step(KeyInput::PointerDown));
-            })
             .child(switch)
             .focus_visible_ring(&focus, FocusRingPlacement::Outside, window)
     }
@@ -283,49 +360,83 @@ impl RenderOnce for Toggle {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{
-        AppContext as _, KeyDownEvent, KeyUpEvent, Keystroke, PlatformInput, Render,
-        TestAppContext, VisualTestContext, WindowOptions,
+        AppContext as _, Entity, KeyDownEvent, PlatformInput, Render, TestAppContext,
+        VisualTestContext, WindowOptions,
     };
 
     use super::*;
 
+    fn stroke(key: &'static str) -> Keystroke {
+        Keystroke::parse(key).expect("a keystroke")
+    }
+
     #[test]
     fn a_keyboard_click_switches_only_after_a_fresh_press() {
         use KeyGuard::{Armed, Idle, Opening};
-        use KeyInput::*;
+        use KeyInput::{ActivationDown, Blur, Focus, KeyUp, KeyboardClick};
         let run = |inputs: &[KeyInput]| {
-            inputs
-                .iter()
-                .fold((Opening, 0), |(state, switches), input| {
-                    let (next, switched) = state.next(*input);
-                    (next, switches + usize::from(switched))
-                })
+            inputs.iter().fold((Idle, 0), |(state, switches), input| {
+                let (next, switched) = state.next(input.clone());
+                (next, switches + usize::from(switched))
+            })
         };
+        let enter = || stroke("enter");
+        let opened = Focus(Some(enter()));
         // A held key's repeats and release, then a fresh press: one switch.
         let held = [
+            opened.clone(),
             ActivationDown,
             KeyboardClick,
-            KeyUp,
+            KeyUp(enter()),
             ActivationDown,
             KeyboardClick,
         ];
         assert_eq!(run(&held), (Idle, 1));
-        // A key-up never disarms; blur does.
-        assert_eq!(run(&[KeyUp, ActivationDown, KeyUp]), (Armed, 0));
+        // Only the held key's release opens it: not another key's, nor a
+        // modifier's, nor one with other modifiers than it went down with.
+        let others = [
+            opened.clone(),
+            KeyUp(stroke("a")),
+            KeyUp(stroke("shift")),
+            ActivationDown,
+            KeyboardClick,
+        ];
+        assert_eq!(run(&others), (Opening(enter()), 0));
         assert_eq!(
-            run(&[KeyUp, ActivationDown, Blur, KeyboardClick]),
-            (Opening, 0)
+            run(&[opened.clone(), KeyUp(stroke("shift-enter"))]),
+            (Idle, 0)
         );
-        // The pointer doesn't wait for a key-up.
+        // Focus with no key down doesn't wait.
         assert_eq!(
-            run(&[PointerFocus, ActivationDown, KeyboardClick]),
+            run(&[Focus(None), ActivationDown, KeyboardClick]),
             (Idle, 1)
         );
+        // A key-up never disarms; blur does, and doesn't wait either.
         assert_eq!(
-            run(&[PointerDown, ActivationDown, KeyboardClick]),
+            run(&[ActivationDown, KeyUp(stroke("a")), ActivationDown]),
+            (Armed, 0)
+        );
+        assert_eq!(run(&[ActivationDown, Blur, KeyboardClick]), (Idle, 0));
+        assert_eq!(
+            run(&[opened, Blur, ActivationDown, KeyboardClick]),
             (Idle, 1)
         );
+    }
+
+    #[test]
+    fn pressed_keys_hold_each_key_once_until_its_release() {
+        let mut keys = PressedKeys::default();
+        keys.press(&stroke("a"));
+        keys.press(&stroke("shift-enter"));
+        keys.press(&stroke("enter"));
+        keys.press(&stroke("shift"));
+        assert_eq!(keys.down, [stroke("a"), stroke("shift-enter")]);
+        keys.release(&stroke("enter"));
+        assert_eq!(keys.down, [stroke("a")]);
+        keys.release(&stroke("A"));
+        assert!(keys.down.is_empty());
     }
 
     /// A focusable stop, then a plain and an accent toggle.
@@ -342,7 +453,9 @@ mod tests {
                     cx.notify();
                 }))
             };
+            // As the shell's root does, so `PressedKeys` hears every key-up.
             div()
+                .capture_key_up(release_key)
                 .child(div().track_focus(&self.start).size(spacing::S2))
                 .child(wired(Toggle::new("plain", self.on[0], "Plain"), 0))
                 .child(wired(
@@ -387,10 +500,9 @@ mod tests {
         redraw(cx);
     }
 
-    /// Tab onto a toggle, as Export's and Rules' are reached: its key-up
-    /// lands on the toggle, so Space and Enter each switch it once.
-    #[gpui_kit::test]
-    fn a_fresh_press_switches_a_tabbed_to_toggle_once(cx: &mut TestAppContext) {
+    /// [`Pair`] in a window with the Base `Root`, which binds Tab, focus on
+    /// its first stop.
+    fn open_pair(cx: &mut TestAppContext) -> (Entity<Pair>, VisualTestContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::theme::component::install(cx);
@@ -406,24 +518,141 @@ mod tests {
             })
             .expect("open test window");
         let mut cx = VisualTestContext::from_window(window, cx);
-        let cx = &mut cx;
+        redraw(&mut cx);
+        cx.update(|window, cx| {
+            let start = pair.read(cx).start.clone();
+            start.focus(window, cx);
+        });
+        redraw(&mut cx);
+        (pair, cx)
+    }
+
+    fn on(pair: &Entity<Pair>, cx: &mut VisualTestContext) -> [bool; 2] {
+        cx.update(|_, cx| pair.read(cx).on)
+    }
+
+    /// Focus moves on to the plain toggle with no key of its own, as the
+    /// AI row's ↵ moves it to Settings' kill switch.
+    fn focus_next(cx: &mut VisualTestContext) {
+        cx.update(|window, cx| window.focus_next(cx));
         redraw(cx);
+    }
+
+    /// Enter goes down on the first stop and, held, moves focus on to the
+    /// plain toggle: it waits for Enter's release.
+    fn arrive_with_enter_held(cx: &mut VisualTestContext) {
+        key_down("enter", false, cx);
+        redraw(cx);
+        focus_next(cx);
+    }
+
+    /// Tab onto a toggle, as Export's and Rules' are reached: its key-up
+    /// lands on the toggle, so Space and Enter each switch it once.
+    #[gpui_kit::test]
+    fn a_fresh_press_switches_a_tabbed_to_toggle_once(cx: &mut TestAppContext) {
+        let (pair, mut cx) = open_pair(cx);
+        let cx = &mut cx;
+
+        tap("tab", cx);
+        tap("space", cx);
+        assert_eq!(
+            on(&pair, cx),
+            [true, false],
+            "Space switches the plain toggle"
+        );
+        tap("enter", cx);
+        assert_eq!(on(&pair, cx), [false, false], "and so does Enter");
+        tap("tab", cx);
+        tap("space", cx);
+        assert_eq!(
+            on(&pair, cx),
+            [false, true],
+            "Space switches the accent toggle"
+        );
+        tap("enter", cx);
+        assert_eq!(on(&pair, cx), [false, false], "and so does Enter");
+    }
+
+    /// Only the held key's release ends the wait: another key, or a
+    /// modifier, pressed and released meanwhile doesn't let the held key's
+    /// repeats and release switch it. The next fresh press does, once.
+    #[gpui_kit::test]
+    fn only_the_held_keys_release_ends_the_wait(cx: &mut TestAppContext) {
+        let (pair, mut cx) = open_pair(cx);
+        let cx = &mut cx;
+        arrive_with_enter_held(cx);
+
+        for key in ["a", "shift"] {
+            key_down(key, false, cx);
+            key_up(key, cx);
+            redraw(cx);
+        }
+        for is_held in [true, false] {
+            key_down("enter", is_held, cx);
+            redraw(cx);
+        }
+        key_up("enter", cx);
+        redraw(cx);
+        assert_eq!(on(&pair, cx), [false, false], "the held Enter never counts");
+
+        tap("enter", cx);
+        assert_eq!(
+            on(&pair, cx),
+            [true, false],
+            "a fresh press switches it once"
+        );
+    }
+
+    /// Focus that arrives with no key down, from Tab (released before the
+    /// press) or from the program, doesn't swallow the first press.
+    #[gpui_kit::test]
+    fn the_first_press_after_focus_with_no_key_down_switches(cx: &mut TestAppContext) {
+        let (pair, mut cx) = open_pair(cx);
+        let cx = &mut cx;
+
+        key_down("tab", false, cx);
+        redraw(cx);
+        key_up("tab", cx);
+        redraw(cx);
+        tap("space", cx);
+        assert_eq!(on(&pair, cx), [true, false], "after Tab");
+
         cx.update(|window, cx| {
             let start = pair.read(cx).start.clone();
             start.focus(window, cx);
         });
         redraw(cx);
-        let on = |cx: &mut VisualTestContext| cx.update(|_, cx| pair.read(cx).on);
+        focus_next(cx);
+        tap("space", cx);
+        assert_eq!(
+            on(&pair, cx),
+            [false, false],
+            "after focus from the program"
+        );
+    }
 
-        tap("tab", cx);
-        tap("space", cx);
-        assert_eq!(on(cx), [true, false], "Space switches the plain toggle");
-        tap("enter", cx);
-        assert_eq!(on(cx), [false, false], "and so does Enter");
-        tap("tab", cx);
-        tap("space", cx);
-        assert_eq!(on(cx), [false, true], "Space switches the accent toggle");
-        tap("enter", cx);
-        assert_eq!(on(cx), [false, false], "and so does Enter");
+    /// A mouse click while the held key is still down switches the toggle,
+    /// and leaves the wait alone: the held key's repeats and release don't
+    /// switch it back.
+    #[gpui_kit::test]
+    fn a_click_while_a_key_is_held_switches_once(cx: &mut TestAppContext) {
+        let (pair, mut cx) = open_pair(cx);
+        let cx = &mut cx;
+        arrive_with_enter_held(cx);
+
+        cx.update(|window, cx| window.click("plain", cx));
+        redraw(cx);
+        assert_eq!(on(&pair, cx), [true, false], "the click switches it");
+        for is_held in [true, false] {
+            key_down("enter", is_held, cx);
+            redraw(cx);
+        }
+        key_up("enter", cx);
+        redraw(cx);
+        assert_eq!(
+            on(&pair, cx),
+            [true, false],
+            "and the held Enter doesn't undo it"
+        );
     }
 }
