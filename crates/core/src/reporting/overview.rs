@@ -247,7 +247,7 @@ pub fn opening_overview_cancellable(
 }
 
 /// [`overview`], inside a read transaction the caller holds.
-fn overview_in_transaction(
+pub(super) fn overview_in_transaction(
     reader: &Reader,
     query: &OverviewQuery,
     start: MonthStart,
@@ -481,7 +481,7 @@ pub fn landing_month(
 }
 
 /// [`landing_month`], inside a read transaction the caller holds.
-fn landing_month_in_transaction(
+pub(super) fn landing_month_in_transaction(
     reader: &Reader,
     account: Option<AccountId>,
     today: NaiveDate,
