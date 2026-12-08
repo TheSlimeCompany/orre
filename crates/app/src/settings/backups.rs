@@ -27,8 +27,8 @@ use gpui_kit::{
     KeyBindingContextPredicate, ParentElement as _, Rgba, StatefulInteractiveElement as _,
     Styled as _, Window, div,
 };
-use orre_core::backup::Reason;
 use orre_core::backup::detail::{Detail, Since};
+use orre_core::backup::{Kept, Reason};
 use orre_core::db::SchemaVersion;
 
 use crate::theme::tokens::{color, radius, size, spacing, typography};
@@ -131,7 +131,13 @@ pub const CAPTION: &str =
 /// The footer lane's line while nothing has happened: "14 backups, 61.9 MB
 /// in all. They stay on this computer and are full copies of your books."
 /// `None` with no backups.
+///
+/// It counts the rows the groups show, Recent and One a month: a backup
+/// rotation deletes next ([`Kept::Not`]) is left out, as it is from the
+/// list (Aris, Argus round on PR #76). Counting every file on disk instead
+/// is this one filter.
 pub fn total(rows: &[BackupRow]) -> Option<String> {
+    let rows: Vec<&BackupRow> = rows.iter().filter(|row| row.kept != Kept::Not).collect();
     if rows.is_empty() {
         return None;
     }
@@ -167,6 +173,20 @@ pub const DELETE_CAPTION: &str = "Everything in a backup stays on disk until it'
 /// The groups' titles.
 pub const RECENT: &str = "Recent";
 pub const MONTHLY: &str = "One a month";
+
+/// `rows` in their groups, Recent then One a month, by rotation's own rule
+/// (`DESIGN.md` → "Backups and restore": "Recent holds the last 10
+/// automatic backups and every one the user took; One a month the newest
+/// automatic backup of each earlier month, for a year"). A backup rotation
+/// deletes next ([`Kept::Not`]) is in neither.
+pub fn groups(rows: &[BackupRow]) -> [(&'static str, Vec<&BackupRow>); 2] {
+    let of = |kept: Kept| {
+        rows.iter()
+            .filter(move |row| row.kept == kept)
+            .collect::<Vec<_>>()
+    };
+    [(RECENT, of(Kept::Recent)), (MONTHLY, of(Kept::Monthly))]
+}
 
 /// What the canvas says with no backups.
 pub const NO_BACKUPS: &str = "No backups yet. Orre takes one before every import and update; \
@@ -597,10 +617,8 @@ impl SettingsView {
             );
 
         let rows = self.backups.rows.clone();
-        let (monthly, recent): (Vec<&BackupRow>, Vec<&BackupRow>) =
-            rows.iter().partition(|row| row.monthly);
         let mut groups: Vec<AnyElement> = Vec::new();
-        for (index, (title, members)) in [(RECENT, recent), (MONTHLY, monthly)]
+        for (index, (title, members)) in self::groups(&rows)
             .into_iter()
             .filter(|(_, members)| !members.is_empty())
             .enumerate()
@@ -690,6 +708,27 @@ mod tests {
 
     fn text(runs: Vec<table::Run>) -> String {
         runs.iter().map(|run| format!("{run:?}")).collect()
+    }
+
+    /// Aris (Argus round on PR #76): the footer counts the rows the groups
+    /// show; a backup rotation deletes next is in neither, nor the total.
+    #[test]
+    fn the_total_counts_only_the_rows_shown() {
+        let mut rows = super::super::fixture::backups().rows;
+        let shown = total(&rows);
+        rows[12].kept = Kept::Not;
+        let file_size_of =
+            |rows: &[BackupRow]| file_size(rows.iter().map(|row| row.backup.size).sum::<u64>());
+        let line = total(&rows).unwrap();
+        assert_ne!(Some(&line), shown.as_ref());
+        assert!(
+            line.starts_with(&format!(
+                "12 backups, {} in all.",
+                file_size_of(&rows[..12])
+            )),
+            "{line}"
+        );
+        assert_eq!(groups(&rows).map(|(_, members)| members.len()), [10, 2]);
     }
 
     #[test]

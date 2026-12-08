@@ -290,8 +290,8 @@ impl RenderOnce for Dialog {
                 }
                 true
             })
-            // Enter in a field submits through the field; Enter elsewhere
-            // presses the focused button.
+            // Enter in a field submits through the field; Enter on a button
+            // presses it (`button::init` keeps it from the host's Confirm).
             .on_ok(|_, _, _| false)
             .popup(surface)
     }
@@ -380,6 +380,62 @@ mod tests {
         assert!(has_close(cx));
         cx.update(|window, cx| window.click(CLOSE_ID, cx));
         assert_eq!(closed.get(), 1);
+    }
+
+    /// A dialog with two buttons in its footer, counting each one's presses.
+    struct Footer {
+        focus: gpui_kit::FocusHandle,
+        buttons: [(gpui_kit::FocusHandle, std::rc::Rc<std::cell::Cell<usize>>); 2],
+    }
+
+    impl gpui_kit::Render for Footer {
+        fn render(&mut self, _: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
+            self.buttons.iter().zip(["footer-one", "footer-two"]).fold(
+                Dialog::new("Footer", &self.focus),
+                |dialog, ((focus, pressed), id)| {
+                    let pressed = pressed.clone();
+                    dialog.action(
+                        crate::ui::button::Button::new(id, "Press")
+                            .track_focus(focus)
+                            .on_click(move |_, _, _| pressed.set(pressed.get() + 1)),
+                    )
+                },
+            )
+        }
+    }
+
+    /// Argus (PR #76): Enter on the focused button in a dialog presses it,
+    /// once, as Space does; the stock host's Enter binding no longer takes
+    /// the key first (`button::init`).
+    #[gpui_kit::test]
+    fn enter_presses_the_focused_button_once(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt as _;
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::component::install(cx);
+            crate::ui::button::init(cx);
+        });
+        let pressed = [
+            std::rc::Rc::new(std::cell::Cell::new(0)),
+            std::rc::Rc::new(std::cell::Cell::new(0)),
+        ];
+        let counters = pressed.clone();
+        let (view, cx) = cx.add_window_view(move |_, cx| Footer {
+            focus: cx.focus_handle(),
+            buttons: counters.map(|counter| (cx.focus_handle(), counter)),
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let second = view.read(cx).buttons[1].0.clone();
+            second.focus(window, cx);
+        });
+        let counts = || pressed.each_ref().map(|pressed| pressed.get());
+
+        cx.update(|window, cx| window.press("enter", cx));
+        assert_eq!(counts(), [0, 1], "Enter presses the focused button, once");
+        cx.update(|window, cx| window.press("space", cx));
+        assert_eq!(counts(), [0, 2], "Space too");
     }
 
     #[gpui_kit::test]

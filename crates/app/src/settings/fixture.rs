@@ -365,7 +365,11 @@ pub fn backups() -> BackupsData {
                     rules: 14,
                 }),
                 detail,
-                monthly: index >= 10,
+                kept: if index >= 10 {
+                    backup::Kept::Monthly
+                } else {
+                    backup::Kept::Recent
+                },
             }
         })
         .collect();

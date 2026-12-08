@@ -442,12 +442,11 @@ pub fn file_size(bytes: u64) -> String {
 }
 
 /// The backups in the order the screen lists them: Recent, then One a
-/// month.
+/// month (`backups::groups`).
 pub fn backup_order(backups: &BackupsData) -> Vec<PathBuf> {
-    let (monthly, recent): (Vec<_>, Vec<_>) = backups.rows.iter().partition(|row| row.monthly);
-    recent
+    super::backups::groups(&backups.rows)
         .into_iter()
-        .chain(monthly)
+        .flat_map(|(_, members)| members)
         .map(|row| row.backup.path.clone())
         .collect()
 }

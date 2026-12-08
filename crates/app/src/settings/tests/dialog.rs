@@ -714,3 +714,110 @@ fn a_saved_files_name_is_escaped_in_the_footer(cx: &mut TestAppContext) {
         "{message:?}"
     );
 }
+
+// Enter on a dialog's focused button ------------------------------------------------
+
+/// Argus (PR #76): when the checks pass Restore has focus, and Enter
+/// presses it, as Space and a click do: the restore runs and Settings comes
+/// back on Backups with the report.
+#[gpui_kit::test]
+fn enter_on_the_focused_restore_button_restores(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, settings, cx, dialog) = restore_checked(cx, &scratch);
+    assert_eq!(
+        cx.update(|window, cx| dialog.read(cx).focused(window)),
+        (false, true),
+        "Restore has focus"
+    );
+
+    press("enter", cx);
+    assert!(
+        top::<RestoreDialog>(&shell, cx).is_none(),
+        "Enter pressed Restore"
+    );
+    assert!(settings_open(&shell, cx));
+    assert!(
+        describe(&shell, &settings, cx)
+            .notice
+            .is_some_and(|notice| notice.message.starts_with("Restored the backup"))
+    );
+}
+
+/// Enter on the Delete confirm's focused Cancel cancels, once: the confirm
+/// closes, Settings stays, and no file goes.
+#[gpui_kit::test]
+fn enter_on_the_delete_confirms_cancel_cancels_once(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, _settings, cx, _, _) = two_backups(cx, &scratch);
+    let before = files(&scratch);
+    click("delete-backup", cx);
+    let delete = top::<DeleteBackupDialog>(&shell, cx).expect("the confirm on top");
+    assert!(cx.update(|window, cx| delete.read(cx).cancel_focused(window)));
+
+    press("enter", cx);
+    assert!(
+        top::<DeleteBackupDialog>(&shell, cx).is_none(),
+        "Enter pressed Cancel"
+    );
+    assert!(settings_open(&shell, cx), "only the confirm closed");
+    assert_eq!(files(&scratch), before, "nothing deleted");
+}
+
+// Recent and One a month ------------------------------------------------------------
+
+/// Argus (PR #76, AC1): Settings lists the last ten automatic backups under
+/// Recent and only the newest automatic backup of each earlier month under
+/// One a month. Of two from last month only the newer is listed, and one
+/// from 2024 isn't; the footer's total counts the rows shown, so neither
+/// of those is in it.
+#[gpui_kit::test]
+fn one_a_month_lists_only_each_earlier_months_newest_backup(cx: &mut TestAppContext) {
+    use chrono::{Datelike as _, TimeZone as _, Utc};
+    let scratch = Scratch::new();
+    let (shell, settings, cx) = open(cx, &scratch);
+    let dir = backup::backups_dir(&scratch.path);
+    std::fs::create_dir_all(&dir).unwrap();
+    let plant = |reason: backup::Reason, at: chrono::DateTime<Utc>| {
+        let path = dir.join(backup::file_name(reason, at));
+        std::fs::write(&path, "x").unwrap();
+        path
+    };
+    let now = Utc::now();
+    for second in 1..=10 {
+        plant(
+            backup::Reason::Import,
+            now - chrono::TimeDelta::seconds(second),
+        );
+    }
+    let (year, month) = match now.month() {
+        1 => (now.year() - 1, 12),
+        month => (now.year(), month - 1),
+    };
+    let last_month = |day| Utc.with_ymd_and_hms(year, month, day, 9, 0, 0).unwrap();
+    let newer = plant(backup::Reason::Import, last_month(15));
+    plant(backup::Reason::Import, last_month(2));
+    plant(
+        backup::Reason::Import,
+        Utc.with_ymd_and_hms(2024, 1, 15, 9, 0, 0).unwrap(),
+    );
+    // A tab change reads the backups again.
+    click("settings-mcp", cx);
+    click("settings-backups", cx);
+
+    let shown = describe(&shell, &settings, cx);
+    let body = backups_body(&shown);
+    let sizes: Vec<(&str, usize)> = body
+        .groups
+        .iter()
+        .map(|(title, rows)| (*title, rows.len()))
+        .collect();
+    assert_eq!(sizes, [("Recent", 10), ("One a month", 1)]);
+    assert_eq!(body.groups[1].1[0].taken, taken(&settings, &newer, cx));
+    assert!(
+        body.total
+            .as_deref()
+            .is_some_and(|total| total.starts_with("11 backups, ")),
+        "the footer counts the 11 rows shown, not the 13 files: {:?}",
+        body.total
+    );
+}

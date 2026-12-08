@@ -91,7 +91,8 @@ supersedes "local backups", point 3.
   of the 12 calendar months (UTC) before the current one (`KEEP_MONTHS`).
   `backup::rotate` (selection in `backup::to_delete`) runs after each automatic backup;
   a failed rotation is logged and doesn't fail the backup. Nothing is deleted when the
-  app starts. Settings groups them as Recent and One a month (`backup::detail::monthly`).
+  app starts. Settings groups them as Recent and One a month by the same rule
+  (`backup::kept`).
 - **Manual backups** are never selected or counted by rotation: they stay until the
   user deletes them. Backups are unencrypted, so they hold deleted reports and undone
   imports until deleted.
@@ -271,6 +272,8 @@ the build. Everything else follows `DESIGN.md` → "Settings" or the records abo
    current database's). "Since this backup" counts committed imports, applied change
    batches and suggestions created after it. "Recent" and "One a month" follow
    rotation: an automatic backup outside the 10 most recent automatic ones is a month's.
+   *Changed 2026-12-08 (SLI-162, Argus):* only when it's its month's newest within the
+   window; see "Decision record: Settings as a dialog", 7.
    *Changed 2026-11-19 (R.12):* the Backups screen also shows the total size and has
    Delete backup… ("Decision record: backup retention and presets").
    *Changed 2026-11-28 (SLI-41, SLI-57):* it also counts transactions added by hand
@@ -563,11 +566,38 @@ SLI-162 (`DESIGN.md` → "Settings: a dialog", "Backups and restore", "Dialog").
    couldn't be read. Both the Restore and Delete titles say the year (SLI-71), though
    the row leaves the current year out.
 5. **Widths** come from two constants in `settings.rs`: `SETTINGS_DIALOG_WIDTH`
-   (`size::DIALOG_WIDE`, 760) and `NARROW_DIALOG_WIDTH` (`size::DIALOG`, 440, until
-   SLI-171 brings 0.2's `DIALOG_NARROW`, 600). `ui::dialog::Dialog` gained additive
+   (0.2's `size::DIALOG`, 760) and `NARROW_DIALOG_WIDTH` (0.2's `size::DIALOG_NARROW`,
+   600; SLI-171). `ui::dialog::Dialog` gained additive
    `width`, `height`, `close`, `close_disabled` and `layer`; without them a dialog is
    drawn as before, with no close control.
 6. **Not changed:** which restores are refused and the checks behind them, retention,
    when backups are taken, and how the failures of Back up now, Save a copy and Delete
    are shown. Restore can't report its steps one by one without a progress hook in
    core's restore; its fourth row says only that Orre opens the restored books.
+7. **The groups follow rotation's own rule** (Argus on PR #76, AC1; `DESIGN.md`: "Recent
+   holds the last 10 automatic backups and every one the user took; One a month the
+   newest automatic backup of each earlier month, for a year"). `backup::kept` says, for
+   each backup at a time, `Recent`, `Monthly` or `Not`; `backup::to_delete` is its
+   `Not`s, so the two can't drift. It replaces `detail::monthly`, which listed every
+   automatic backup past the recent ten. **Core changed** (it was app-only before): the
+   rule moved, retention didn't. A `Not` backup (a second one in a month, one older than
+   the year, or a planted file) is in neither group and isn't in the footer's "N backups,
+   X MB in all" either, which counts the rows the groups show (Aris). It stays on disk
+   until the next automatic backup's rotation, and `orre backup --list`, which lists
+   files, still lists it. `DESIGN.md`'s footer line ("14 backups, 61.9 MB in all") doesn't
+   say whether it means the rows or the files; if it means the files, the filter at the
+   top of `settings::backups::total` is the one line to drop. A group of its own would need
+   copy from Paper.
+8. **Enter presses the focused button** (Argus on PR #76, AC4/AC8). The stock button's
+   Enter and Space are a key-down listener that clicks on the key-up, and GPUI dispatches
+   a key's bound action before key-down listeners. The stock `gpui-base` dialog binds
+   Enter to its Confirm action in its `Dialog` context, and Orre's dialogs decline it
+   (`on_ok` returns false) without passing the key on, so Enter on a dialog's button
+   never reached it. Space has no binding, which is why it worked. Every Orre button's
+   wrapper now has the `OrreButton` key context, and `ui::button::init` (from
+   `shell::init`) binds Enter to `NoAction` there: deeper than any container's context,
+   it outranks their Enter bindings only while a button has focus, and the button's own
+   activation runs, once, on the key-up. Elsewhere in a dialog, or in a list or panel,
+   Enter is bound as before; the panels' own Confirm handlers already passed Enter on to
+   a focused button, so nothing that worked changes. Not a dev-driver artefact:
+   `orre dev press` sends a key-down and a key-up, as a key does.

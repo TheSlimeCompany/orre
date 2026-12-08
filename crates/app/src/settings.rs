@@ -82,19 +82,13 @@ use crate::ui::segmented::Segmented;
 use data::{AiData, BackupsData, Clock, LogFilter, LogRow, Period};
 use store::SettingsStore;
 
-/// The Settings and Restore dialogs' width.
-///
-/// SLI-171 brings it as `theme::…::v0_2::size::DIALOG` (760; Havoc via
-/// Aris, 8 Dec): on that rebase this line becomes that constant. Until then
-/// 0.1's wide dialog, which is the same 760.
-pub(crate) const SETTINGS_DIALOG_WIDTH: Pixels = size::DIALOG_WIDE;
+/// The Settings and Restore dialogs' width: 0.2's `--container-dialog`,
+/// 760 (SLI-171).
+pub(crate) const SETTINGS_DIALOG_WIDTH: Pixels = crate::theme::tokens::v0_2::size::DIALOG;
 
-/// The width of a dialog over Settings (the Delete backup confirm).
-///
-/// SLI-171 brings it as `theme::…::v0_2::size::DIALOG_NARROW` (600; Havoc
-/// via Aris, 8 Dec): on that rebase this line becomes that constant. Until
-/// then 0.1's dialog, 440: the one visible difference from DESIGN.
-pub(crate) const NARROW_DIALOG_WIDTH: Pixels = size::DIALOG;
+/// The width of a dialog over Settings (the Delete backup confirm): 0.2's
+/// `--container-dialog-narrow`, 600 (SLI-171).
+pub(crate) const NARROW_DIALOG_WIDTH: Pixels = crate::theme::tokens::v0_2::size::DIALOG_NARROW;
 
 /// How tall the Settings dialog is: the window less a title bar above and
 /// below, at most what that leaves at the smallest window, so switching
@@ -650,7 +644,7 @@ impl SettingsView {
             }
             Section::Log => self.load_log(&store, None),
             Section::Backups => {
-                match store.load_backups() {
+                match store.load_backups(&self.clock) {
                     Ok(backups) => {
                         self.backups = backups;
                         self.backups_error = None;

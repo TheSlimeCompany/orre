@@ -365,9 +365,7 @@ impl SettingsView {
     }
 
     fn describe_backups(&self) -> Body {
-        let (monthly, recent): (Vec<&BackupRow>, Vec<&BackupRow>) =
-            self.backups.rows.iter().partition(|row| row.monthly);
-        let groups = [(backups::RECENT, recent), (backups::MONTHLY, monthly)]
+        let groups = backups::groups(&self.backups.rows)
             .into_iter()
             .filter(|(_, members)| !members.is_empty())
             .map(|(title, members)| {

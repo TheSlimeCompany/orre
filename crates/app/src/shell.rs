@@ -352,6 +352,7 @@ pub fn init(cx: &mut App) {
         })
         .collect();
     cx.bind_keys(bindings);
+    crate::ui::button::init(cx);
     transactions::init(cx);
     accounts::init(cx);
     inbox::init(cx);

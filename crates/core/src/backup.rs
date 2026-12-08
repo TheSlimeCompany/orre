@@ -497,34 +497,67 @@ fn newest_first(a: &Backup, b: &Backup) -> std::cmp::Ordering {
     (b.taken_at, &b.path).cmp(&(a.taken_at, &a.path))
 }
 
-/// Which of `backups` rotation deletes at `now`: the automatic backups that
-/// are neither among the [`KEEP_RECENT`] most recent automatic ones nor the
-/// newest automatic backup of one of the [`KEEP_MONTHS`] calendar months
-/// (UTC) before `now`'s (so at `2026-11-19`, November 2025 to October 2026;
-/// November 2026's own backups only count among the recent ones). Manual
-/// backups are never selected. Equal times are ordered by path, so the
-/// choice doesn't depend on the order of `backups`.
+/// Which of `backups` rotation deletes at `now`: the automatic backups
+/// [`kept`] finds [`Kept::Not`], newest first. Manual backups are never
+/// selected. Equal times are ordered by path, so the choice doesn't depend
+/// on the order of `backups`.
 pub fn to_delete(backups: &[Backup], now: DateTime<Utc>) -> Vec<&Backup> {
-    let mut automatic: Vec<&Backup> = backups
+    let mut delete: Vec<&Backup> = backups
         .iter()
-        .filter(|backup| backup.reason.is_automatic())
+        .zip(kept(backups, now))
+        .filter(|(_, kept)| *kept == Kept::Not)
+        .map(|(backup, _)| backup)
         .collect();
-    automatic.sort_by(|a, b| newest_first(a, b));
+    delete.sort_by(|a, b| newest_first(a, b));
+    delete
+}
+
+/// Why rotation keeps a backup at a given time, or that it doesn't: the
+/// one rule behind [`to_delete`] and Settings' groups (`DESIGN.md` →
+/// "Backups and restore": Recent, then One a month).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kept {
+    /// One the user took, or among the [`KEEP_RECENT`] most recent
+    /// automatic ones.
+    Recent,
+    /// Past the recent ones, the newest automatic backup of one of the
+    /// [`KEEP_MONTHS`] calendar months before now's.
+    Monthly,
+    /// Neither: rotation deletes it the next time it runs.
+    Not,
+}
+
+/// For each of `backups`, in their order, why rotation keeps it at `now`
+/// ([`Kept`]): manual backups always; of the automatic ones, the
+/// [`KEEP_RECENT`] most recent, and past them the newest of each of the
+/// [`KEEP_MONTHS`] calendar months (UTC) before `now`'s (so at
+/// `2026-11-19`, November 2025 to October 2026; November 2026's own
+/// backups only count among the recent ones). A month whose newest backup
+/// is a recent one has no monthly backup besides it. Equal times are
+/// ordered by path.
+pub fn kept(backups: &[Backup], now: DateTime<Utc>) -> Vec<Kept> {
+    let mut automatic: Vec<usize> = (0..backups.len())
+        .filter(|&index| backups[index].reason.is_automatic())
+        .collect();
+    automatic.sort_by(|&a, &b| newest_first(&backups[a], &backups[b]));
 
     let this_month = month_number(now);
     let mut months_kept = HashSet::new();
-    let mut delete = Vec::new();
-    for (index, backup) in automatic.into_iter().enumerate() {
-        let month = month_number(backup.taken_at);
-        let recent = index < KEEP_RECENT;
+    let mut kept = vec![Kept::Recent; backups.len()];
+    for (rank, index) in automatic.into_iter().enumerate() {
+        let month = month_number(backups[index].taken_at);
         // Newest first, so the first one seen in a month is its newest.
         let monthly =
             (this_month - KEEP_MONTHS..this_month).contains(&month) && months_kept.insert(month);
-        if !recent && !monthly {
-            delete.push(backup);
-        }
+        kept[index] = if rank < KEEP_RECENT {
+            Kept::Recent
+        } else if monthly {
+            Kept::Monthly
+        } else {
+            Kept::Not
+        };
     }
-    delete
+    kept
 }
 
 /// Months counted from year 0, so a January follows a December.
