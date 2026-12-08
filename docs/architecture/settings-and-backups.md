@@ -533,12 +533,14 @@ of "Decision record: a restore switches AI access off" had read back as done.
 SLI-162 (`DESIGN.md` → "Settings: a dialog", "Backups and restore", "Dialog").
 
 1. **Settings is a dialog, not a view.** `SettingsView` renders itself as a
-   `ui::dialog::Dialog` over the open view. `View::Settings` stays only as a route: the
-   title bar's button, ⌘, and the dev driver's `show settings` open the dialog through
-   it, and the shell's open view is never `Settings`, so the saved window state never
-   holds it: Settings doesn't reopen on relaunch, by intent. Removing
-   the variant would have touched the window state, the dev driver's commands and the
-   snapshots for no behaviour; a later change can drop it.
+   `ui::dialog::Dialog` over the open view. As built by SLI-162, `View::Settings` stayed
+   as a route that the title bar's button, ⌘, and the dev driver opened the dialog
+   through. #80 (SLI-160) then removed the variant and the title bar's button: there is
+   no Settings view. The sidebar foot's Settings item, ⌘,, the status bar's AI item and
+   the sidebar's "AI access is off" row open the dialog (the last two on AI clients),
+   and so does the dev driver's `show settings`. The window state never holds Settings,
+   so it doesn't reopen on relaunch, by intent; a window saved under the old key
+   `settings` opens on Home.
 2. **The shell's dialog slot is a base and at most one stacked dialog**
    (`shell::Dialogs { base, stacked: Option<_> }`), so a stacked dialog without a base
    can't be represented; `stack_dialog` with nothing open does nothing. Escape and

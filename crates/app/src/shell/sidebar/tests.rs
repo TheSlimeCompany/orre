@@ -115,15 +115,24 @@ fn focus(item: Item, shell: &Entity<ShellView>, cx: &mut VisualTestContext) {
     redraw(cx);
 }
 
-/// Whether focus is in the dialog: on something, but not on a sidebar item
-/// or the shell itself.
+/// Whether focus is in the dialog: on Settings' list, where opening it on
+/// Clients, Access log or Backups puts it (every caller opens it on
+/// Clients; MonthStart would put it on the tabs instead), so not on a
+/// sidebar item or the shell.
 fn focus_in_the_dialog(shell: &Entity<ShellView>, cx: &mut VisualTestContext) -> bool {
     cx.update(|window, cx| {
         let shell = shell.read(cx);
+        shell.sidebar.focused(window).is_none() && shell.settings().read(cx).list_is_focused(window)
+    })
+}
+
+/// Whether focus is on MCP's footer kill switch, where the AI row and the
+/// status bar's AI item open Settings, so not on a sidebar item or the shell.
+fn focus_on_the_kill_switch(shell: &Entity<ShellView>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| {
+        let shell = shell.read(cx);
         shell.sidebar.focused(window).is_none()
-            && window
-                .focused(cx)
-                .is_some_and(|focused| focused != shell.focus)
+            && shell.settings().read(cx).kill_switch_is_focused(window)
     })
 }
 
@@ -298,6 +307,10 @@ fn enter_opens_the_focused_place(cx: &mut TestAppContext) {
     press("down down enter", cx);
     assert!(settings_open(&shell, cx));
     assert_eq!(view(&shell, cx), View::Accounts, "the view stays under it");
+    assert_eq!(
+        on_clients(&shell, cx),
+        (true, View::Accounts, Section::Clients)
+    );
     assert!(focus_in_the_dialog(&shell, cx));
     press("escape", cx);
     assert!(!settings_open(&shell, cx));
@@ -321,6 +334,10 @@ fn the_settings_row_opens_the_dialog_over_the_view(cx: &mut TestAppContext) {
     redraw(cx);
     assert!(settings_open(&shell, cx));
     assert_eq!(view(&shell, cx), View::Ledger, "the view stays under it");
+    assert_eq!(
+        on_clients(&shell, cx),
+        (true, View::Ledger, Section::Clients)
+    );
     assert!(focus_in_the_dialog(&shell, cx), "not on {SETTINGS_ID}");
     cx.update(|window, cx| window.click("settings-done", cx));
     redraw(cx);
@@ -349,7 +366,7 @@ fn enter_on_a_focused_nav_item_and_the_ai_row_activates_them_once(cx: &mut TestA
         on_clients(&shell, cx),
         (true, View::Ledger, Section::Clients)
     );
-    assert!(focus_in_the_dialog(&shell, cx));
+    assert!(focus_on_the_kill_switch(&shell, cx));
     let shown = cx.update(|window, cx| shell.read(cx).describe(window, cx));
     assert_eq!(shown.view, "Settings");
     assert_eq!(shown.dialog, None, "Settings alone, nothing over it");
@@ -440,12 +457,61 @@ fn switch_row(rows: &[(String, Vec<u8>)]) -> Option<Vec<u8>> {
         .map(|(_, value)| value.clone())
 }
 
-/// The rows but `app.window`, the one that may change: the shell saves the
-/// window's view and size [`SAVE_DELAY`] after any navigation.
-fn without_window(rows: &[(String, Vec<u8>)]) -> Vec<(String, Vec<u8>)> {
+/// The `app.window` row (the window's view and size), as stored.
+fn window_row(rows: &[(String, Vec<u8>)]) -> Option<Vec<u8>> {
     rows.iter()
-        .filter(|(key, _)| key != setting::WINDOW_STATE)
-        .cloned()
+        .find(|(key, _)| key == setting::WINDOW_STATE)
+        .map(|(_, value)| value.clone())
+}
+
+/// Every row of `table`, every column sqlite lists for it (`PRAGMA
+/// table_info`), in primary-key order: text as its bytes, anything else as
+/// stored.
+fn table_rows(path: &std::path::Path, table: &str) -> Vec<Vec<rusqlite::types::Value>> {
+    let connection = rusqlite::Connection::open(path).unwrap();
+    let mut columns: Vec<(i64, String)> = connection
+        .prepare(&format!("PRAGMA table_info(\"{table}\")"))
+        .unwrap()
+        .query_map([], |row| Ok((row.get("pk")?, row.get("name")?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert!(!columns.is_empty(), "{table} exists");
+    let select = columns
+        .iter()
+        .map(|(_, name)| {
+            let column = format!("\"{name}\"");
+            format!(
+                "CASE WHEN typeof({column}) = 'text' THEN CAST({column} AS BLOB) ELSE {column} END"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    columns.retain(|(pk, _)| *pk > 0);
+    columns.sort();
+    let order = if columns.is_empty() {
+        "rowid".to_owned()
+    } else {
+        columns
+            .iter()
+            .map(|(_, name)| format!("\"{name}\""))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut statement = connection
+        .prepare(&format!(
+            "SELECT {select} FROM \"{table}\" ORDER BY {order}"
+        ))
+        .unwrap();
+    let width = statement.column_count();
+    statement
+        .query_map([], |row| {
+            (0..width)
+                .map(|i| row.get::<_, rusqlite::types::Value>(i))
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .unwrap()
+        .map(Result::unwrap)
         .collect()
 }
 
@@ -471,6 +537,29 @@ fn switched_off() -> (TempDir, std::path::PathBuf) {
     (dir, path)
 }
 
+/// Lets a window-state save that's due land: [`SAVE_DELAY`] passes.
+fn settle(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(SAVE_DELAY);
+    cx.run_until_parked();
+}
+
+/// Saves a known window state into the database at `path`, as a window
+/// closed earlier would have, and returns its row as stored. The test
+/// window doesn't restore it (`open_database` opens with the default
+/// options) and only saves when its own state changes, on release or on
+/// quit, so the row must stay exactly this.
+fn seed_window(path: &std::path::Path) -> Vec<u8> {
+    WindowStore::new(path.to_owned()).save(&setting::WindowState {
+        mode: setting::WindowMode::Windowed,
+        x: 37,
+        y: 41,
+        width: 1234,
+        height: 876,
+        view: Some(View::Home.key().to_owned()),
+    });
+    window_row(&setting_rows(path)).expect("the window state is stored")
+}
+
 /// Whether Settings is open, the view under it, and Settings' section.
 fn on_clients(shell: &Entity<ShellView>, cx: &mut VisualTestContext) -> (bool, View, Section) {
     cx.update(|_, cx| {
@@ -485,63 +574,76 @@ fn on_clients(shell: &Entity<ShellView>, cx: &mut VisualTestContext) -> (bool, V
 
 /// Opening Settings writes: it reloads the clients, which flushes refused
 /// calls into the access log. The view under it doesn't change, so the
-/// window state never names Settings. Nothing changes the switch, and
-/// nothing else is written.
+/// window state isn't saved again, and closing it with Done doesn't save it
+/// either. Nothing changes the switch, and nothing else is written.
 #[gpui_kit::test]
 fn clicking_or_entering_it_opens_settings_on_mcp_and_never_changes_the_switch(
     cx: &mut TestAppContext,
 ) {
     let (_dir, path) = switched_off();
-    let before = setting_rows(&path);
-    assert!(switch_row(&before).is_some(), "the switch is stored");
-    let calls = logged_calls(&path);
+    assert!(
+        switch_row(&setting_rows(&path)).is_some(),
+        "the switch is stored"
+    );
+    let seeded = seed_window(&path);
     let (shell, mut cx) = open_database(cx, path.clone());
     let cx = &mut cx;
-    let unchanged = |cx: &mut VisualTestContext| {
-        cx.executor().advance_clock(SAVE_DELAY);
-        cx.run_until_parked();
+    assert!(shows(AI_OFF_ID, cx), "read from the database");
+    // The baseline is the database right before the first click: the
+    // window has opened and settled, and any save its opening scheduled
+    // has had SAVE_DELAY to land. Every `setting` row (`app.window`
+    // included), the access log and the clients must stay as they are,
+    // byte for byte, after each step below. The window state is the one
+    // seeded before the window opened, so the checks compare a real row.
+    settle(cx);
+    let settings = setting_rows(&path);
+    assert_eq!(
+        window_row(&settings),
+        Some(seeded),
+        "opening the window didn't rewrite the seeded window state"
+    );
+    let log = table_rows(&path, "mcp_access_log");
+    let clients = table_rows(&path, "mcp_client");
+    let unchanged = |step: &str, cx: &mut VisualTestContext| {
+        settle(cx);
         assert!(
             !setting::mcp_enabled(&Database::open(&path).unwrap().reader().unwrap()).unwrap(),
-            "the kill switch is still off"
+            "{step}: the kill switch is still off"
         );
         let after = setting_rows(&path);
         assert_eq!(
             switch_row(&after),
-            switch_row(&before),
-            "the switch's row, byte for byte"
+            switch_row(&settings),
+            "{step}: the switch's row, byte for byte"
         );
         assert_eq!(
-            without_window(&after),
-            without_window(&before),
-            "no other setting changed"
+            window_row(&after),
+            window_row(&settings),
+            "{step}: the window state, byte for byte"
+        );
+        assert_eq!(after, settings, "{step}: no setting changed");
+        assert_eq!(
+            table_rows(&path, "mcp_access_log"),
+            log,
+            "{step}: no call was pending, so none is logged"
         );
         assert_eq!(
-            logged_calls(&path),
-            calls,
-            "no call was pending, so none is logged"
+            table_rows(&path, "mcp_client"),
+            clients,
+            "{step}: no client changed"
         );
     };
-    assert!(shows(AI_OFF_ID, cx), "read from the database");
 
     cx.update(|window, cx| window.click(AI_OFF_ID, cx));
     cx.run_until_parked();
     assert_eq!(on_clients(&shell, cx), (true, View::Home, Section::Clients));
-    unchanged(cx);
-    let window_states: Vec<_> = setting_rows(&path)
-        .into_iter()
-        .filter(|(key, _)| key == setting::WINDOW_STATE)
-        .collect();
-    assert!(
-        window_states
-            .iter()
-            .all(|(_, value)| !String::from_utf8_lossy(value).contains("settings")),
-        "a window never saves Settings as its view"
-    );
+    unchanged("click", cx);
 
     // Closed with Done, Settings left on another section; then ↵ on the row.
     cx.update(|window, cx| window.click("settings-done", cx));
     redraw(cx);
     assert!(!settings_open(&shell, cx));
+    unchanged("Done", cx);
     cx.update(|_, cx| {
         shell.update(cx, |shell, cx| {
             shell
@@ -554,7 +656,7 @@ fn clicking_or_entering_it_opens_settings_on_mcp_and_never_changes_the_switch(
     assert_eq!(focused(&shell, cx), Some(Item::AiAccessOff));
     press("enter", cx);
     assert_eq!(on_clients(&shell, cx), (true, View::Home, Section::Clients));
-    unchanged(cx);
+    unchanged("↵", cx);
     // Asked again while Settings is open (the scrim covers the row, so
     // through the shell): back on Clients, still off.
     cx.update(|window, cx| {
@@ -567,18 +669,35 @@ fn clicking_or_entering_it_opens_settings_on_mcp_and_never_changes_the_switch(
     });
     redraw(cx);
     assert_eq!(on_clients(&shell, cx), (true, View::Home, Section::Clients));
-    unchanged(cx);
+    unchanged("asked again", cx);
+    press("escape", cx);
+    assert!(!settings_open(&shell, cx));
+    unchanged("esc", cx);
 }
 
 /// A call refused while the database couldn't be opened waits in the
-/// pending file; opening Settings from the row moves exactly it into the
-/// access log, and the switch stays off.
-#[gpui_kit::test]
-fn opening_settings_from_it_logs_a_pending_call_and_leaves_the_switch_off(cx: &mut TestAppContext) {
+/// pending file; opening Settings from the row (`activate`) moves exactly
+/// it into the access log, no earlier row of the log changes, and the
+/// switch, the other settings and the clients stay as they were.
+fn opening_settings_logs_the_pending_call(
+    cx: &mut TestAppContext,
+    activate: impl FnOnce(&Entity<ShellView>, &mut VisualTestContext),
+) {
     let (_dir, path) = switched_off();
+    let seeded = seed_window(&path);
     let (shell, mut cx) = open_database(cx, path.clone());
     let cx = &mut cx;
-    let switch = switch_row(&setting_rows(&path));
+    // The baseline: the database once the window has opened and settled,
+    // with the window state seeded before it opened.
+    settle(cx);
+    let settings = setting_rows(&path);
+    assert_eq!(
+        window_row(&settings),
+        Some(seeded),
+        "opening the window didn't rewrite the seeded window state"
+    );
+    let log = table_rows(&path, "mcp_access_log");
+    let clients = table_rows(&path, "mcp_client");
     assert!(logged_calls(&path).is_empty(), "nothing logged yet");
     access_log::pending::record(
         &path,
@@ -596,9 +715,8 @@ fn opening_settings_from_it_logs_a_pending_call_and_leaves_the_switch_off(cx: &m
     )
     .unwrap();
 
-    cx.update(|window, cx| window.click(AI_OFF_ID, cx));
-    cx.executor().advance_clock(SAVE_DELAY);
-    cx.run_until_parked();
+    activate(&shell, cx);
+    settle(cx);
     assert_eq!(on_clients(&shell, cx), (true, View::Home, Section::Clients));
     assert_eq!(
         logged_calls(&path),
@@ -609,12 +727,38 @@ fn opening_settings_from_it_logs_a_pending_call_and_leaves_the_switch_off(cx: &m
         )],
         "the flush logged exactly the pending call"
     );
+    let logged = table_rows(&path, "mcp_access_log");
+    assert_eq!(logged.len(), log.len() + 1, "one call more");
+    assert_eq!(logged[..log.len()], log[..], "no earlier call changed");
     assert!(!setting::mcp_enabled(&Database::open(&path).unwrap().reader().unwrap()).unwrap());
+    let after = setting_rows(&path);
     assert_eq!(
-        switch_row(&setting_rows(&path)),
-        switch,
+        switch_row(&after),
+        switch_row(&settings),
         "nothing wrote the switch"
     );
+    assert_eq!(after, settings, "no setting changed");
+    assert_eq!(
+        table_rows(&path, "mcp_client"),
+        clients,
+        "no client changed"
+    );
+}
+
+#[gpui_kit::test]
+fn opening_settings_from_it_logs_a_pending_call_and_leaves_the_switch_off(cx: &mut TestAppContext) {
+    opening_settings_logs_the_pending_call(cx, |_, cx| {
+        cx.update(|window, cx| window.click(AI_OFF_ID, cx));
+    });
+}
+
+#[gpui_kit::test]
+fn entering_it_logs_a_pending_call_and_leaves_the_switch_off(cx: &mut TestAppContext) {
+    opening_settings_logs_the_pending_call(cx, |shell, cx| {
+        focus(Item::AiAccessOff, shell, cx);
+        assert_eq!(focused(shell, cx), Some(Item::AiAccessOff));
+        press("enter", cx);
+    });
 }
 
 /// `key` down on the focused element, `is_held` as the platform says.
@@ -667,7 +811,7 @@ fn a_held_enter_on_the_row_never_turns_ai_access_on(cx: &mut TestAppContext) {
     key_down("enter", false, cx);
     redraw(cx);
     assert_eq!(on_clients(&shell, cx), (true, View::Home, Section::Clients));
-    assert!(focus_in_the_dialog(&shell, cx));
+    assert!(focus_on_the_kill_switch(&shell, cx));
     for is_held in [true, true, false, false] {
         key_down("enter", is_held, cx);
         redraw(cx);
