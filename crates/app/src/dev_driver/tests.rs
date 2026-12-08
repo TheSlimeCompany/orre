@@ -207,6 +207,8 @@ fn describe_says_what_the_window_shows(cx: &mut TestAppContext) {
 fn show_and_press_open_views(cx: &mut TestAppContext) {
     let scratch = Scratch::empty();
     let (shell, cx) = open(cx, &scratch, View::Settings);
+    // Settings is a dialog: its scrim takes the clicks until it closes.
+    ok("run Done", &shell, cx);
     ok("show rules", &shell, cx);
     assert_eq!(shown(&shell, cx).view, "Rules");
     assert!(matches!(shown(&shell, cx).screen, Screen::Rules(_)));
@@ -225,14 +227,18 @@ fn show_and_press_open_views(cx: &mut TestAppContext) {
 fn run_clicks_a_button_by_its_label(cx: &mut TestAppContext) {
     let scratch = Scratch::empty();
     let (shell, cx) = open(cx, &scratch, View::Settings);
-    ok("run Export…", &shell, cx);
+    ok("run Export", &shell, cx);
     match shown(&shell, cx).dialog {
         Some(DialogShown::Described(dialog)) => assert_eq!(dialog.title, "Export transactions"),
         dialog => panic!("not the export dialog: {dialog:?}"),
     }
-    // Inside the dialog only: Settings' own "Export…" sits behind it.
+    // Inside the dialog only: the window's own Cancels sit behind it.
     ok("run Cancel", &shell, cx);
     assert_eq!(shown(&shell, cx).dialog, None);
+    assert!(
+        matches!(shown(&shell, cx).screen, Screen::Settings(_)),
+        "Settings is back"
+    );
 }
 
 #[gpui_kit::test]
@@ -273,7 +279,7 @@ fn what_cant_be_done_is_an_error(cx: &mut TestAppContext) {
     let (shell, cx) = open(cx, &scratch, View::Settings);
     let error = send("run Approve", &shell, cx).unwrap_err();
     assert!(error.starts_with("nothing labelled `Approve`"), "{error}");
-    assert!(error.contains("Export…"), "lists what there is: {error}");
+    assert!(error.contains("Export"), "lists what there is: {error}");
     let error = send("click no-such-element", &shell, cx).unwrap_err();
     assert_eq!(error, "no visible element `no-such-element`");
     let error = send("press down a-b", &shell, cx).unwrap_err();

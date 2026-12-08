@@ -214,8 +214,10 @@ per call through its own store and changes data only through core.
 - `shell.rs` (M3.1): the sidebar (`shell::sidebar`: the wordmark, the places
   `View::PLACES` Home, Ledger and Accounts on ⌘1–⌘3, the foot's "Import a file" and
   Settings ⌘,, the "AI access is off" row and the storage line; ↑ ↓ ↵), the title bar
-  (drag area and window controls), the view's left panel (the accounts panel on Home;
-  Accounts draws it as its canvas), the status bar, and
+  (drag area and window controls), the dialog slot (a base dialog and at most one
+  stacked over it; Settings opens as the base dialog over the open view), the view's
+  left panel (the accounts panel on Home; Accounts draws it as its canvas), the status
+  bar, and
   the window state (bounds, mode, open view) restored on launch
   (`shell::window_state`). Actions such as `shell::ImportStatement` (⌘I) and
   `shell::NewTransaction` (⌘N).
@@ -374,10 +376,11 @@ per call through its own store and changes data only through core.
 
 ### Settings (M3.15, M3.16)
 
-- `settings/`: `SettingsView` (every change through `store::SettingsStore`), the panel,
+- `settings/`: `SettingsView` (every change through `store::SettingsStore`), drawn as a
+  dialog with `tabs` (SLI-162), the footer's lane and its one optional element,
   `clients` (kill switch, clients, requests, the client inspector), `log` (the access log
-  and call inspector; never the result hash), `backups` (list, Back up now, the backup
-  inspector, the total, Delete backup…), the `enable`, `remove`, `restore` (checks shown
+  and call inspector; never the result hash), `backups` (Recent and One a month, Back up
+  now, a backup opened in its row, the total, Delete backup…), the `enable`, `remove`, `restore` (checks shown
   one by one, then `backup::restore` on a background thread; `restore::refusal`: the
   checklist rows, each refusal's body and Details, "Choose another file…", SLI-71), `delete` (R.12) and
   `export` dialogs, `month_start` (M4.11: the start day and weekend choice, the preview

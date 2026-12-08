@@ -384,7 +384,7 @@ pub fn parse_file_name(name: &str) -> Option<(Reason, DateTime<Utc>)> {
 /// the files rotation couldn't delete are logged and tried again next time.
 pub fn create(db: &Database, reason: Reason) -> Result<Backup, Error> {
     let backup = snapshot(db.conn(), db.path(), reason)?;
-    rotate_after(db.path(), reason);
+    rotate_after(db.path(), reason, &backup.path);
     Ok(backup)
 }
 
@@ -406,7 +406,7 @@ pub fn create_from_path(db_path: &Path, reason: Reason) -> Result<Backup, Error>
     conn.pragma_update(None, "trusted_schema", false)?;
     let backup = snapshot(&conn, db_path, reason)?;
     drop(conn);
-    rotate_after(db_path, reason);
+    rotate_after(db_path, reason, &backup.path);
     Ok(backup)
 }
 
@@ -420,15 +420,18 @@ pub(crate) fn create_with_connection(
     reason: Reason,
 ) -> Result<Backup, Error> {
     let backup = snapshot(conn, db_path, reason)?;
-    rotate_after(db_path, reason);
+    rotate_after(db_path, reason, &backup.path);
     Ok(backup)
 }
 
-fn rotate_after(db_path: &Path, reason: Reason) {
+/// Rotates after an automatic backup, never deleting `new_backup`, the one
+/// just taken: with ten or more automatic backups dated after now (a clock
+/// set back, or planted files) it would rank past the recent ones.
+fn rotate_after(db_path: &Path, reason: Reason, new_backup: &Path) {
     if !reason.is_automatic() {
         return;
     }
-    if let Err(err) = rotate(db_path, now()) {
+    if let Err(err) = rotate_keeping(db_path, now(), Some(new_backup)) {
         tracing::warn!(error = %err, "couldn't rotate old backups");
     }
 }
@@ -497,34 +500,67 @@ fn newest_first(a: &Backup, b: &Backup) -> std::cmp::Ordering {
     (b.taken_at, &b.path).cmp(&(a.taken_at, &a.path))
 }
 
-/// Which of `backups` rotation deletes at `now`: the automatic backups that
-/// are neither among the [`KEEP_RECENT`] most recent automatic ones nor the
-/// newest automatic backup of one of the [`KEEP_MONTHS`] calendar months
-/// (UTC) before `now`'s (so at `2026-11-19`, November 2025 to October 2026;
-/// November 2026's own backups only count among the recent ones). Manual
-/// backups are never selected. Equal times are ordered by path, so the
-/// choice doesn't depend on the order of `backups`.
+/// Which of `backups` rotation deletes at `now`: the automatic backups
+/// [`kept`] finds [`Kept::Not`], newest first. Manual backups are never
+/// selected. Equal times are ordered by path, so the choice doesn't depend
+/// on the order of `backups`.
 pub fn to_delete(backups: &[Backup], now: DateTime<Utc>) -> Vec<&Backup> {
-    let mut automatic: Vec<&Backup> = backups
+    let mut delete: Vec<&Backup> = backups
         .iter()
-        .filter(|backup| backup.reason.is_automatic())
+        .zip(kept(backups, now))
+        .filter(|(_, kept)| *kept == Kept::Not)
+        .map(|(backup, _)| backup)
         .collect();
-    automatic.sort_by(|a, b| newest_first(a, b));
+    delete.sort_by(|a, b| newest_first(a, b));
+    delete
+}
+
+/// Why rotation keeps a backup at a given time, or that it doesn't: the
+/// one rule behind [`to_delete`] and Settings' groups (`DESIGN.md` →
+/// "Backups and restore": Recent, then One a month).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kept {
+    /// One the user took, or among the [`KEEP_RECENT`] most recent
+    /// automatic ones.
+    Recent,
+    /// Past the recent ones, the newest automatic backup of one of the
+    /// [`KEEP_MONTHS`] calendar months before now's.
+    Monthly,
+    /// Neither: rotation deletes it the next time it runs.
+    Not,
+}
+
+/// For each of `backups`, in their order, why rotation keeps it at `now`
+/// ([`Kept`]): manual backups always; of the automatic ones, the
+/// [`KEEP_RECENT`] most recent, and past them the newest of each of the
+/// [`KEEP_MONTHS`] calendar months (UTC) before `now`'s (so at
+/// `2026-11-19`, November 2025 to October 2026; November 2026's own
+/// backups only count among the recent ones). A month whose newest backup
+/// is a recent one has no monthly backup besides it. Equal times are
+/// ordered by path.
+pub fn kept(backups: &[Backup], now: DateTime<Utc>) -> Vec<Kept> {
+    let mut automatic: Vec<usize> = (0..backups.len())
+        .filter(|&index| backups[index].reason.is_automatic())
+        .collect();
+    automatic.sort_by(|&a, &b| newest_first(&backups[a], &backups[b]));
 
     let this_month = month_number(now);
     let mut months_kept = HashSet::new();
-    let mut delete = Vec::new();
-    for (index, backup) in automatic.into_iter().enumerate() {
-        let month = month_number(backup.taken_at);
-        let recent = index < KEEP_RECENT;
+    let mut kept = vec![Kept::Recent; backups.len()];
+    for (rank, index) in automatic.into_iter().enumerate() {
+        let month = month_number(backups[index].taken_at);
         // Newest first, so the first one seen in a month is its newest.
         let monthly =
             (this_month - KEEP_MONTHS..this_month).contains(&month) && months_kept.insert(month);
-        if !recent && !monthly {
-            delete.push(backup);
-        }
+        kept[index] = if rank < KEEP_RECENT {
+            Kept::Recent
+        } else if monthly {
+            Kept::Monthly
+        } else {
+            Kept::Not
+        };
     }
-    delete
+    kept
 }
 
 /// Months counted from year 0, so a January follows a December.
@@ -538,10 +574,22 @@ fn month_number(at: DateTime<Utc>) -> i32 {
 /// skipped; if others can't be deleted, the rest still are and the first
 /// error is returned.
 pub fn rotate(db_path: &Path, now: DateTime<Utc>) -> Result<Vec<PathBuf>, Error> {
+    rotate_keeping(db_path, now, None)
+}
+
+/// [`rotate`], leaving `keep` in place even when [`to_delete`] selects it.
+fn rotate_keeping(
+    db_path: &Path,
+    now: DateTime<Utc>,
+    keep: Option<&Path>,
+) -> Result<Vec<PathBuf>, Error> {
     let backups = list(db_path)?;
     let mut deleted = Vec::new();
     let mut first_error = None;
     for backup in to_delete(&backups, now) {
+        if Some(backup.path.as_path()) == keep {
+            continue;
+        }
         match fs::remove_file(&backup.path) {
             Ok(()) => deleted.push(backup.path.clone()),
             Err(err) if err.kind() == io::ErrorKind::NotFound => {}

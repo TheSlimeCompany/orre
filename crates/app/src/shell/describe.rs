@@ -96,7 +96,11 @@ impl ShellView {
     /// What the window shows now (module docs). `window` must be this
     /// shell's, with a frame drawn since the last change.
     pub fn describe(&self, window: &Window, cx: &App) -> ShellDescription {
+        // Settings is a dialog over the open view, but it's what the window
+        // is about while it's open: its page is the screen.
+        let settings = self.settings_open();
         let screen = match self.view {
+            _ if settings => Screen::Settings(Box::new(self.settings.read(cx).describe())),
             View::Home => Screen::Home(Box::new(self.overview.read(cx).describe(cx))),
             View::Accounts => Screen::Accounts(Box::new(self.accounts.read(cx).describe(None, cx))),
             View::Ledger => {
@@ -133,11 +137,18 @@ impl ShellView {
                 Screen::Inbox(Box::new(self.inbox.read(cx).describe(self.checks.read(cx))))
             }
             View::Rules => Screen::Rules(Box::new(self.rules.read(cx).describe())),
+            // Never the open view: Settings opens as a dialog over it, and
+            // the guard above describes it. The match still needs the arm
+            // while the variant exists.
             View::Settings => Screen::Settings(Box::new(self.settings.read(cx).describe())),
         };
         let sidebar = self.sidebar_shown(cx);
         ShellDescription {
-            view: self.view.label(),
+            view: if settings {
+                View::Settings.label()
+            } else {
+                self.view.label()
+            },
             screen,
             sidebar: SidebarDescription {
                 places: sidebar.places,
@@ -158,25 +169,30 @@ impl ShellView {
         }
     }
 
-    /// The open dialog's entity: the shell's, or the Rules view's own
-    /// (deleting a category). The driver clicks inside it only.
+    /// The open dialog's entity: the shell's on top (Settings, or one
+    /// stacked over it), or the Rules view's own (deleting a category). The
+    /// driver clicks inside it only.
     pub fn open_dialog_id(&self, cx: &App) -> Option<EntityId> {
-        self.dialog
-            .as_ref()
-            .map(|(dialog, _)| dialog.entity_id())
-            .or_else(|| {
-                (self.view == View::Rules)
-                    .then(|| self.rules_view.read(cx).delete_category_dialog())
-                    .flatten()
-                    .map(|dialog| dialog.entity_id())
-            })
+        self.dialog().map(|dialog| dialog.entity_id()).or_else(|| {
+            (self.view == View::Rules)
+                .then(|| self.rules_view.read(cx).delete_category_dialog())
+                .flatten()
+                .map(|dialog| dialog.entity_id())
+        })
+    }
+
+    /// Whether Settings is the dialog on top: open, with nothing stacked.
+    fn settings_on_top(&self) -> bool {
+        self.dialog()
+            .is_some_and(|dialog| dialog.entity_id() == self.settings().entity_id())
     }
 
     fn describe_dialog(&self, window: &Window, cx: &App) -> Option<DialogShown> {
         if let Some(rules) = crate::rules::describe::dialog(self, cx) {
             return Some(DialogShown::Rules(rules));
         }
-        let (dialog, _) = self.dialog.as_ref()?;
+        // Settings on top is the screen, not a dialog over it.
+        let dialog = self.dialog().filter(|_| !self.settings_on_top())?;
         Some(
             described(dialog, cx)
                 .map(DialogShown::Described)

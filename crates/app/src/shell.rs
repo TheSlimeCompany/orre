@@ -98,7 +98,7 @@ use crate::settings::delete::DeleteBackupDialog;
 use crate::settings::enable::EnableDialog;
 use crate::settings::export::ExportDialog;
 use crate::settings::remove::RemoveDialog;
-use crate::settings::restore::RestoreDialog;
+use crate::settings::restore::{RestoreDialog, Stage};
 use crate::settings::store::SettingsStore;
 use crate::settings::{self, Section, SettingsEvent, SettingsView};
 use crate::theme::tokens::{color, size as token_size, typography};
@@ -164,8 +164,9 @@ pub enum View {
     Inbox,
     /// Not a place: the Ledger's rule prompts and the categories open it.
     Rules,
-    /// Not a place: the sidebar foot's Settings item opens it, and while
-    /// it's open no place is current (`DESIGN.md` → "Settings").
+    /// Not a tab, and never the open view: the route the title bar's
+    /// Settings button, ⌘, and a saved window take to the Settings dialog,
+    /// which opens over the open view (`DESIGN.md` → "Settings: a dialog").
     Settings,
 }
 
@@ -299,6 +300,7 @@ pub fn init(cx: &mut App) {
         .collect();
     cx.bind_keys(bindings);
     sidebar::init(cx);
+    crate::ui::button::init(cx);
     transactions::init(cx);
     accounts::init(cx);
     inbox::init(cx);
@@ -404,12 +406,37 @@ struct Persistence {
     _subscriptions: Vec<Subscription>,
 }
 
+/// What the shell does when a dialog closes, by its own Cancel or by
+/// [`ShellView::close_dialog`].
+type OnClosed = fn(&mut ShellView, &mut Window, &mut Context<ShellView>);
+
+/// A dialog open over the window, what its closing does, and its
+/// subscription to its closing.
+struct OpenDialog {
+    view: AnyView,
+    on_closed: OnClosed,
+    _closed: Subscription,
+}
+
+/// The dialogs open over the window: a base one, and at most one stacked
+/// over it on a second scrim (the Delete backup confirm over Settings). A
+/// stacked dialog can't be there without a base.
+struct Dialogs {
+    base: OpenDialog,
+    stacked: Option<OpenDialog>,
+}
+
+impl Dialogs {
+    /// The one on top, which takes the clicks and the keys.
+    fn top(&self) -> &OpenDialog {
+        self.stacked.as_ref().unwrap_or(&self.base)
+    }
+}
+
 /// The window's root view: the shell around the open view.
 pub struct ShellView {
+    /// The open view; never [`View::Settings`], which opens the dialog.
     view: View,
-    /// The view to go back to when the Settings button is clicked again: the
-    /// one open before Settings.
-    before_settings: View,
     transactions: Entity<TransactionsView>,
     /// The Overview (M4.1): the month's figures, the chart, categories and
     /// recurring payments, filtered by the accounts panel's selection.
@@ -430,8 +457,8 @@ pub struct ShellView {
     rules_view: Entity<RulesView>,
     rules_subscriptions: Vec<Subscription>,
     settings: Entity<SettingsView>,
-    /// The dialog open over the window, and its subscription.
-    dialog: Option<(AnyView, Subscription)>,
+    /// The dialogs open over the window.
+    dialog: Option<Dialogs>,
     /// What the status bar counts, as Transactions last said.
     counts: Counts,
     /// What the accounts panel's CATEGORIES shows, as Transactions last
@@ -635,6 +662,9 @@ impl ShellView {
             imports,
             overview,
         } = parts;
+        // Settings opens over the default view.
+        let open_settings = view == View::Settings;
+        let view = if open_settings { View::default() } else { view };
         let focus = cx.focus_handle();
         // Focused from the start, so the shortcuts work before any click.
         focus.focus(window, cx);
@@ -723,7 +753,6 @@ impl ShellView {
         let overview = cx.new(|_| overview);
         let mut shell = Self {
             view,
-            before_settings: View::default(),
             transactions,
             overview: overview.clone(),
             overview_subscriptions: Vec::new(),
@@ -753,6 +782,9 @@ impl ShellView {
             _subscriptions: subscriptions,
         };
         shell.install_overview(overview, window, cx);
+        if open_settings {
+            shell.open_settings(None, window, cx);
+        }
         shell
     }
 
@@ -907,11 +939,49 @@ impl ShellView {
         dialog
     }
 
-    /// Closes the open dialog, as its own Cancel would.
+    /// Closes the dialog on top, as its own Cancel would: one stacked over
+    /// another goes back to it, one that took Settings' place gives
+    /// Settings back, and any other leaves the window. A restore that is
+    /// running isn't closed, as its Cancel refuses too: dropping it would
+    /// drop its task, and the reload and watching that wait on its end.
     pub fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(top) = self.dialog.as_ref().map(Dialogs::top) else {
+            return;
+        };
+        let on_closed = top.on_closed;
+        let restoring = top
+            .view
+            .clone()
+            .downcast::<RestoreDialog>()
+            .is_ok_and(|restore| restore.read(cx).stage() == &Stage::Restoring);
+        if !restoring {
+            on_closed(self, window, cx);
+        }
+    }
+
+    /// Takes every dialog off the window and puts focus back on the shell.
+    fn clear_dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dialog = None;
         self.import_dialog = None;
         self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// A dialog that took Settings' place has closed: Settings comes back.
+    fn give_settings_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dialog = None;
+        self.open_settings(None, window, cx);
+    }
+
+    /// The stacked dialog has closed: focus goes back to the one under it.
+    fn unstack_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(dialogs) = self.dialog.as_mut() {
+            dialogs.stacked = None;
+        }
+        if self.settings_open() {
+            self.settings
+                .update(cx, |settings, cx| settings.opened(window, cx));
+        }
         cx.notify();
     }
 
@@ -1218,9 +1288,16 @@ impl ShellView {
         &self.settings
     }
 
-    /// The dialog open over the window, if any.
+    /// The dialog on top, if any: the stacked one over the base.
     pub fn dialog(&self) -> Option<&AnyView> {
-        self.dialog.as_ref().map(|(view, _)| view)
+        self.dialog.as_ref().map(|dialogs| &dialogs.top().view)
+    }
+
+    /// Whether Settings is open: the base dialog.
+    pub fn settings_open(&self) -> bool {
+        self.dialog
+            .as_ref()
+            .is_some_and(|dialogs| dialogs.base.view.entity_id() == self.settings.entity_id())
     }
 
     fn on_accounts_event(
@@ -1353,25 +1430,28 @@ impl ShellView {
     ) {
         let settings = self.settings.clone();
         match event {
+            // A dialog opened from Settings takes its place in the scrim and
+            // gives it back when it closes; the Delete confirm stacks over
+            // it (`DESIGN.md` → "Dialog").
             SettingsEvent::EnableRequested(name) => {
                 let dialog = cx.new(|cx| EnableDialog::new(settings, name, window, cx));
-                self.open_dialog(dialog, window, cx);
+                self.replace_settings(dialog, window, cx);
             }
             SettingsEvent::RemoveRequested(name) => {
                 let dialog = cx.new(|cx| RemoveDialog::new(settings, name, window, cx));
-                self.open_dialog(dialog, window, cx);
+                self.replace_settings(dialog, window, cx);
             }
             SettingsEvent::RestoreRequested(target) => {
                 let dialog = cx.new(|cx| RestoreDialog::new(settings, target, window, cx));
-                self.open_dialog(dialog, window, cx);
+                self.replace_settings(dialog, window, cx);
             }
             SettingsEvent::DeleteRequested(target) => {
                 let dialog = cx.new(|cx| DeleteBackupDialog::new(settings, target, window, cx));
-                self.open_dialog(dialog, window, cx);
+                self.stack_dialog(dialog, window, cx);
             }
             SettingsEvent::ExportRequested => {
                 let dialog = cx.new(|cx| ExportDialog::new(settings, window, cx));
-                self.open_dialog(dialog, window, cx);
+                self.replace_settings(dialog, window, cx);
             }
             // No checks while the app's own restore runs ([`live`]).
             SettingsEvent::RestoreStarted => self.pause_watching(),
@@ -1385,26 +1465,123 @@ impl ShellView {
     /// Opens Settings on AI clients: the status bar's AI item and the
     /// sidebar's "AI access is off" row.
     pub fn show_ai_clients(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.show(View::Settings, window, cx);
-        self.settings
-            .update(cx, |settings, cx| settings.show(Section::Clients, cx));
+        self.open_settings(Some(Section::Clients), window, cx);
+    }
+
+    /// Opens the Settings dialog over the open view, on `section` or the
+    /// one it was last on. With Settings open it only moves to `section`;
+    /// another dialog keeps the window.
+    pub fn open_settings(
+        &mut self,
+        section: Option<Section>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self.settings_open();
+        if self.dialog.is_some() && !open {
+            return;
+        }
+        if !open {
+            // What clients did and which backups exist change while it's
+            // closed.
+            self.settings.update(cx, |settings, cx| settings.reload(cx));
+            let settings = self.settings.clone();
+            self.open_dialog(settings, window, cx);
+        }
+        // The section first, so focus lands on the one asked for.
+        self.settings.update(cx, |settings, cx| {
+            if let Some(section) = section {
+                settings.show(section, cx);
+            }
+            if !open {
+                settings.opened(window, cx);
+            }
+        });
+    }
+
+    /// `dialog`, open, doing `on_closed` when it closes.
+    fn watch_dialog<D>(
+        dialog: Entity<D>,
+        on_closed: OnClosed,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> OpenDialog
+    where
+        D: Render + gpui_kit::EventEmitter<DialogClosed>,
+    {
+        let closed = cx.subscribe_in(
+            &dialog,
+            window,
+            move |this, _, _: &DialogClosed, window, cx| on_closed(this, window, cx),
+        );
+        OpenDialog {
+            view: dialog.into(),
+            on_closed,
+            _closed: closed,
+        }
     }
 
     /// Shows `dialog` over the window until it closes, then puts focus back
-    /// on the shell. What a dialog wrote reloads the views through the
-    /// view it wrote with ([`live`]), not here.
+    /// on the shell. It replaces any dialog open. What a dialog wrote
+    /// reloads the views through the view it wrote with ([`live`]), not here.
     fn open_dialog<D>(&mut self, dialog: Entity<D>, window: &mut Window, cx: &mut Context<Self>)
     where
         D: Render + gpui_kit::EventEmitter<DialogClosed>,
     {
-        let subscription =
-            cx.subscribe_in(&dialog, window, |this, _, _: &DialogClosed, window, cx| {
-                this.dialog = None;
-                this.import_dialog = None;
-                this.focus.focus(window, cx);
-                cx.notify();
-            });
-        self.dialog = Some((dialog.into(), subscription));
+        self.open_base(dialog, Self::clear_dialogs, window, cx);
+    }
+
+    /// Puts `dialog` in Settings' place in the scrim; when it closes,
+    /// Settings comes back as it was, with focus. Without Settings open it's
+    /// an ordinary dialog.
+    fn replace_settings<D>(
+        &mut self,
+        dialog: Entity<D>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) where
+        D: Render + gpui_kit::EventEmitter<DialogClosed>,
+    {
+        let on_closed: OnClosed = if self.settings_open() {
+            Self::give_settings_back
+        } else {
+            Self::clear_dialogs
+        };
+        self.open_base(dialog, on_closed, window, cx);
+    }
+
+    /// `dialog` as the only dialog over the window.
+    fn open_base<D>(
+        &mut self,
+        dialog: Entity<D>,
+        on_closed: OnClosed,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) where
+        D: Render + gpui_kit::EventEmitter<DialogClosed>,
+    {
+        let base = Self::watch_dialog(dialog, on_closed, window, cx);
+        self.dialog = Some(Dialogs {
+            base,
+            stacked: None,
+        });
+        cx.notify();
+    }
+
+    /// Stacks `dialog` over the open one, on a second scrim; when it
+    /// closes, focus goes back to the one under it. With no dialog open
+    /// there's nothing to stack over, and it isn't shown.
+    fn stack_dialog<D>(&mut self, dialog: Entity<D>, window: &mut Window, cx: &mut Context<Self>)
+    where
+        D: Render + gpui_kit::EventEmitter<DialogClosed>,
+    {
+        if self.dialog.is_none() {
+            return;
+        }
+        let stacked = Self::watch_dialog(dialog, Self::unstack_dialog, window, cx);
+        if let Some(dialogs) = self.dialog.as_mut() {
+            dialogs.stacked = Some(stacked);
+        }
         cx.notify();
     }
 
@@ -1423,6 +1600,10 @@ impl ShellView {
     /// Transactions table) may have left the window, and a focus outside the
     /// window would leave the shortcuts nowhere to go.
     pub fn show(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
+        if view == View::Settings {
+            self.open_settings(None, window, cx);
+            return;
+        }
         if self.view == view {
             return;
         }
@@ -1456,28 +1637,20 @@ impl ShellView {
                 .clone()
                 .focus(window, cx);
         }
-        if view == View::Settings {
-            self.before_settings = self.view;
-            // What clients did and which backups exist change while it's
-            // closed.
-            self.settings.update(cx, |settings, cx| settings.reload(cx));
-        }
         self.view = view;
         self.see_on_show(cx);
         self.remember(window, cx);
         cx.notify();
     }
 
-    /// The sidebar's Settings item: opens Settings, or while it's open goes
-    /// back to the view open before it (Home when the window opened on
-    /// Settings). ⌘, only opens it.
+    /// The Settings button: opens Settings, or closes it while it's open.
+    /// ⌘, only opens it.
     pub fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let view = if self.view == View::Settings {
-            self.before_settings
+        if self.settings_open() {
+            self.settings.update(cx, |settings, cx| settings.close(cx));
         } else {
-            View::Settings
-        };
-        self.show(view, window, cx);
+            self.open_settings(None, window, cx);
+        }
     }
 
     /// Saves the window state to `store` from now on: shortly after the
@@ -1688,7 +1861,8 @@ impl Render for ShellView {
                 }
                 View::Inbox => this.child(self.inbox_view.clone()),
                 View::Rules => this.child(self.rules_view.clone()),
-                View::Settings => this.child(self.settings.clone()),
+                // Never the open view: Settings opens as a dialog over it.
+                View::Settings => this,
             })
             .children(notice)
             .children(closed);
@@ -1744,10 +1918,10 @@ impl Render for ShellView {
                     self.arrived.line_generation(),
                     cx,
                 ))
-                .when_some(
-                    self.dialog.as_ref().map(|(view, _)| view.clone()),
-                    |this, dialog| this.child(dialog),
-                ),
+                .when_some(self.dialog.as_ref(), |this, dialogs| {
+                    this.child(dialogs.base.view.clone())
+                        .children(dialogs.stacked.as_ref().map(|stacked| stacked.view.clone()))
+                }),
         )
     }
 }

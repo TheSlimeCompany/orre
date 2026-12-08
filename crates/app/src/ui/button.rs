@@ -56,7 +56,7 @@ use gpui_kit::component::{Disableable, FocusableExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, FocusHandle, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, RenderOnce, Rgba, SharedString,
+    IntoElement, KeyBinding, NoAction, ParentElement as _, Pixels, RenderOnce, Rgba, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, transparent_black,
 };
 
@@ -81,6 +81,25 @@ const PRESS_GROUP: &str = "orre-button-v0-2";
 
 /// Debug selector of a 0.2 button's top-highlight overlay, for tests.
 const HIGHLIGHT_SELECTOR: &str = "orre-button-v0-2-highlight";
+
+/// The key context on every button's wrapper: a key bound in it applies
+/// only while a button has focus.
+const CONTEXT: &str = "OrreButton";
+
+/// Lets Enter press the focused button wherever it sits, as Space does.
+/// Call once, after `gpui_kit::init`.
+///
+/// The stock button's Enter and Space are a key-down listener that clicks
+/// on the key-up, and GPUI runs a key's bound action before key-down
+/// listeners. So a container that binds Enter took it first: the stock
+/// dialog host binds it to Confirm, which Orre's dialogs decline without
+/// passing the key on, and Enter on a dialog's button did nothing.
+/// `NoAction` in this context, deeper than any container's, outranks
+/// those bindings while a button has focus and leaves Enter to the button's
+/// own activation. Elsewhere they apply as before.
+pub fn init(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("enter", NoAction, Some(CONTEXT))]);
+}
 
 /// Which row of the `DESIGN.md` button table a [`Button`] is.
 ///
@@ -1426,6 +1445,7 @@ impl Control {
         // button's.
         let button = button.when(self.full_width, |this| this.w_full());
         let wrapper = div()
+            .key_context(CONTEXT)
             .flex()
             .rounded(look.radius)
             .map(|this| {
@@ -2131,6 +2151,42 @@ mod tests {
         press(&mut cx, "enter");
         press(&mut cx, "space");
         assert_eq!(clicks.get(), 2);
+    }
+
+    gpui_kit::actions!(orre_button_test, [Outer]);
+
+    /// A container that binds Enter (as the stock dialog host does) keeps
+    /// it while it has focus, but Enter on a focused button inside it
+    /// presses the button, once, and not the container's action
+    /// ([`init`]).
+    #[gpui_kit::test]
+    fn enter_on_a_focused_button_beats_its_containers_binding(cx: &mut TestAppContext) {
+        let (clicks, handler) = counter();
+        let outer = Rc::new(Cell::new(0));
+        let (view, mut cx) = open(cx, {
+            let outer = outer.clone();
+            move |focus| {
+                let outer = outer.clone();
+                div()
+                    .key_context("OrreButtonTestOuter")
+                    .track_focus(focus)
+                    .on_action(move |_: &Outer, _, _| outer.set(outer.get() + 1))
+                    .child(Button::new(BUTTON, "Restore").on_click(handler.clone()))
+                    .into_any_element()
+            }
+        });
+        cx.update(|window, cx| {
+            init(cx);
+            cx.bind_keys([KeyBinding::new("enter", Outer, Some("OrreButtonTestOuter"))]);
+            let focus = view.read(cx).focus.clone();
+            window.focus(&focus, cx);
+        });
+
+        press(&mut cx, "enter");
+        assert_eq!((outer.get(), clicks.get()), (1, 0), "the container's Enter");
+        press(&mut cx, "tab");
+        press(&mut cx, "enter");
+        assert_eq!((outer.get(), clicks.get()), (1, 1), "the focused button's");
     }
 
     #[gpui_kit::test]

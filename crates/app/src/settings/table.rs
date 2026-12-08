@@ -1,7 +1,7 @@
 //! The pieces Settings' three screens share (Paper `AQ2-0`, `DC6-0`,
 //! `F63-0`): the canvas toolbar, groups of 28px rows under a header row
 //! with caps column labels, inspector field rows with a value, text mixing
-//! Inter and Geist Mono, and the notification bar.
+//! Inter and Geist Mono, and the footer's left lane.
 
 use std::path::PathBuf;
 
@@ -15,9 +15,9 @@ use gpui_kit::{
 use crate::theme::tokens::typography::TextRole;
 use crate::theme::tokens::{color, font as family, radius, size, spacing, typography, weight};
 use crate::ui::button::{Button, ButtonVariant};
+use crate::ui::icon::Glyph;
 use crate::ui::list::Keys;
 use crate::ui::list_row::selection_bar;
-use crate::ui::notification::NotificationBar;
 use crate::ui::text::TextRoleExt as _;
 use crate::ui::tracked::Tracked;
 
@@ -254,13 +254,25 @@ impl Run {
 /// my-agent.”`, Paper `CRE-0`). Runs share the paragraph's size: GPUI's
 /// text runs carry a font and a colour, not a size.
 pub fn rich(role: TextRole, base: Rgba, runs: Vec<Run>) -> Div {
+    styled(role, base, runs, false)
+}
+
+/// `runs` in `role`, or with `tabular` all in its family with tabular
+/// figures, mono runs included (the footer lane: "figures are tabular
+/// Inter, never mono").
+fn styled(role: TextRole, base: Rgba, runs: Vec<Run>, tabular: bool) -> Div {
     let text: String = runs.iter().map(|run| run.text.as_str()).collect();
     let text_runs = runs
         .iter()
         .filter(|run| !run.text.is_empty())
         .map(|run| {
-            let mut face = font(if run.mono { family::MONO } else { role.family });
+            let mono = run.mono && !tabular;
+            let mut face = font(if mono { family::MONO } else { role.family });
             face.weight = run.weight.unwrap_or(role.weight);
+            if tabular {
+                face.features =
+                    gpui_kit::FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]));
+            }
             TextRun {
                 len: run.text.len(),
                 font: face,
@@ -430,27 +442,26 @@ pub fn file_size(bytes: u64) -> String {
 }
 
 /// The backups in the order the screen lists them: Recent, then One a
-/// month.
+/// month (`backups::groups`).
 pub fn backup_order(backups: &BackupsData) -> Vec<PathBuf> {
-    let (monthly, recent): (Vec<_>, Vec<_>) = backups.rows.iter().partition(|row| row.monthly);
-    recent
+    super::backups::groups(&backups.rows)
         .into_iter()
-        .chain(monthly)
+        .flat_map(|(_, members)| members)
         .map(|row| row.backup.path.clone())
         .collect()
 }
 
-/// The end of the notification after a restore (SLI-71): a restore
+/// The end of the footer lane after a restore (SLI-71): a restore
 /// switches every AI client off.
 pub const AI_CLIENTS_ARE_OFF: &str = "AI clients are off";
 
-/// What a notification says: runs, or plain text.
+/// What the footer lane says: runs, or plain text.
 pub enum NoticeText {
     Rich(Vec<Run>),
     Plain(String),
 }
 
-/// What the notification bar says for `message`.
+/// What the footer lane says for `message`.
 pub fn notice_text(message: &NoticeMessage) -> NoticeText {
     match message {
         NoticeMessage::BackedUp { transactions, size } => {
@@ -492,34 +503,77 @@ pub fn notice_text(message: &NoticeMessage) -> NoticeText {
     }
 }
 
-/// The notification bar for `notice`.
-pub fn notice_bar(notice: &Notice, cx: &mut Context<SettingsView>) -> NotificationBar {
+/// The footer lane's "Open MCP" after a restore: every AI client is off.
+pub const OPEN_MCP: &str = "Open MCP";
+
+/// A line in the footer's left lane: meta, `text-secondary`, tabular
+/// figures, one line.
+pub fn lane_text(text: impl Into<String>) -> Div {
+    styled(
+        typography::CAPTION,
+        color::TEXT_SECONDARY,
+        vec![plain(text)],
+        true,
+    )
+    .min_w_0()
+    .whitespace_nowrap()
+    .text_ellipsis()
+}
+
+/// The footer's left lane for `notice` (`DESIGN.md` → "Backups and
+/// restore": what just happened goes in the footer's left lane): a check
+/// and what happened, then its 24px buttons, Open MCP after a restore and
+/// Show in folder when it names a file. A failure says what failed in
+/// `danger`, as the notification bar did.
+pub fn footer_lane(notice: &Notice, cx: &mut Context<SettingsView>) -> gpui_kit::Stateful<Div> {
     let failed = matches!(notice.message, NoticeMessage::Failed(_));
-    let message: AnyElement = match notice_text(&notice.message) {
-        NoticeText::Rich(runs) => rich(typography::BODY, color::TEXT, runs).into_any_element(),
-        NoticeText::Plain(text) => div().child(text).into_any_element(),
+    let text_color = if failed {
+        color::DANGER
+    } else {
+        color::TEXT_SECONDARY
     };
+    // Figures in tabular Inter, never mono (SLI-177's rule, for the lane).
+    let runs = match notice_text(&notice.message) {
+        NoticeText::Rich(runs) => runs,
+        NoticeText::Plain(text) => vec![plain(text)],
+    };
+    let message = styled(typography::CAPTION, text_color, runs, true);
     let view = cx.entity().downgrade();
-    let dismiss = view.clone();
-    let clients = view.clone();
-    NotificationBar::new(message)
-        .failed(failed)
-        // After a restore: every AI client is off; this goes to them.
+    div()
+        .id("settings-lane")
+        .flex()
+        .items_center()
+        .gap(spacing::S2)
+        .min_w_0()
+        .when(!failed, |this| {
+            this.child(
+                Glyph::Check
+                    .render()
+                    .flex_none()
+                    .text_color(color::TEXT_SECONDARY),
+            )
+        })
+        .child(
+            div()
+                .min_w_0()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(message),
+        )
         .when(
             matches!(notice.message, NoticeMessage::Restored { .. }),
             |this| {
-                this.action(
-                    // Outline, as a bar's first action is.
-                    Button::new("notice-ai-clients", super::clients::TITLE)
+                this.child(
+                    Button::new("notice-ai-clients", OPEN_MCP)
                         .with_surface(color::FLOAT)
                         .on_click(move |_, _, cx: &mut App| {
-                            let _ = clients.update(cx, |this, cx| this.show(Section::Clients, cx));
+                            let _ = view.update(cx, |this, cx| this.show(Section::Clients, cx));
                         }),
                 )
             },
         )
         .when_some(notice.reveal.clone(), |this, path| {
-            this.action(
+            this.child(
                 Button::new("notice-show-in-folder", "Show in folder")
                     .with_variant(ButtonVariant::Outline)
                     .with_surface(color::FLOAT)
@@ -527,9 +581,6 @@ pub fn notice_bar(notice: &Notice, cx: &mut Context<SettingsView>) -> Notificati
                         cx.reveal_path(&path);
                     }),
             )
-        })
-        .on_dismiss(move |_, _, cx| {
-            let _ = dismiss.update(cx, |this, cx| this.dismiss_notice(cx));
         })
 }
 

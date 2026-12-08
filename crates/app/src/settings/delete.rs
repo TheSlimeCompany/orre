@@ -1,31 +1,34 @@
-//! The Delete backup dialog, opened by "Delete backup…" in the backup
-//! inspector (R.12).
+//! The Delete backup confirm, opened by "Delete backup…" on an opened
+//! backup (R.12; SLI-162, `docs/DESIGN.md` → "Backups and restore").
 //!
-//! Composed from the dialog spec as the Remove client dialog is
-//! (`DESIGN.md` → "Settings"): a destructive confirmation, "Delete the
-//! backup from `10 Nov, 14:02`?", that the file is deleted for good,
-//! Cancel / "Delete backup" (destructive solid).
+//! Composed, not drawn: the narrow dialog over Settings, on a second scrim.
+//! The question is the title ("Delete the backup from 28 Nov 2026,
+//! 16:35?", with the year, as every dialog says it), the explanation its muted subtitle (a backup the user
+//! took first says Orre would keep it), and no close control. The footer:
+//! Cancel (ghost, esc), focused, then "Delete backup" (destructive, no key
+//! cap). A deletion that fails says why under the subtitle and deletes
+//! nothing (unchanged; SLI-169 reshapes it).
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, Entity, EventEmitter, FocusHandle, IntoElement, Render, SharedString, Styled as _,
-    Window,
+    Context, Entity, EventEmitter, FocusHandle, IntoElement, Render, SharedString, Window,
 };
 
 use crate::accounts::DialogClosed;
-use crate::theme::tokens::{color, typography};
+use crate::theme::tokens::color;
 use crate::ui::button::{Button, ButtonVariant};
 use crate::ui::dialog::Dialog;
 use crate::ui::field::error_caption;
 
-use super::table::{caption, rich};
-use super::{DeleteTarget, SettingsView, backups};
+use super::{DeleteTarget, NARROW_DIALOG_WIDTH, SettingsView, backups};
 
 /// The Delete backup dialog.
 pub struct DeleteBackupDialog {
     settings: Entity<SettingsView>,
     target: DeleteTarget,
     focus: FocusHandle,
+    /// Cancel's focus: it has focus when the dialog opens.
+    cancel_focus: FocusHandle,
     /// Why the file couldn't be deleted.
     error: Option<SharedString>,
 }
@@ -39,12 +42,13 @@ impl DeleteBackupDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let focus = cx.focus_handle();
-        focus.focus(window, cx);
+        let cancel_focus = cx.focus_handle();
+        cancel_focus.focus(window, cx);
         Self {
             settings,
             target,
-            focus,
+            focus: cx.focus_handle(),
+            cancel_focus,
             error: None,
         }
     }
@@ -68,13 +72,22 @@ impl DeleteBackupDialog {
         cx.emit(DialogClosed);
     }
 
+    /// Whether Cancel has focus (tests).
+    #[cfg(test)]
+    pub(crate) fn cancel_focused(&self, window: &Window) -> bool {
+        self.cancel_focus.is_focused(window)
+    }
+
     /// What the dialog shows, as plain data (test-only, ROADMAP U.3).
     #[cfg(any(test, feature = "dev-driver"))]
     pub fn describe(&self) -> crate::ui::describe::Dialog {
         use crate::ui::describe::{Action, Dialog};
         Dialog {
-            title: super::table::Run::joined(&backups::delete_title(&self.target.taken)),
-            fields: Vec::new(),
+            title: backups::delete_title(&self.target.taken),
+            fields: vec![(
+                "subtitle".to_owned(),
+                backups::delete_note(self.target.reason).to_owned(),
+            )],
             error: self.error.as_ref().map(ToString::to_string),
             actions: vec![
                 Action::button("Cancel", true),
@@ -86,22 +99,20 @@ impl DeleteBackupDialog {
 
 impl Render for DeleteBackupDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = rich(
-            typography::TITLE,
-            color::TEXT,
-            backups::delete_title(&self.target.taken),
-        )
-        .whitespace_nowrap();
         let on_cancel = cx.entity().downgrade();
-        Dialog::with_title(title, &self.focus)
-            .body(caption(backups::delete_note(self.target.reason)))
+        Dialog::new(backups::delete_title(&self.target.taken), &self.focus)
+            .width(NARROW_DIALOG_WIDTH)
+            .layer(1)
+            .subtitle(backups::delete_note(self.target.reason))
             .when_some(self.error.clone(), |this, error| {
                 this.body(error_caption(error))
             })
             .action(
                 Button::new("delete-backup-cancel", "Cancel")
-                    .with_variant(ButtonVariant::Secondary)
+                    .with_variant(ButtonVariant::Ghost)
+                    .shortcut("esc")
                     .with_surface(color::FLOAT)
+                    .track_focus(&self.cancel_focus)
                     .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
             )
             .action(

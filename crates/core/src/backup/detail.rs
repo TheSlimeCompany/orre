@@ -14,7 +14,7 @@ use std::path::Path;
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OpenFlags};
 
-use super::{Backup, Error, KEEP_RECENT, Reason, RestoreCheck, SchemaProblem};
+use super::{Backup, Error, Reason, RestoreCheck, SchemaProblem};
 use crate::clock;
 use crate::db::{self, Database, SchemaVersion};
 
@@ -74,25 +74,6 @@ pub fn contents(path: &Path) -> Result<Contents, Error> {
         accounts: count("account")?,
         rules: count("rule")?,
     })
-}
-
-/// For each of `backups` (as [`super::list`] returns them, newest first),
-/// whether it's kept as a month's backup rather than as a recent one: an
-/// automatic backup outside the [`KEEP_RECENT`] most recent automatic ones,
-/// which rotation keeps only as the newest of its month. Manual backups
-/// are never monthly.
-pub fn monthly(backups: &[Backup]) -> Vec<bool> {
-    let mut automatic = 0;
-    backups
-        .iter()
-        .map(|backup| {
-            if !backup.reason.is_automatic() {
-                return false;
-            }
-            automatic += 1;
-            automatic > KEEP_RECENT
-        })
-        .collect()
 }
 
 /// Why a backup was taken, with what can be read about it.
@@ -558,18 +539,6 @@ mod tests {
         assert_eq!(before, after);
 
         assert!(super::contents(&dir.path().join("missing.db")).is_err());
-    }
-
-    #[test]
-    fn automatic_backups_past_the_recent_ones_are_monthly() {
-        let mut backups: Vec<Backup> = (0..12)
-            .map(|n| named(Reason::Import, at(20 - n, 9)))
-            .collect();
-        backups.insert(3, named(Reason::Manual, at(17, 12)));
-        let monthly = monthly(&backups);
-        assert_eq!(monthly.iter().filter(|monthly| **monthly).count(), 2);
-        assert!(!monthly[3]);
-        assert!(monthly[11] && monthly[12]);
     }
 
     #[test]
