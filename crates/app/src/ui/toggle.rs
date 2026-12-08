@@ -43,6 +43,9 @@ type Change = Box<dyn Fn(&bool, &mut Window, &mut App)>;
 /// wherever focus is, and a capture-phase key-up listener on each window's
 /// root element ([`release_key`]) records key-ups, which interceptors never
 /// see. Modifiers aren't kept: one is never the key that opens a toggle.
+/// Nor is any key pressed with ⌘ (`platform`) held: macOS never sends the
+/// key-up of such a key, so it would stay down for good (⌘, leaving `,`)
+/// and the next toggle focused would wait for a release that never comes.
 #[derive(Default)]
 struct PressedKeys {
     down: Vec<Keystroke>,
@@ -51,9 +54,13 @@ struct PressedKeys {
 impl Global for PressedKeys {}
 
 impl PressedKeys {
-    /// `stroke` went down; a repeat of a key already down changes nothing.
+    /// `stroke` went down; a repeat of a key already down, a modifier, or
+    /// a key pressed with ⌘ held changes nothing.
     fn press(&mut self, stroke: &Keystroke) {
-        if !is_modifier(&stroke.key) && !self.down.iter().any(|down| same_key(down, stroke)) {
+        if stroke.modifiers.platform || is_modifier(&stroke.key) {
+            return;
+        }
+        if !self.down.iter().any(|down| same_key(down, stroke)) {
             self.down.push(stroke.clone());
         }
     }
@@ -89,6 +96,8 @@ pub fn track_pressed_keys(cx: &mut App) {
         return;
     }
     cx.set_global(PressedKeys::default());
+    // `press` is all it calls, so `press`'s rules (no modifiers, nothing
+    // pressed with ⌘ held) hold for every key-down recorded.
     cx.intercept_keystrokes(|event, _, cx| {
         cx.global_mut::<PressedKeys>().press(&event.keystroke);
     })
@@ -439,6 +448,20 @@ mod tests {
         assert!(keys.down.is_empty());
     }
 
+    /// macOS drops the key-up of a key pressed with ⌘ held, so such a key
+    /// is never recorded as down.
+    #[test]
+    fn pressed_keys_skip_keys_pressed_with_cmd() {
+        let mut keys = PressedKeys::default();
+        let cmd_comma = stroke("cmd-,");
+        assert!(cmd_comma.modifiers.platform);
+        keys.press(&cmd_comma);
+        keys.press(&stroke("cmd-shift-enter"));
+        assert!(keys.down.is_empty());
+        keys.press(&stroke(","));
+        assert_eq!(keys.down, [stroke(",")]);
+    }
+
     /// A focusable stop, then a plain and an accent toggle.
     struct Pair {
         start: FocusHandle,
@@ -629,6 +652,20 @@ mod tests {
             [false, false],
             "after focus from the program"
         );
+    }
+
+    /// ⌘, goes down and its key-up never comes, as on macOS: focus that
+    /// arrives after doesn't wait for it, so the first Space switches.
+    #[gpui_kit::test]
+    fn a_key_pressed_with_cmd_never_holds_the_next_focus(cx: &mut TestAppContext) {
+        let (pair, mut cx) = open_pair(cx);
+        let cx = &mut cx;
+
+        key_down("cmd-,", false, cx);
+        redraw(cx);
+        focus_next(cx);
+        tap("space", cx);
+        assert_eq!(on(&pair, cx), [true, false], "the first Space switches it");
     }
 
     /// A mouse click while the held key is still down switches the toggle,
