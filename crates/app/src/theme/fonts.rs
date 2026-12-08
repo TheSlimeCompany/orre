@@ -1,19 +1,24 @@
-//! Bundled fonts: Inter for words, Geist Mono for figures.
+//! Bundled fonts: Inter for words, Geist Mono for 0.1's figures, and
+//! JetBrains Mono for 0.2's code and wordmark.
 //!
 //! The faces are compiled into the binary, so text renders the same whatever
 //! the system has installed. Following `docs/DESIGN.md` ("Implementing in
 //! GPUI"), only static instances are bundled, one per weight the type scale
 //! uses, so rendering never depends on variable-font support:
 //!
-//! | Family       | Weights            | Source                            |
-//! |--------------|--------------------|-----------------------------------|
-//! | Inter        | 400, 500, 600, 700 | Inter 4.1, `extras/ttf`           |
-//! | Geist Mono   | 400, 600           | Geist 1.9.2, `GeistMono/ttf`      |
+//! | Family         | Weights            | Source                            |
+//! |----------------|--------------------|-----------------------------------|
+//! | Inter          | 400, 500, 600, 700 | Inter 4.1, `extras/ttf`           |
+//! | Geist Mono     | 400, 600           | Geist 1.9.2, `GeistMono/ttf`      |
+//! | JetBrains Mono | 400                | JetBrains Mono 2.304, `fonts/ttf` |
 //!
-//! Both are SIL OFL 1.1; the licence texts sit beside the files in
-//! `assets/fonts/`. Adding a weight to [`super::tokens::weight`] or a role to
-//! [`super::tokens::typography`] needs a matching face here; the tests fail
-//! otherwise.
+//! All three are SIL OFL 1.1; the licence texts sit beside the files in
+//! `assets/fonts/`. JetBrains Mono is the 0.2 system's mono
+//! ([`super::tokens::v0_2::font::MONO`]); the theme's mono family stays
+//! Geist Mono while 0.1 screens ship. Adding a weight to
+//! [`super::tokens::weight`] or a role to [`super::tokens::typography`] (or
+//! their [`v0_2`] counterparts) needs a matching face
+//! here; the tests fail otherwise.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -23,7 +28,7 @@ use std::fmt;
 use gpui_kit::component::Theme;
 use gpui_kit::{App, Font, FontWeight};
 
-use super::tokens::{font, weight};
+use super::tokens::{font, v0_2, weight};
 
 /// One bundled font file and the family and weight it provides.
 struct Face {
@@ -32,7 +37,7 @@ struct Face {
     data: &'static [u8],
 }
 
-const FACES: [Face; 6] = [
+const FACES: [Face; 7] = [
     Face {
         family: font::UI,
         weight: weight::REGULAR,
@@ -62,6 +67,11 @@ const FACES: [Face; 6] = [
         family: font::MONO,
         weight: weight::STRONG,
         data: include_bytes!("../../../../assets/fonts/geist-mono/GeistMono-SemiBold.ttf"),
+    },
+    Face {
+        family: v0_2::font::MONO,
+        weight: v0_2::weight::REGULAR,
+        data: include_bytes!("../../../../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"),
     },
 ];
 
@@ -224,5 +234,36 @@ mod tests {
             assert!(bundles(font::UI, weight), "missing Inter {weight:?}");
         }
         assert!(bundles(font::MONO, weight::STRONG));
+    }
+
+    #[test]
+    fn every_0_2_text_role_has_a_bundled_face() {
+        for role in v0_2::typography::ALL {
+            assert!(
+                bundles(role.family, role.weight),
+                "missing face for 0.2 {role:?}"
+            );
+        }
+        // Titles, button labels and the current nav item are 500.
+        for weight in [v0_2::weight::REGULAR, v0_2::weight::MEDIUM] {
+            assert!(
+                bundles(v0_2::font::SANS, weight),
+                "missing Inter {weight:?}"
+            );
+        }
+        assert!(bundles(v0_2::font::MONO, v0_2::weight::REGULAR));
+    }
+
+    #[test]
+    fn jetbrains_mono_is_bundled_beside_geist_mono() {
+        assert_eq!(v0_2::font::MONO, "JetBrains Mono");
+        assert!(bundles(font::MONO, weight::REGULAR), "Geist Mono stays");
+        let jetbrains: Vec<_> = FACES
+            .iter()
+            .filter(|face| face.family == v0_2::font::MONO)
+            .collect();
+        assert_eq!(jetbrains.len(), 1);
+        let parsed = Parsed::parse(jetbrains[0].data, 0).expect("JetBrains Mono parses");
+        assert!(parsed.is_monospaced());
     }
 }

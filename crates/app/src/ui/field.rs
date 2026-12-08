@@ -7,17 +7,21 @@
 //! `field` with a `hairline` border. [`Field`] shows a value that isn't
 //! typed in place (a date), and [`SelectField`] is a select's closed
 //! state, the trigger for its menu.
+//!
+//! [`text_input_v0_2`] is the opt-in 0.2 well (`DESIGN.md` → "Fields"); the
+//! functions above it keep the 0.1 look.
 
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, Rgba, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div,
+    AnyElement, App, BoxShadow, ClickEvent, ElementId, Entity, Focusable as _,
+    InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Rgba, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 use gpui_kit::{Div, Pixels};
 
-use crate::theme::tokens::{color, font, leading, radius, size, spacing, text, typography};
+use crate::theme::tokens::shadow::Shadow;
+use crate::theme::tokens::{color, font, leading, radius, size, spacing, text, typography, v0_2};
 use crate::ui::icon::Glyph;
 use crate::ui::marker::Marker;
 use crate::ui::text::TextRoleExt as _;
@@ -338,6 +342,78 @@ pub fn text_input(state: &Entity<InputState>) -> Input {
         .line_height(leading::UI)
 }
 
+/// Where a 0.2 field well sits and whether it's in error.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FieldWell {
+    /// Inside a dialog: the edge is `hairline-strong` instead of
+    /// `hairline`.
+    pub in_dialog: bool,
+    /// The value is wrong: an inset 1px `broken` edge. Pair it with the
+    /// sentence under the field that says what to do; never colour alone.
+    pub error: bool,
+}
+
+/// `edges` as GPUI shadows, for `Styled::shadow`, which takes a `Vec`.
+pub(crate) fn box_shadows(edges: [Option<Shadow>; 2]) -> Vec<BoxShadow> {
+    edges
+        .into_iter()
+        .flatten()
+        .map(Shadow::box_shadow)
+        .collect()
+}
+
+impl FieldWell {
+    /// The well's edges while `focused`: an inset 1px `hairline` (or
+    /// `hairline-strong` in a dialog); focused, an inset 1px `accent` and a
+    /// 3px `accent-soft` glow; in error, the inset 1px `broken`, which wins
+    /// over focus.
+    ///
+    /// Index 0 is the inset edge, always `Some`; index 1 the glow, `Some`
+    /// only while focused and not in error.
+    pub fn edges(self, focused: bool) -> [Option<Shadow>; 2] {
+        if self.error {
+            [Some(v0_2::shadow::FIELD_ERROR), None]
+        } else if focused {
+            [
+                Some(v0_2::shadow::FIELD_FOCUS),
+                Some(v0_2::shadow::FIELD_GLOW),
+            ]
+        } else if self.in_dialog {
+            [Some(v0_2::shadow::HAIRLINE_STRONG), None]
+        } else {
+            [Some(v0_2::shadow::HAIRLINE), None]
+        }
+    }
+}
+
+/// The stock text input as a 0.2 field well (`DESIGN.md` → "Fields"):
+/// `ground` fill, `radius-md`, 30px (`spacing-control`), 10px inline
+/// padding, the value in `text-label` `ink`, and the edges [`FieldWell`]
+/// gives. Edges are inset shadows, so focus and error don't move the text;
+/// the stock border and focus border are off.
+///
+/// Opt-in: [`text_input`] and the fields built on it keep the 0.1 look.
+pub fn text_input_v0_2(
+    state: &Entity<InputState>,
+    well: FieldWell,
+    window: &Window,
+    cx: &App,
+) -> Input {
+    let focused = state.read(cx).focus_handle(cx).is_focused(window);
+    Input::new(state)
+        .bordered(false)
+        .h(v0_2::size::CONTROL)
+        .px(v0_2::spacing::S2_5)
+        .gap(v0_2::spacing::S2)
+        .rounded(v0_2::radius::MD)
+        .bg(v0_2::color::GROUND)
+        .text_color(v0_2::color::INK)
+        .font_family(v0_2::font::SANS)
+        .text_size(v0_2::text::LABEL)
+        .line_height(v0_2::leading::LABEL)
+        .shadow(box_shadows(well.edges(focused)))
+}
+
 /// The table's search field: a [`text_input`] with a `hairline` border,
 /// 10px inline padding and a search icon, `--container-search-field` wide.
 pub fn search_input(state: &Entity<InputState>) -> Input {
@@ -457,5 +533,73 @@ pub fn date_lane(with_year: bool) -> Pixels {
         spacing::S6 * 2. + spacing::S2
     } else {
         spacing::S6 * 2.
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::tests::{contrast, over};
+
+    #[test]
+    fn the_0_2_well_follows_the_fields_spec() {
+        let only = |edge| [Some(edge), None];
+        let plain = FieldWell::default();
+        assert_eq!(plain.edges(false), only(v0_2::shadow::HAIRLINE));
+        let dialog = FieldWell {
+            in_dialog: true,
+            ..plain
+        };
+        assert_eq!(dialog.edges(false), only(v0_2::shadow::HAIRLINE_STRONG));
+        for well in [plain, dialog] {
+            let focused = well.edges(true);
+            assert_eq!(
+                focused,
+                [
+                    Some(v0_2::shadow::FIELD_FOCUS),
+                    Some(v0_2::shadow::FIELD_GLOW),
+                ]
+            );
+            assert_eq!(box_shadows(focused).len(), 2);
+        }
+        let error = FieldWell {
+            error: true,
+            ..plain
+        };
+        assert_eq!(error.edges(false), only(v0_2::shadow::FIELD_ERROR));
+        assert_eq!(error.edges(true), only(v0_2::shadow::FIELD_ERROR));
+        assert_eq!(box_shadows(error.edges(true)).len(), 1);
+
+        // Edges are inset 1px, the glow an outer 3px.
+        let glow = v0_2::shadow::FIELD_GLOW;
+        assert!(!glow.inset);
+        assert_eq!(glow.spread, gpui_kit::px(3.));
+        for edge in [
+            v0_2::shadow::HAIRLINE,
+            v0_2::shadow::HAIRLINE_STRONG,
+            v0_2::shadow::FIELD_FOCUS,
+            v0_2::shadow::FIELD_ERROR,
+        ] {
+            assert!(edge.inset);
+            assert_eq!(edge.spread, gpui_kit::px(1.));
+        }
+    }
+
+    #[test]
+    fn the_0_2_well_reads() {
+        // The value on the `ground` well.
+        let value = contrast(v0_2::color::INK, v0_2::color::GROUND);
+        assert!(value >= 4.5, "value: {value:.2}:1");
+        // The focus edge and the error edge are indicators on the well; the
+        // glow is `accent-soft` over whatever is behind the field.
+        for (edge, name) in [
+            (v0_2::color::ACCENT, "accent"),
+            (v0_2::color::BROKEN, "broken"),
+        ] {
+            let ratio = contrast(edge, v0_2::color::GROUND);
+            assert!(ratio >= 3., "{name} edge: {ratio:.2}:1");
+        }
+        let glow = over(v0_2::color::ACCENT_SOFT, v0_2::color::GROUND);
+        assert!(contrast(glow, v0_2::color::GROUND) > 1.);
     }
 }

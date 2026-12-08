@@ -61,20 +61,7 @@ pub fn budget_status(reader: &Reader, month: Period) -> Result<BudgetStatus, Err
     let tree = CategoryTree::load(conn)?;
 
     // The month's budget per category: its own over the standing one.
-    // `stored` is standing first, so a month row comes later and wins.
-    let mut chosen: Vec<budget::StoredBudget> = Vec::new();
-    for stored in budget::stored(conn)? {
-        if stored.budget.month.is_some_and(|m| m != month) {
-            continue;
-        }
-        match chosen
-            .iter_mut()
-            .find(|c| c.category_id == stored.category_id)
-        {
-            Some(existing) => *existing = stored,
-            None => chosen.push(stored),
-        }
-    }
+    let mut chosen = budget::applying(conn, month)?;
     let position = |id: i64| tree.iter().position(|category| category.id() == id);
     chosen.sort_by_key(|stored| position(stored.category_id));
 

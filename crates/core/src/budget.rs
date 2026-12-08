@@ -262,6 +262,29 @@ pub(crate) fn stored(conn: &Connection) -> rusqlite::Result<Vec<StoredBudget>> {
     Ok(budgets)
 }
 
+/// The budget that applies in `month` for each category with one: its
+/// budget for that month if it has one, otherwise its standing budget.
+/// Which applies goes by the month's name, never its dates. In the order
+/// each category first appears in [`stored`]. For [`crate::reporting`]'s
+/// `budget_status` and Home's targets, so the two agree.
+pub(crate) fn applying(conn: &Connection, month: Period) -> rusqlite::Result<Vec<StoredBudget>> {
+    // `stored` is standing first, so a month row comes later and wins.
+    let mut chosen: Vec<StoredBudget> = Vec::new();
+    for stored in stored(conn)? {
+        if stored.budget.month.is_some_and(|m| m != month) {
+            continue;
+        }
+        match chosen
+            .iter_mut()
+            .find(|c| c.category_id == stored.category_id)
+        {
+            Some(existing) => *existing = stored,
+            None => chosen.push(stored),
+        }
+    }
+    Ok(chosen)
+}
+
 /// The ID of the spending category `key`.
 fn spending_category(conn: &Connection, key: &CategoryKey) -> Result<i64, Error> {
     let tree = CategoryTree::load(conn)?;

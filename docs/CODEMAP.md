@@ -240,6 +240,12 @@ per call through its own store and changes data only through core.
   `Segmented::fill`), `ui::notification`, `ui::undo_bar`, `ui::tag`, and the rest of
   `crates/app/src/ui/`. Variants added for later views: `ButtonVariant::Ghost`,
   `SelectField::private`/`amount`, `CategoryCell::suffix`/`repays`, `Glyph::Owed`.
+- 0.2 beside 0.1 (SLI-171): `theme::tokens::v0_2` holds the 0.2 tokens from
+  `design/0.2/` (and `v0_2::typography`, `v0_2::shadow`), pinned by a drift test.
+  Opt-in 0.2 looks, not yet wired into any screen: `ui::nav_item::NavItem` (the sidebar
+  item), `ButtonVariant::V0_2*` and `IconButtonSize::V0_2`, `field::text_input_v0_2`
+  with `FieldWell`, and `EmptyState::v0_2`. JetBrains Mono is bundled for 0.2 code and
+  the wordmark; the theme's mono stays Geist Mono.
 - `ui::list` (U.6): the keyboard behaviour every list shares. A view declares its
   list's keys as a `list::Keys` constant (↑↓, optionally Home/End and ⇧↑⇧↓) and binds
   them in its `init`; `on_list_move` hands it one `list::Move` per key; `list::step`
@@ -270,7 +276,7 @@ per call through its own store and changes data only through core.
   (`chart-month-{i}` hit areas); `RankedBars` is the ranked bar list.
 - `format`: writes and reads money and dates.
 - `showcase`: the component showcase, `orre --showcase` (tests and `dev-samples`
-  builds only, like every `fixture` module).
+  builds only, like every `fixture` module). `showcase::v0_2` is the 0.2 board.
 
 ### Overview (M4.1)
 

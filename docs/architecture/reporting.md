@@ -112,6 +112,28 @@ both ways, derived from `ledger_line` and never stored (point 3), with a toggle 
 `flex`; pace linear by day of the month (point 4); a non-monthly amount seeded once from
 the category's yearly schedules, accruing 1/12 a month (point 5); the forecast (below).
 
+### Home's read model
+
+What is built (`reporting::home_state`, SLI-163; read only, no UI yet). Home, the month
+close (`docs/DESIGN.md` → "Home: the month close"), is the Overview plus a `Home`, read
+in the same read transaction (`home_overview`, `opening_home_overview`):
+
+- **The state** comes from the period in view alone; nothing closes a month. No rows at
+  all is no state. Otherwise the close (`MonthClose`) once today is after the period's
+  last day under the month start, even for a period with no rows; else mid-month when
+  the earliest row (excluded ones too) is before the first day of today's period; else
+  first run. Future periods follow the same rule.
+- **Targets**: every spending category in tree order with the budget that applies in the
+  month, the same rule as `budget_status` (`budget::applying`): the month's own over the
+  standing one, by the month's name. Read as stored, in the budget's currency; a group's
+  target is its own, not its children's sum; no budget is `None`, a zero is a target.
+- **N to review** counts the period's rows with no category that can take one: not
+  split, not a confirmed transfer leg, not a confirmed refund's money in, not excluded.
+  Suggested transfers and refunds still count; flags and Inbox suggestions don't change
+  it. It leaves out every split, so it differs on purpose from `needs_category` (the
+  v0.1 Uncategorised chip and the import summary), which counts a split with an
+  uncategorised line.
+
 ### Schedules and the forecast
 
 - **Missed** is derived in `schedule` (`OccurrenceState`): an occurrence's date plus

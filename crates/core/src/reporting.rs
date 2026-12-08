@@ -45,6 +45,7 @@
 //! | [`spending`] | `spending_by_category` |
 //! | [`net_worth`] | `net_worth_history` |
 //! | [`overview`] | `overview`: the app's Overview screen for one month |
+//! | [`home_state`] | `home_overview`: the Overview with Home's state, targets and "N to review" |
 //! | [`budget_status`] | `budget_status` |
 //! | [`rows`] | `search_transactions`, `uncategorized_transactions`, `merchant_history` |
 //! | [`catalog`] | `list_accounts`, `list_rules`, `list_reports` |
@@ -56,6 +57,7 @@ pub mod account_tree;
 pub mod balance;
 pub mod budget_status;
 pub mod catalog;
+pub mod home_state;
 pub mod ledger;
 pub mod linking;
 pub mod net_worth;
