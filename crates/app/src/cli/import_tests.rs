@@ -3,6 +3,8 @@
 //! says what each stored row kept back. Runs against a scratch database and
 //! the synthetic `fixtures/ofx/corrections-*.ofx`.
 
+use std::collections::BTreeMap;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 
 use orre_core::account::{self, AccountKind, NewAccount};
@@ -326,16 +328,32 @@ fn undo_says_what_happens_to_corrected_rows() {
 }
 
 /// The books an import can change, read back for before-and-after
-/// comparison: the schema version, every `setting` row, and how many
-/// transactions, import batches and balance snapshots there are. Test-only:
+/// comparison: the schema version, every `setting` row, every table in
+/// `sqlite_master` (its row count and a hash of every row, so an edit of an
+/// existing row shows), and every file in the database's directory (its
+/// size and a hash of its bytes, the WAL included). Hashed per table and
+/// per file, so a failing comparison names what changed. Test-only:
 /// SLI-168 extends it with the origin stamp.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct BooksSnapshot {
     schema_version: i64,
     settings: Vec<(String, String)>,
-    transactions: i64,
-    batches: i64,
-    balances: i64,
+    tables: BTreeMap<String, Digest>,
+    files: BTreeMap<String, Digest>,
+}
+
+/// A table's rows or a file's bytes: how many, and their hash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Digest {
+    len: u64,
+    hash: u64,
+}
+
+impl BooksSnapshot {
+    /// How many rows `table` has.
+    fn rows(&self, table: &str) -> u64 {
+        self.tables[table].len
+    }
 }
 
 fn books_snapshot(db: &Database) -> BooksSnapshot {
@@ -347,18 +365,79 @@ fn books_snapshot(db: &Database) -> BooksSnapshot {
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
-    let count = |table: &str| -> i64 {
-        conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
-            row.get(0)
-        })
+    let schema: Vec<(String, String)> = conn
+        .prepare("SELECT name, coalesce(sql, '') FROM sqlite_master WHERE type = 'table'")
         .unwrap()
-    };
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let mut tables = BTreeMap::new();
+    for (name, sql) in schema {
+        let quoted = format!("\"{}\"", name.replace('"', "\"\""));
+        let width = conn
+            .prepare(&format!("SELECT * FROM {quoted}"))
+            .unwrap()
+            .column_count();
+        // A WITHOUT ROWID table (`setting`) has no rowid: every column orders it.
+        let order = if sql.to_ascii_uppercase().contains("WITHOUT ROWID") {
+            (1..=width)
+                .map(|column| column.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        } else {
+            "rowid".to_owned()
+        };
+        let mut statement = conn
+            .prepare(&format!("SELECT * FROM {quoted} ORDER BY {order}"))
+            .unwrap();
+        let mut rows = statement.query([]).unwrap();
+        let (mut len, mut hasher) = (0, DefaultHasher::new());
+        while let Some(row) = rows.next().unwrap() {
+            for column in 0..width {
+                let value: rusqlite::types::Value = row.get(column).unwrap();
+                format!("{value:?}").hash(&mut hasher);
+            }
+            len += 1;
+        }
+        let hash = hasher.finish();
+        tables.insert(name, Digest { len, hash });
+    }
+    let mut files = BTreeMap::new();
+    let dir = db.path().parent().unwrap();
+    list_files(dir, dir, &mut files);
     BooksSnapshot {
         schema_version: db.schema_version().unwrap(),
         settings,
-        transactions: count("\"transaction\""),
-        batches: count("import_batch"),
-        balances: count("balance_snapshot"),
+        tables,
+        files,
+    }
+}
+
+/// Every file under `dir`, by its path from `root`.
+fn list_files(root: &Path, dir: &Path, out: &mut BTreeMap<String, Digest>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            list_files(root, &path, out);
+            continue;
+        }
+        let bytes = std::fs::read(&path).unwrap();
+        let mut hasher = DefaultHasher::new();
+        bytes.hash(&mut hasher);
+        let name = path
+            .strip_prefix(root)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let len = bytes.len() as u64;
+        out.insert(
+            name,
+            Digest {
+                len,
+                hash: hasher.finish(),
+            },
+        );
     }
 }
 
@@ -456,8 +535,8 @@ fn a_successful_csv_import_keeps_the_books_stamp() {
     let after = books_snapshot(&scratch.db);
     assert_eq!(after.schema_version, before.schema_version);
     assert_eq!(after.settings, before.settings);
-    assert_eq!(after.batches, before.batches + 1);
-    assert!(after.transactions > before.transactions);
+    assert_eq!(after.rows("import_batch"), before.rows("import_batch") + 1);
+    assert!(after.rows("transaction") > before.rows("transaction"));
 }
 
 /// An OFX file that states its account number adds the source-identity key
@@ -490,7 +569,7 @@ fn a_successful_ofx_import_adds_only_the_account_key() {
             .iter()
             .all(|row| after.settings.contains(row))
     );
-    assert_eq!(after.batches, before.batches + 1);
+    assert_eq!(after.rows("import_batch"), before.rows("import_batch") + 1);
 }
 
 /// A file with a balance and no rows has something to write, so it keeps
@@ -581,4 +660,52 @@ fn an_empty_ofx_reports_no_rows() {
     );
     assert!(!out.contains("already has every row"), "{out}");
     assert_eq!(books_snapshot(&scratch.db), before);
+}
+
+/// The books snapshot is stable when nothing is written, and notices an
+/// edit of an existing row (which leaves every count and setting as it
+/// was), a row in another table, and a stray file beside the database.
+#[test]
+fn the_books_snapshot_notices_a_write() {
+    let scratch = Scratch::new();
+    let first = books_snapshot(&scratch.db);
+    assert_eq!(
+        books_snapshot(&scratch.db),
+        first,
+        "a no-op changes nothing"
+    );
+    for table in [
+        "transaction",
+        "setting",
+        "sqlite_sequence",
+        "transaction_text",
+    ] {
+        assert!(first.tables.contains_key(table), "{table}");
+    }
+    for file in ["orre.db", "orre.db-wal", "orre.db-shm"] {
+        assert!(first.files.contains_key(file), "{file}");
+    }
+
+    let conn = rusqlite::Connection::open(scratch.db.path()).unwrap();
+    let edited = conn
+        .execute(
+            "UPDATE \"transaction\" SET merchant_display = 'EXAMPLE EDIT' \
+             WHERE id = (SELECT min(id) FROM \"transaction\")",
+            [],
+        )
+        .unwrap();
+    assert_eq!(edited, 1);
+    let after_edit = books_snapshot(&scratch.db);
+    assert_ne!(after_edit, first, "an edit of an existing row");
+
+    conn.execute(
+        "INSERT INTO category (key, label) VALUES ('example_test', 'Example')",
+        [],
+    )
+    .unwrap();
+    let after_insert = books_snapshot(&scratch.db);
+    assert_ne!(after_insert, after_edit, "a row in another table");
+
+    scratch.write("stray.tmp", b"x");
+    assert_ne!(books_snapshot(&scratch.db), after_insert, "a stray file");
 }

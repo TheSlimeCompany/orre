@@ -17,6 +17,7 @@
 use chrono::NaiveDate;
 use orre_core::account::{Account, AccountKind};
 use orre_core::id::AccountId;
+use orre_core::inert::{NAME_CAP, inert};
 use orre_core::money::Currency;
 use orre_core::statement::{RowProblem, SourceLocation, Statement, StatementLine};
 use orre_import::csv::{
@@ -611,11 +612,12 @@ fn default_account(
     }
 }
 
-/// Why a file Orre can't read is refused, here and by `orre import`.
+/// Why a file Orre can't read is refused, here and by `orre import`. The
+/// name is shown [`inert`]: it's whatever the file is called.
 pub(crate) fn unreadable(file: &SourceFile) -> String {
     format!(
         "Orre imports CSV, OFX and QFX files, and {} isn't one it can read.",
-        file.name()
+        inert(file.name(), NAME_CAP, false)
     )
 }
 
@@ -1025,6 +1027,31 @@ amount = { column = 3 }
         assert_eq!(
             Session::open(file, &presets(), &[], None).unwrap_err(),
             "Orre imports CSV, OFX and QFX files, and x.csv isn't one it can read."
+        );
+    }
+
+    /// The refusal shows the file's name inert: a line break, a terminal
+    /// escape or a bidi override in it can't add a line, colour or reorder
+    /// the caption (or a terminal, through `orre import`). A long name is
+    /// cut.
+    #[test]
+    fn a_refused_files_name_is_shown_inert() {
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        let file = SourceFile::from_bytes("x\nEvil\u{202E}fdp.exe\x1b[31m.csv", png.clone());
+        assert_eq!(
+            Session::open(file, &presets(), &[], None).unwrap_err(),
+            "Orre imports CSV, OFX and QFX files, and x Evil\\u{202e}fdp.exe\\u{1b}[31m.csv \
+             isn't one it can read."
+        );
+
+        let long = format!("{}.csv", "a".repeat(70));
+        let file = SourceFile::from_bytes(&long, png);
+        assert_eq!(
+            Session::open(file, &presets(), &[], None).unwrap_err(),
+            format!(
+                "Orre imports CSV, OFX and QFX files, and {}… isn't one it can read.",
+                "a".repeat(64)
+            )
         );
     }
 

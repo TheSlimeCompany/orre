@@ -292,6 +292,20 @@ fn an_image_named_as_a_csv_stays_on_file(cx: &mut TestAppContext) {
     });
 }
 
+/// The File step's "Reading …" caption shows the file's name inert.
+#[test]
+fn the_reading_caption_shows_the_name_inert() {
+    assert_eq!(reading_caption("statement.csv"), "Reading statement.csv…");
+    assert_eq!(
+        reading_caption("x\nEvil\u{202E}fdp.exe\x1b[31m.csv"),
+        "Reading x Evil\\u{202e}fdp.exe\\u{1b}[31m.csv…"
+    );
+    assert_eq!(
+        reading_caption(&"a".repeat(70)),
+        format!("Reading {}……", "a".repeat(64))
+    );
+}
+
 /// The bank's corrections (R.4): the Review step counts them and says what
 /// importing does, its button names them, and pressing it accepts them.
 #[gpui_kit::test]

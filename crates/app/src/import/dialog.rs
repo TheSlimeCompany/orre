@@ -41,6 +41,7 @@ use gpui_kit::{
 use orre_core::account::{Account, AccountKind};
 use orre_core::id::AccountId;
 use orre_core::import::{Committed, Error as ImportError};
+use orre_core::inert::{NAME_CAP, inert};
 use orre_core::money::{Currency, DecimalMark};
 use orre_core::statement::Statement;
 use orre_import::SourceFile;
@@ -102,6 +103,11 @@ const NONE_IMPORTABLE_ROW: &str = "No accounts to import into";
 /// What File says when "Choose file…" can't open the system's dialog.
 const NO_FILE_DIALOG: &str =
     "Orre couldn't open a file dialog. Drop the file onto this window instead.";
+
+/// The File step's caption while a file is read, its name shown [`inert`].
+fn reading_caption(name: &str) -> String {
+    format!("Reading {}…", inert(name, NAME_CAP, false))
+}
 
 /// Why there's nowhere to import, when no account can take an import:
 /// [`NO_ACCOUNTS`] or [`NONE_IMPORTABLE`].
@@ -1291,7 +1297,7 @@ impl ImportDialog {
 
     fn render_file(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let reading = match &self.busy {
-            Some(Busy::Reading(name)) => Some(format!("Reading {name}…")),
+            Some(Busy::Reading(name)) => Some(reading_caption(name)),
             Some(Busy::Loading) => Some("Reading your accounts…".to_owned()),
             _ => None,
         };
