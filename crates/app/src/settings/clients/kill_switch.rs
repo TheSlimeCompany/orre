@@ -555,6 +555,45 @@ fn add_a_clients_chips_only_fill_in_a_name_and_a_client_is_never_added_twice(
     );
 }
 
+/// Connect's footer tells the truth about the kill switch: while AI access
+/// is off an enabled client can't read anything, so it says that rather
+/// than its level; turning AI access on brings the level line back.
+#[gpui_kit::test]
+fn connect_says_ai_access_is_off_while_the_kill_switch_is_off(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, settings, cx) = open(cx, &scratch);
+    click("add-client", cx);
+    click("add-chip-pi", cx);
+    click("enable-confirm", cx);
+    click("setup-done", cx);
+    click(KILL_SWITCH, cx);
+    assert!(!ai_on(&settings, cx));
+
+    let footer = |cx: &mut VisualTestContext| {
+        dialog(&shell, &settings, cx)
+            .expect("Connect pi on top")
+            .fields
+            .into_iter()
+            .find(|(label, _)| label == "footer")
+            .map(|(_, line)| line)
+    };
+    click("client-menu-pi", cx);
+    click("option-show-setup", cx);
+    assert_eq!(
+        footer(cx).as_deref(),
+        Some("pi is enabled, but AI access is off, so it can't read Orre.")
+    );
+
+    cx.update(|_, cx| settings.update(cx, |settings, cx| settings.set_ai_on(true, cx)));
+    redraw(cx);
+    assert!(ai_on(&settings, cx));
+    assert_eq!(
+        footer(cx).as_deref(),
+        Some("pi is on, and may read totals only."),
+        "the open dialog follows the switch"
+    );
+}
+
 /// SLI-157 F2/F3: Add a client asks core, not only the list as last read.
 /// A request that arrived since (no reload) and an ignored client (never
 /// listed) are refused, the error is shown, and their rows are unchanged.
