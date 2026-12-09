@@ -154,7 +154,8 @@ M1.20–M1.27 have no CLI commands yet.
 - `setting`: the kill switch, the pseudonym key, the import's account key (R.13), the
   window state (`setting::WindowState`), and the month start
   (`setting::month_start`, M4.11).
-- `mcp_client`: enable, level, revoke, ignore, `requested`; `enable_at`,
+- `mcp_client`: enable, level, revoke, ignore, `requested`; `enable_at` (asked or
+  added, `Enabling`),
   `turn_off`/`turn_on` (keeping the level) and `remove` (M3.15). `V11__mcp.sql`.
 - `access_log`: append, list, 12-month retention; `access_log::activity` (pages, counts,
   per-client activity, argument lines; M3.15); `access_log::pending`, calls refused while

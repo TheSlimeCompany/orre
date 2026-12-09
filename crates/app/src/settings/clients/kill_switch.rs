@@ -17,7 +17,7 @@ use gpui_kit::{
 };
 use orre_core::access_log::{self, NewEntry, Outcome};
 use orre_core::db::Database;
-use orre_core::mcp_client::{self, AccessLevel, ClientAccess, ClientName};
+use orre_core::mcp_client::{self, AccessLevel, ClientAccess, ClientName, Enabling};
 use orre_core::setting;
 use orre_core::watch::Topic;
 use orre_mcp::access::{self, Gate};
@@ -56,8 +56,20 @@ impl Scratch {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("orre.db");
         let mut db = Database::open(&path).unwrap();
-        mcp_client::enable_at(&mut db, &name("claude-code"), AccessLevel::Standard).unwrap();
-        mcp_client::enable_at(&mut db, &name("codex"), AccessLevel::Pseudonymous).unwrap();
+        mcp_client::enable_at(
+            &mut db,
+            &name("claude-code"),
+            AccessLevel::Standard,
+            Enabling::Added,
+        )
+        .unwrap();
+        mcp_client::enable_at(
+            &mut db,
+            &name("codex"),
+            AccessLevel::Pseudonymous,
+            Enabling::Added,
+        )
+        .unwrap();
         mcp_client::turn_off(&mut db, &name("codex")).unwrap();
         mcp_client::record_requested(&mut db, &name("my-agent")).unwrap();
         Self { _dir: dir, path }
@@ -430,6 +442,10 @@ fn add_a_client_opens_empty_over_settings_and_cancel_returns_to_it(cx: &mut Test
                 ("Client".to_owned(), String::new()),
                 ("Name".to_owned(), String::new()),
                 ("Level".to_owned(), "Aggregate · totals only".to_owned()),
+                (
+                    "footer".to_owned(),
+                    "Next, Orre shows what to paste into the client.".to_owned()
+                ),
             ],
             error: None,
             actions: vec![button("Cancel"), button("Add")],
@@ -460,6 +476,45 @@ fn add_a_client_opens_empty_over_settings_and_cancel_returns_to_it(cx: &mut Test
     let enable = top::<EnableDialog>(&shell, cx).expect("Enable on top");
     assert!(!enable.read_with(cx, |enable, _| enable.is_adding()));
     assert!(!settings_open(&shell, cx), "it replaces Settings");
+}
+
+/// SLI-157 I2: Add a client names the client in its button and footer
+/// only once the typed text is a valid name; until then they read as for
+/// an empty field, so text that can't be added is never echoed as a name.
+#[gpui_kit::test]
+fn add_a_client_names_only_a_valid_name(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, settings, cx) = open(cx, &scratch);
+    click("add-client", cx);
+    let add = top::<EnableDialog>(&shell, cx).expect("Add a client on top");
+    let shown = |typed: &str, cx: &mut VisualTestContext| {
+        let typed = typed.to_owned();
+        cx.update(|window, cx| {
+            add.update(cx, |add, cx| add.fill_in(&typed, window, cx));
+        });
+        redraw(cx);
+        let shown = dialog(&shell, &settings, cx).expect("Add a client");
+        let footer = shown
+            .fields
+            .iter()
+            .find(|(label, _)| label == "footer")
+            .map(|(_, line)| line.clone());
+        (shown.actions[1].clone(), footer)
+    };
+    let neutral = (
+        button("Add"),
+        Some("Next, Orre shows what to paste into the client.".to_owned()),
+    );
+    for invalid in ["my agent!", "my agent", "agent!", &"a".repeat(70)] {
+        assert_eq!(shown(invalid, cx), neutral, "{invalid:?}");
+    }
+    assert_eq!(
+        shown("pi", cx),
+        (
+            button("Add pi"),
+            Some("Next, Orre shows what to paste into pi.".to_owned())
+        )
+    );
 }
 
 #[gpui_kit::test]
@@ -541,6 +596,94 @@ fn add_a_clients_chips_only_fill_in_a_name_and_a_client_is_never_added_twice(
         !rows.to_lowercase().contains("local"),
         "no row says local: {rows}"
     );
+}
+
+/// Connect's footer tells the truth about the kill switch: while AI access
+/// is off an enabled client can't read anything, so it says that rather
+/// than its level; turning AI access on brings the level line back.
+#[gpui_kit::test]
+fn connect_says_ai_access_is_off_while_the_kill_switch_is_off(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, settings, cx) = open(cx, &scratch);
+    click("add-client", cx);
+    click("add-chip-pi", cx);
+    click("enable-confirm", cx);
+    click("setup-done", cx);
+    click(KILL_SWITCH, cx);
+    assert!(!ai_on(&settings, cx));
+
+    let footer = |cx: &mut VisualTestContext| {
+        dialog(&shell, &settings, cx)
+            .expect("Connect pi on top")
+            .fields
+            .into_iter()
+            .find(|(label, _)| label == "footer")
+            .map(|(_, line)| line)
+    };
+    click("client-menu-pi", cx);
+    click("option-show-setup", cx);
+    assert_eq!(
+        footer(cx).as_deref(),
+        Some("pi is enabled, but AI access is off, so it can't read Orre.")
+    );
+
+    cx.update(|_, cx| settings.update(cx, |settings, cx| settings.set_ai_on(true, cx)));
+    redraw(cx);
+    assert!(ai_on(&settings, cx));
+    assert_eq!(
+        footer(cx).as_deref(),
+        Some("pi is on, and may read totals only."),
+        "the open dialog follows the switch"
+    );
+}
+
+/// SLI-157 F2/F3: Add a client asks core, not only the list as last read.
+/// A request that arrived since (no reload) and an ignored client (never
+/// listed) are refused, the error is shown, and their rows are unchanged.
+#[gpui_kit::test]
+fn add_a_client_refuses_a_name_the_list_doesnt_show(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    mcp_client::record_requested(&mut scratch.db(), &name("hidden-agent")).unwrap();
+    mcp_client::ignore(&mut scratch.db(), &name("hidden-agent")).unwrap();
+    let (shell, settings, cx) = open(cx, &scratch);
+    mcp_client::record_requested(&mut scratch.db(), &name("late-agent")).unwrap();
+    let row = |client: &str| {
+        mcp_client::get(&scratch.db().reader().unwrap(), &name(client))
+            .unwrap()
+            .expect("the client has a row")
+    };
+
+    for (client, access) in [
+        ("late-agent", ClientAccess::Requested),
+        ("hidden-agent", ClientAccess::Ignored),
+    ] {
+        assert!(
+            cx.update(|_, cx| {
+                let ai = settings.read(cx).ai();
+                ai.client(&name(client)).is_none() && ai.request(&name(client)).is_none()
+            }),
+            "{client} isn't in the list as read"
+        );
+        let before = row(client);
+        click("add-client", cx);
+        let add = top::<EnableDialog>(&shell, cx).expect("Add a client on top");
+        cx.update(|window, cx| window.input(client, cx));
+        redraw(cx);
+        assert_eq!(typed(&add, cx).as_deref(), Some(client));
+        click("enable-confirm", cx);
+        assert_eq!(
+            dialog(&shell, &settings, cx).and_then(|shown| shown.error),
+            Some(format!(
+                "The AI client `{client}` already exists, even if it isn't listed; \
+                 choose another name."
+            ))
+        );
+        assert!(top::<EnableDialog>(&shell, cx).is_some(), "still open");
+        assert_eq!(scratch.access(client), access);
+        assert_eq!(row(client), before, "{client}'s row is unchanged");
+        press("escape", cx);
+        assert!(settings_open(&shell, cx));
+    }
 }
 
 #[gpui_kit::test]

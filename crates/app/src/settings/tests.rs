@@ -7,7 +7,7 @@ use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use orre_core::access_log::{self, NewEntry, Outcome};
 use orre_core::backup;
 use orre_core::db::Database;
-use orre_core::mcp_client::{self, AccessLevel, ClientAccess, ClientName};
+use orre_core::mcp_client::{self, AccessLevel, ClientAccess, ClientName, Enabling};
 use orre_core::setting;
 use tempfile::TempDir;
 
@@ -35,7 +35,13 @@ impl Scratch {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("orre.db");
         let mut db = Database::open(&path).unwrap();
-        mcp_client::enable_at(&mut db, &name("claude-code"), AccessLevel::Standard).unwrap();
+        mcp_client::enable_at(
+            &mut db,
+            &name("claude-code"),
+            AccessLevel::Standard,
+            Enabling::Added,
+        )
+        .unwrap();
         mcp_client::record_requested(&mut db, &name("my-agent")).unwrap();
         for (client, outcome, rows) in [
             ("claude-code", Outcome::Ok, 37),
@@ -886,6 +892,7 @@ fn an_unasked_reload_keeps_the_selected_client_and_an_open_dialog(cx: &mut TestA
         &mut scratch.db(),
         &name("aaa-agent"),
         AccessLevel::Aggregate,
+        Enabling::Added,
     )
     .unwrap();
     mcp_client::record_requested(&mut scratch.db(), &name("new-agent")).unwrap();
@@ -918,6 +925,7 @@ fn reload_clients_reads_in_the_background(cx: &mut TestAppContext) {
         &mut scratch.db(),
         &name("aaa-agent"),
         AccessLevel::Aggregate,
+        Enabling::Added,
     )
     .unwrap();
 
@@ -956,6 +964,7 @@ fn a_newer_clients_read_replaces_the_one_in_flight(cx: &mut TestAppContext) {
         &mut scratch.db(),
         &name("aaa-agent"),
         AccessLevel::Aggregate,
+        Enabling::Added,
     )
     .unwrap();
 

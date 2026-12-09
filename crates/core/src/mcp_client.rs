@@ -14,9 +14,10 @@
 //!   enabled; every call is refused.
 //! - **known**: the user answered by enabling it ([`enable`], which starts
 //!   at `aggregate`, or [`enable_at`], the app's Enable dialog, at the level
-//!   chosen). [`revoke`] keeps it known but not enabled, its level back at
-//!   `aggregate`; [`turn_off`] and [`turn_on`] (the app's per-client switch,
-//!   M3.15) keep its level.
+//!   chosen), or added it by name ([`enable_at`] with [`Enabling::Added`],
+//!   which refuses a name that has any row). [`revoke`] keeps it known but
+//!   not enabled, its level back at `aggregate`; [`turn_off`] and
+//!   [`turn_on`] (the app's per-client switch, M3.15) keep its level.
 //! - **ignored**: the user hid the request ([`ignore`]). Not enabled.
 //!
 //! [`remove`] deletes a client's row: its level is forgotten, its log,
@@ -146,6 +147,17 @@ pub enum Error {
     /// choosing a level, not turned back on.
     #[error("the AI client `{0}` hasn't been enabled yet; enable it and choose its level")]
     NeverEnabled(ClientName),
+
+    /// Adding a client by a name that already has a row, whatever its
+    /// status: adding never changes an existing client. Ignored clients
+    /// aren't listed in the app, hence "even if it isn't listed".
+    #[error("the AI client `{0}` already exists, even if it isn't listed; choose another name")]
+    AlreadyAClient(ClientName),
+
+    /// Enabling a client that already is: its level changes through
+    /// [`set_level`], never by enabling it again.
+    #[error("the AI client `{0}` is already enabled; change its level instead")]
+    AlreadyEnabled(ClientName),
 
     #[error(transparent)]
     Setting(#[from] crate::setting::Error),
@@ -361,22 +373,60 @@ pub fn ignore(db: &mut Database, name: &ClientName) -> Result<(), Error> {
     Ok(())
 }
 
+/// Why [`enable_at`] is enabling a client, which decides what an existing
+/// row means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Enabling {
+    /// Answering a client that asked: the Enable dialog on a request (or an
+    /// ignored or turned-off client). Its row is expected, and is enabled
+    /// at the level chosen; one already enabled is refused
+    /// ([`Error::AlreadyEnabled`]). With no row (removed since the dialog
+    /// opened) the client is created, as the user chose to enable it.
+    Asked,
+    /// Adding a client by its typed name (Add a client): any row with that
+    /// exact name, whatever its status, is refused ([`Error::AlreadyAClient`]).
+    /// Names compare case-sensitively, so `QA-reader` beside `qa-reader` is
+    /// a new client.
+    Added,
+}
+
 /// Enables `name` at `level`: the app's Enable dialog, which chooses the
-/// level as it enables (starting from `aggregate`, the least shared). As
-/// [`enable`] followed by [`set_level`], in one transaction.
+/// level as it enables (starting from `aggregate`, the least shared), and
+/// Add a client. `how` says which ([`Enabling`]). The row is read and
+/// written in one transaction, and written with a plain `INSERT` or an
+/// `UPDATE` of a client that isn't enabled: an existing client's level is
+/// never overwritten here (that is [`set_level`]).
 pub fn enable_at(
     db: &mut Database,
     name: &ClientName,
     level: AccessLevel,
+    how: Enabling,
 ) -> Result<ClientInfo, Error> {
     let tx = db.conn_mut().transaction()?;
-    tx.execute(
-        "INSERT INTO mcp_client (name, status, enabled, access_level) \
-         VALUES (?1, 'known', 1, ?2) \
-         ON CONFLICT (name) DO UPDATE SET \
-             access_level = excluded.access_level, status = 'known', enabled = 1",
-        params![name.as_str(), level],
-    )?;
+    match (how, get_on(&tx, name)?) {
+        (Enabling::Added, Some(_)) => return Err(Error::AlreadyAClient(name.clone())),
+        (Enabling::Asked, Some(info)) if info.enabled => {
+            return Err(Error::AlreadyEnabled(name.clone()));
+        }
+        (Enabling::Asked, Some(_)) => {
+            let changed = tx.execute(
+                "UPDATE mcp_client SET status = 'known', enabled = 1, access_level = ?2 \
+                 WHERE name = ?1 AND enabled = 0",
+                params![name.as_str(), level],
+            )?;
+            if changed != 1 {
+                return Err(Error::AlreadyEnabled(name.clone()));
+            }
+        }
+        // No conflict clause: a row that appeared anyway fails the INSERT.
+        (_, None) => {
+            tx.execute(
+                "INSERT INTO mcp_client (name, status, enabled, access_level) \
+                 VALUES (?1, 'known', 1, ?2)",
+                params![name.as_str(), level],
+            )?;
+        }
+    }
     crate::setting::ensure_pseudonym_key_on(&tx)?;
     let info = get_on(&tx, name)?.ok_or_else(|| Error::NotFound(name.clone()))?;
     tx.commit()?;
@@ -570,7 +620,7 @@ mod tests {
         let reader = db.reader().unwrap();
         let agent = name("my-agent");
         record_requested(&mut db, &agent).unwrap();
-        let info = enable_at(&mut db, &agent, AccessLevel::Pseudonymous).unwrap();
+        let info = enable_at(&mut db, &agent, AccessLevel::Pseudonymous, Enabling::Asked).unwrap();
         assert_eq!(
             (info.status, info.enabled, info.level),
             (ClientStatus::Known, true, AccessLevel::Pseudonymous)
@@ -579,11 +629,147 @@ mod tests {
         // An ignored client can be enabled again, at the level chosen.
         ignore(&mut db, &agent).unwrap();
         assert_eq!(
-            enable_at(&mut db, &agent, AccessLevel::Aggregate)
+            enable_at(&mut db, &agent, AccessLevel::Aggregate, Enabling::Asked)
                 .unwrap()
                 .level,
             AccessLevel::Aggregate
         );
+    }
+
+    /// Add a client never changes a client that exists (SLI-157 F2/F3):
+    /// every status is refused and its row is left exactly as it was.
+    #[test]
+    fn adding_refuses_an_existing_name_and_leaves_it_as_it_was() {
+        let (_dir, mut db) = db();
+        let reader = db.reader().unwrap();
+        let on = name("on-agent");
+        enable_at(&mut db, &on, AccessLevel::Standard, Enabling::Added).unwrap();
+        let off = name("off-agent");
+        enable_at(&mut db, &off, AccessLevel::Pseudonymous, Enabling::Added).unwrap();
+        turn_off(&mut db, &off).unwrap();
+        let asking = name("asking-agent");
+        record_requested(&mut db, &asking).unwrap();
+        let hidden = name("hidden-agent");
+        record_requested(&mut db, &hidden).unwrap();
+        ignore(&mut db, &hidden).unwrap();
+
+        for (client, status) in [
+            (&on, ClientStatus::Known),
+            (&off, ClientStatus::Known),
+            (&asking, ClientStatus::Requested),
+            (&hidden, ClientStatus::Ignored),
+        ] {
+            let before = get(&reader, client).unwrap().unwrap();
+            assert_eq!(before.status, status);
+            let refused = enable_at(&mut db, client, AccessLevel::Aggregate, Enabling::Added);
+            assert!(
+                matches!(&refused, Err(Error::AlreadyAClient(named)) if named == client),
+                "{client}: {refused:?}"
+            );
+            assert_eq!(get(&reader, client).unwrap().unwrap(), before, "{client}");
+        }
+        assert_eq!(
+            access(&reader, &on).unwrap(),
+            ClientAccess::Enabled(AccessLevel::Standard)
+        );
+        assert_eq!(access(&reader, &off).unwrap(), ClientAccess::Revoked);
+        assert_eq!(
+            stored_level(&reader, &off).unwrap(),
+            Some(AccessLevel::Pseudonymous)
+        );
+    }
+
+    /// Names compare as stored, case-sensitively: `QA-reader` beside
+    /// `qa-reader` is a second client.
+    #[test]
+    fn adding_compares_names_case_sensitively() {
+        let (_dir, mut db) = db();
+        let reader = db.reader().unwrap();
+        enable_at(
+            &mut db,
+            &name("qa-reader"),
+            AccessLevel::Standard,
+            Enabling::Added,
+        )
+        .unwrap();
+        let info = enable_at(
+            &mut db,
+            &name("QA-reader"),
+            AccessLevel::Aggregate,
+            Enabling::Added,
+        )
+        .unwrap();
+        assert_eq!(info.name.as_str(), "QA-reader");
+        let names: Vec<_> = list(&reader)
+            .unwrap()
+            .into_iter()
+            .map(|info| (info.name.as_str().to_owned(), info.level))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("QA-reader".to_owned(), AccessLevel::Aggregate),
+                ("qa-reader".to_owned(), AccessLevel::Standard),
+            ]
+        );
+    }
+
+    /// Answering a client that is already enabled is refused: its level
+    /// changes through `set_level`, never by enabling it again.
+    #[test]
+    fn asking_again_never_overwrites_an_enabled_clients_level() {
+        let (_dir, mut db) = db();
+        let reader = db.reader().unwrap();
+        let agent = name("my-agent");
+        record_requested(&mut db, &agent).unwrap();
+        enable_at(&mut db, &agent, AccessLevel::Standard, Enabling::Asked).unwrap();
+        let before = get(&reader, &agent).unwrap().unwrap();
+        assert!(matches!(
+            enable_at(&mut db, &agent, AccessLevel::Aggregate, Enabling::Asked),
+            Err(Error::AlreadyEnabled(_))
+        ));
+        assert_eq!(get(&reader, &agent).unwrap().unwrap(), before);
+        assert_eq!(
+            access(&reader, &agent).unwrap(),
+            ClientAccess::Enabled(AccessLevel::Standard)
+        );
+    }
+
+    /// Answering a client the user turned off enables it again, at the
+    /// level chosen now, not the one it kept.
+    #[test]
+    fn asking_enables_a_turned_off_client_at_the_chosen_level() {
+        let (_dir, mut db) = db();
+        let reader = db.reader().unwrap();
+        let agent = name("my-agent");
+        enable_at(&mut db, &agent, AccessLevel::Standard, Enabling::Added).unwrap();
+        turn_off(&mut db, &agent).unwrap();
+        let info = enable_at(&mut db, &agent, AccessLevel::Aggregate, Enabling::Asked).unwrap();
+        assert_eq!(
+            (info.status, info.enabled, info.level),
+            (ClientStatus::Known, true, AccessLevel::Aggregate)
+        );
+        assert_eq!(
+            access(&reader, &agent).unwrap(),
+            ClientAccess::Enabled(AccessLevel::Aggregate)
+        );
+    }
+
+    /// Answering a client whose row is gone (removed since the dialog
+    /// opened) creates it, enabled at the level chosen.
+    #[test]
+    fn asking_with_no_row_creates_the_client_enabled() {
+        let (_dir, mut db) = db();
+        let reader = db.reader().unwrap();
+        let agent = name("my-agent");
+        assert_eq!(get(&reader, &agent).unwrap(), None);
+        let info = enable_at(&mut db, &agent, AccessLevel::Pseudonymous, Enabling::Asked).unwrap();
+        assert_eq!(
+            (info.status, info.enabled, info.level),
+            (ClientStatus::Known, true, AccessLevel::Pseudonymous)
+        );
+        assert_eq!(get(&reader, &agent).unwrap(), Some(info));
+        assert!(crate::setting::pseudonym_key(&reader).unwrap().is_some());
     }
 
     #[test]
@@ -591,7 +777,7 @@ mod tests {
         let (_dir, mut db) = db();
         let reader = db.reader().unwrap();
         let codex = name("codex");
-        enable_at(&mut db, &codex, AccessLevel::Standard).unwrap();
+        enable_at(&mut db, &codex, AccessLevel::Standard, Enabling::Added).unwrap();
         turn_off(&mut db, &codex).unwrap();
         assert_eq!(access(&reader, &codex).unwrap(), ClientAccess::Revoked);
         assert_eq!(
@@ -629,7 +815,7 @@ mod tests {
         let (_dir, mut db) = db();
         let reader = db.reader().unwrap();
         let codex = name("codex");
-        enable_at(&mut db, &codex, AccessLevel::Standard).unwrap();
+        enable_at(&mut db, &codex, AccessLevel::Standard, Enabling::Added).unwrap();
         crate::access_log::append(
             &mut db,
             &crate::access_log::NewEntry {

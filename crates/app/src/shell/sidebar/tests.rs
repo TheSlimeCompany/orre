@@ -6,7 +6,7 @@ use gpui_kit::{
 use orre_core::access_log::{self, NewEntry, Outcome};
 use orre_core::db::Database;
 use orre_core::inbox as core_inbox;
-use orre_core::mcp_client::{self, AccessLevel, ClientName};
+use orre_core::mcp_client::{self, AccessLevel, ClientName, Enabling};
 use orre_core::setting;
 use tempfile::TempDir;
 
@@ -594,7 +594,7 @@ const HISTORY_CLIENT: &str = "claude-code";
 fn seed_ai_history(path: &std::path::Path) -> AiHistory {
     let mut db = Database::open(path).unwrap();
     let client = ClientName::new(HISTORY_CLIENT).unwrap();
-    mcp_client::enable_at(&mut db, &client, AccessLevel::Pseudonymous).unwrap();
+    mcp_client::enable_at(&mut db, &client, AccessLevel::Pseudonymous, Enabling::Added).unwrap();
     drop(db);
     // A raw insert: `access_log::append` times a call now, and the log is
     // append-only (no UPDATE), so this is how a call gets an earlier `at`.

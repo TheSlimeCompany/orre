@@ -55,15 +55,25 @@ impl SetupDialog {
         cx.emit(DialogClosed);
     }
 
-    /// "pi is on, and may read totals only.", while it's on.
+    /// "pi is on, and may read totals only.", while it's on; while AI access
+    /// (the kill switch) is off every call is refused, so it says that
+    /// instead. Nothing while the client is off.
     fn status(&self, cx: &gpui_kit::App) -> Option<String> {
-        let client = self.settings.read(cx).ai().client(&self.name)?;
+        let ai = self.settings.read(cx).ai();
+        let client = ai.client(&self.name)?;
         client.enabled.then(|| {
-            format!(
-                "{} is on, and may read {}.",
-                self.name,
-                level_words(client.level).to_lowercase()
-            )
+            if ai.on {
+                format!(
+                    "{} is on, and may read {}.",
+                    self.name,
+                    level_words(client.level).to_lowercase()
+                )
+            } else {
+                format!(
+                    "{} is enabled, but AI access is off, so it can't read Orre.",
+                    self.name
+                )
+            }
         })
     }
 

@@ -15,9 +15,15 @@
 //! Add a client, stacked over Settings: the client chips ([`CHIPS`]), the
 //! `--client` name (empty, or filled in by a chip; editable; it isn't a
 //! password), and the same Level. "Add {name}" enables it, then Connect
-//! ([`super::setup`]) shows what to paste. A chip only fills in a name:
-//! Orre stores nothing about the chip, or where a client's model runs. A
-//! name that is already a client is refused, so adding never changes one.
+//! ([`super::setup`]) shows what to paste. The button and the footer name
+//! the client only once the typed text is a valid name (`shown_name`);
+//! until then they read "Add" and "…into the client." A chip only fills in
+//! a name: Orre stores nothing about the chip, or where a client's model
+//! runs. A name that is already a client is refused, so adding never
+//! changes one: core refuses any name with a row ([`Enabling::Added`]),
+//! including a request that arrived since the list was read and an ignored
+//! one, which isn't listed; a client listed here is refused before core is
+//! asked.
 
 use chrono::NaiveDateTime;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -26,7 +32,7 @@ use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
 };
-use orre_core::mcp_client::{AccessLevel, ClientName};
+use orre_core::mcp_client::{AccessLevel, ClientName, Enabling};
 
 use crate::accounts::DialogClosed;
 use crate::theme::tokens::{color, size, spacing, typography};
@@ -170,13 +176,13 @@ impl EnableDialog {
     /// Enables the client, or says why it can't.
     pub fn submit(&mut self, cx: &mut Context<Self>) {
         let level = self.level;
-        let name = match &self.adding {
-            None => Ok(self.name.clone()),
-            Some(adding) => self.added_name(adding.typed.trim(), cx),
+        let (name, how) = match &self.adding {
+            None => (Ok(self.name.clone()), Enabling::Asked),
+            Some(adding) => (self.added_name(adding.typed.trim(), cx), Enabling::Added),
         };
         let result = name.and_then(|name| {
             self.settings
-                .update(cx, |settings, cx| settings.enable(&name, level, cx))
+                .update(cx, |settings, cx| settings.enable(&name, level, how, cx))
                 .map(|()| name)
         });
         match result {
@@ -196,7 +202,9 @@ impl EnableDialog {
     }
 
     /// The name Add a client adds: a valid name that isn't listed yet, so
-    /// adding never changes a client the user already has.
+    /// adding never changes a client the user already has. Only the list
+    /// as last read: it says so in the row's terms, and core's check
+    /// ([`Enabling::Added`]) catches the names the list doesn't show.
     fn added_name(&self, typed: &str, cx: &Context<Self>) -> Result<ClientName, SharedString> {
         let name = ClientName::new(typed).map_err(|error| super::sentence(&error.to_string()))?;
         if self.settings.read(cx).ai().client(&name).is_some() {
@@ -275,9 +283,21 @@ impl EnableDialog {
             .map(|(label, _)| *label)
     }
 
-    /// Add a client's primary: "Add pi".
+    /// Add a client's primary: "Add pi", or "Add" until the typed text is
+    /// a valid name.
     fn add_label(typed: &str) -> String {
-        format!("Add {}", typed.trim()).trim_end().to_owned()
+        match shown_name(typed) {
+            Some(name) => format!("Add {name}"),
+            None => "Add".to_owned(),
+        }
+    }
+
+    /// Add a client's footer: what comes next, for the name it would add.
+    fn next_step(typed: &str) -> String {
+        match shown_name(typed) {
+            Some(name) => format!("Next, Orre shows what to paste into {name}."),
+            None => "Next, Orre shows what to paste into the client.".to_owned(),
+        }
     }
 
     /// What the dialog shows, as plain data (test-only, ROADMAP U.3).
@@ -297,6 +317,7 @@ impl EnableDialog {
                         "Level".to_owned(),
                         format!("{} · {}", level_label(self.level), level_hint(self.level)),
                     ),
+                    ("footer".to_owned(), Self::next_step(&adding.typed)),
                 ],
                 error: self.error.as_ref().map(ToString::to_string),
                 actions: vec![
@@ -402,10 +423,7 @@ impl Render for EnableDialog {
                         )))
                         .child(fields),
                     Self::add_label(&adding.typed),
-                    Some(match adding.typed.trim() {
-                        "" => "Next, Orre shows what to paste into the client.".to_owned(),
-                        name => format!("Next, Orre shows what to paste into {name}."),
-                    }),
+                    Some(Self::next_step(&adding.typed)),
                 )
             }
         };
@@ -430,5 +448,50 @@ impl Render for EnableDialog {
             .on_cancel(move |_, cx| {
                 let _ = on_cancel.update(cx, |this, cx| this.cancel(cx));
             })
+    }
+}
+
+/// The name Add a client's button and footer show: the typed text, trimmed,
+/// only when it is a valid client name, so text that can't be added (a
+/// space, a disallowed character, too long) is never echoed back as one.
+/// Submitting still says why it's refused.
+fn shown_name(typed: &str) -> Option<ClientName> {
+    ClientName::new(typed.trim()).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EnableDialog, shown_name};
+
+    #[test]
+    fn only_a_valid_name_is_shown() {
+        for typed in [
+            "",
+            "   ",
+            "my agent!",
+            "my agent",
+            "agent!",
+            "orre",
+            &"a".repeat(65),
+        ] {
+            assert_eq!(shown_name(typed), None, "{typed:?}");
+            assert_eq!(EnableDialog::add_label(typed), "Add");
+            assert_eq!(
+                EnableDialog::next_step(typed),
+                "Next, Orre shows what to paste into the client."
+            );
+        }
+        for typed in ["pi", " pi ", &"a".repeat(64)] {
+            let name = typed.trim();
+            assert_eq!(
+                shown_name(typed).map(|n| n.to_string()).as_deref(),
+                Some(name)
+            );
+            assert_eq!(EnableDialog::add_label(typed), format!("Add {name}"));
+            assert_eq!(
+                EnableDialog::next_step(typed),
+                format!("Next, Orre shows what to paste into {name}.")
+            );
+        }
     }
 }
