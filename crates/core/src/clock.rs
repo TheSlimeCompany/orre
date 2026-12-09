@@ -42,6 +42,21 @@ pub fn local(times: &[DateTime<Utc>]) -> rusqlite::Result<Vec<NaiveDateTime>> {
         .collect()
 }
 
+/// `time`, a wall-clock time in the computer's time zone, as UTC, with the
+/// offset that applied at that local time (daylight saving included): the
+/// reverse of [`local`]. SQLite's `utc` modifier reads the time to its left
+/// as local.
+pub fn utc_of_local(time: NaiveDateTime) -> rusqlite::Result<DateTime<Utc>> {
+    let conn = Connection::open_in_memory()?;
+    let local = time.format("%Y-%m-%d %H:%M:%S%.3f").to_string();
+    let utc: String = conn.query_row(
+        "SELECT strftime('%Y-%m-%d %H:%M:%f', ?1, 'utc')",
+        [local],
+        |row| row.get(0),
+    )?;
+    Ok(parse(&utc)?.and_utc())
+}
+
 /// `time` as the database stores times: UTC, `YYYY-MM-DDTHH:MM:SS.SSSZ`,
 /// so it compares with stored times as text.
 pub fn stored(time: DateTime<Utc>) -> String {

@@ -71,9 +71,11 @@ pub fn local(time: DateTime<Utc>) -> chrono::NaiveDateTime {
 /// Where the access log's Today starts: today's date at 00:00, local, as
 /// a stored UTC timestamp.
 fn start_of_today(clock: &Clock) -> String {
-    let offset = local(clock.now) - clock.now.naive_utc();
-    let midnight = clock.today.and_hms_opt(0, 0, 0).unwrap_or_default() - offset;
-    activity::timestamp(midnight.and_utc())
+    let local_midnight = clock.today.and_hms_opt(0, 0, 0).unwrap_or_default();
+    // Local midnight's own offset, not the offset now: on a day the clocks
+    // change, the two differ once they have.
+    let midnight = clock::utc_of_local(local_midnight).unwrap_or_else(|_| local_midnight.and_utc());
+    activity::timestamp(midnight)
 }
 
 #[cfg(test)]
@@ -543,6 +545,139 @@ mod tests {
         };
         let log = store.load_log(&today, &clock, None).unwrap();
         assert_eq!(log.rows.len(), 6, "today's six rows, not yesterday's");
+    }
+
+    /// Set in the child process that re-runs a test under Europe/London, so
+    /// the child runs the checks instead of starting a child of its own.
+    #[cfg(unix)]
+    const LONDON_CHILD: &str = "ORRE_START_OF_TODAY_LONDON_CHILD";
+
+    /// In the parent, re-runs the test `test` (a test in this module) in a
+    /// child process, this same test binary, with `TZ=Europe/London`, and
+    /// checks the child passed; returns `true`, so the parent stops there.
+    /// In the child, returns `false`, so it runs the checks.
+    #[cfg(unix)]
+    fn rerun_in_london(test: &str) -> bool {
+        if std::env::var_os(LONDON_CHILD).is_some() {
+            return false;
+        }
+        let name = test_path(test);
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name])
+            .env("TZ", "Europe/London")
+            .env(LONDON_CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        // A name that matches nothing runs 0 tests and exits 0.
+        assert!(
+            output.status.success() && stdout.contains("running 1 test"),
+            "{name} under Europe/London: {}\n{stdout}\n{stderr}",
+            output.status
+        );
+        true
+    }
+
+    /// The name libtest knows a unit test in this module by: the module
+    /// path without the crate name, then the test.
+    #[cfg(unix)]
+    fn test_path(test: &str) -> String {
+        let module = module_path!()
+            .split_once("::")
+            .map_or(module_path!(), |(_, rest)| rest);
+        format!("{module}::{test}")
+    }
+
+    /// A clock at 12:00 UTC on `day`, with that instant's local date.
+    fn noon_utc(day: (i32, u32, u32)) -> Clock {
+        use chrono::TimeZone as _;
+        let now = Utc.with_ymd_and_hms(day.0, day.1, day.2, 12, 0, 0).unwrap();
+        Clock {
+            now,
+            today: local(now).date(),
+        }
+    }
+
+    /// `day` at 00:00 in the computer's time zone, as UTC, read straight
+    /// from SQLite's `utc` modifier rather than through the code under test.
+    fn local_midnight_utc(day: chrono::NaiveDate) -> DateTime<Utc> {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        let utc: String = conn
+            .query_row(
+                "SELECT strftime('%Y-%m-%dT%H:%M:%fZ', ?1, 'utc')",
+                [format!("{day} 00:00:00")],
+                |row| row.get(0),
+            )
+            .unwrap();
+        clock::parse_stored(&utc).unwrap()
+    }
+
+    /// Checks where Today starts at `clock`: it is local midnight, in UTC;
+    /// the refused-today count and the log's Today filter hold the refusals
+    /// at local midnight and at noon, not the one 1 ms before local midnight
+    /// and not a call that ran; and, when `london` is given, it is that
+    /// stored timestamp.
+    fn assert_today_starts_at_local_midnight(clock: &Clock, london: Option<&str>) {
+        let (_dir, store) = store();
+        let midnight = local_midnight_utc(clock.today);
+        assert_eq!(start_of_today(clock), activity::timestamp(midnight));
+        if let Some(london) = london {
+            assert_eq!(start_of_today(clock), london);
+        }
+        drop(Database::open(store.database()).unwrap());
+        {
+            let conn = rusqlite::Connection::open(store.database()).unwrap();
+            log_at(&conn, midnight, "claude-code", "refused_off", None);
+            log_at(&conn, clock.now, "codex", "refused_not_enabled", None);
+            log_at(&conn, clock.now, "claude-code", "ok", None);
+            let yesterday = midnight - Duration::milliseconds(1);
+            log_at(&conn, yesterday, "claude-code", "refused_off", None);
+        }
+        let ai = store.load_ai(clock).unwrap();
+        assert_eq!(ai.refused_today, 2, "midnight and noon, not 1 ms before");
+
+        let today = LogFilter {
+            period: Period::Today,
+            ..LogFilter::default()
+        };
+        let log = store.load_log(&today, clock, None).unwrap();
+        assert_eq!(log.rows.len(), 3, "today's three rows, not 1 ms before");
+    }
+
+    /// The UK clocks go forward at 01:00 UTC: local midnight is GMT, noon
+    /// BST. The offset at noon would put the start at 23:00 UTC the day
+    /// before.
+    #[cfg(unix)]
+    #[test]
+    fn start_of_today_is_local_midnight_on_the_spring_forward_day() {
+        if rerun_in_london("start_of_today_is_local_midnight_on_the_spring_forward_day") {
+            return;
+        }
+        assert_today_starts_at_local_midnight(
+            &noon_utc((2026, 3, 29)),
+            Some("2026-03-29T00:00:00.000Z"),
+        );
+    }
+
+    /// The UK clocks go back at 01:00 UTC: local midnight is BST, noon GMT.
+    /// The offset at noon would put the start at 00:00 UTC.
+    #[cfg(unix)]
+    #[test]
+    fn start_of_today_is_local_midnight_on_the_fall_back_day() {
+        if rerun_in_london("start_of_today_is_local_midnight_on_the_fall_back_day") {
+            return;
+        }
+        assert_today_starts_at_local_midnight(
+            &noon_utc((2026, 10, 25)),
+            Some("2026-10-24T23:00:00.000Z"),
+        );
+    }
+
+    /// A day with no clock change, in the computer's own time zone.
+    #[test]
+    fn start_of_today_is_local_midnight_on_a_normal_day() {
+        assert_today_starts_at_local_midnight(&noon_utc((2026, 11, 10)), None);
     }
 
     #[test]
