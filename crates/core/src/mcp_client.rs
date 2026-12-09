@@ -735,6 +735,43 @@ mod tests {
         );
     }
 
+    /// Answering a client the user turned off enables it again, at the
+    /// level chosen now, not the one it kept.
+    #[test]
+    fn asking_enables_a_turned_off_client_at_the_chosen_level() {
+        let (_dir, mut db) = db();
+        let reader = db.reader().unwrap();
+        let agent = name("my-agent");
+        enable_at(&mut db, &agent, AccessLevel::Standard, Enabling::Added).unwrap();
+        turn_off(&mut db, &agent).unwrap();
+        let info = enable_at(&mut db, &agent, AccessLevel::Aggregate, Enabling::Asked).unwrap();
+        assert_eq!(
+            (info.status, info.enabled, info.level),
+            (ClientStatus::Known, true, AccessLevel::Aggregate)
+        );
+        assert_eq!(
+            access(&reader, &agent).unwrap(),
+            ClientAccess::Enabled(AccessLevel::Aggregate)
+        );
+    }
+
+    /// Answering a client whose row is gone (removed since the dialog
+    /// opened) creates it, enabled at the level chosen.
+    #[test]
+    fn asking_with_no_row_creates_the_client_enabled() {
+        let (_dir, mut db) = db();
+        let reader = db.reader().unwrap();
+        let agent = name("my-agent");
+        assert_eq!(get(&reader, &agent).unwrap(), None);
+        let info = enable_at(&mut db, &agent, AccessLevel::Pseudonymous, Enabling::Asked).unwrap();
+        assert_eq!(
+            (info.status, info.enabled, info.level),
+            (ClientStatus::Known, true, AccessLevel::Pseudonymous)
+        );
+        assert_eq!(get(&reader, &agent).unwrap(), Some(info));
+        assert!(crate::setting::pseudonym_key(&reader).unwrap().is_some());
+    }
+
     #[test]
     fn turning_off_keeps_the_level() {
         let (_dir, mut db) = db();
