@@ -6,7 +6,7 @@ use gpui_kit::{
 use orre_core::access_log::{self, NewEntry, Outcome};
 use orre_core::db::Database;
 use orre_core::inbox as core_inbox;
-use orre_core::mcp_client::ClientName;
+use orre_core::mcp_client::{self, AccessLevel, ClientName};
 use orre_core::setting;
 use tempfile::TempDir;
 
@@ -532,6 +532,112 @@ fn logged_calls(path: &std::path::Path) -> Vec<(String, String, String)> {
         .collect()
 }
 
+/// Text as [`table_rows`] reads it: a BLOB of its bytes.
+fn text(value: &str) -> rusqlite::types::Value {
+    rusqlite::types::Value::Blob(value.as_bytes().to_vec())
+}
+
+/// `row`, as [`table_rows`] read it from `table`, by column name.
+fn by_column(
+    path: &std::path::Path,
+    table: &str,
+    row: &[rusqlite::types::Value],
+) -> std::collections::BTreeMap<String, rusqlite::types::Value> {
+    let connection = rusqlite::Connection::open(path).unwrap();
+    let names: Vec<String> = connection
+        .prepare(&format!("PRAGMA table_info(\"{table}\")"))
+        .unwrap()
+        .query_map([], |column| column.get("name"))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(names.len(), row.len(), "{table}: a whole row");
+    names.into_iter().zip(row.iter().cloned()).collect()
+}
+
+/// The time now as the log stores it (`YYYY-MM-DDTHH:MM:SS.SSSZ`), so it
+/// compares with `at` as text.
+fn stored_now(path: &std::path::Path) -> String {
+    rusqlite::Connection::open(path)
+        .unwrap()
+        .query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |row| {
+            row.get(0)
+        })
+        .unwrap()
+}
+
+/// The one call waiting in the pending file: its id and its time.
+fn pending_call(path: &std::path::Path) -> (String, String) {
+    let file = std::fs::read_to_string(access_log::pending::path(path)).unwrap();
+    let lines: Vec<&str> = file.lines().collect();
+    assert_eq!(lines.len(), 1, "one pending call: {file}");
+    let line: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+    (
+        line["id"].as_str().unwrap().to_owned(),
+        line["at"].as_str().unwrap().to_owned(),
+    )
+}
+
+/// What [`seed_ai_history`] stored: an enabled client, and one call of
+/// its logged an hour ago. No flow in these tests may change either.
+struct AiHistory {
+    call_id: i64,
+    call_at: String,
+}
+
+/// The client the history is from. Not the pending call's (`codex`).
+const HISTORY_CLIENT: &str = "claude-code";
+
+/// Seeds the database at `path` with an enabled client and one earlier,
+/// successful call of its, with every column the log takes from a call
+/// set, so the byte-for-byte comparisons compare real rows.
+fn seed_ai_history(path: &std::path::Path) -> AiHistory {
+    let mut db = Database::open(path).unwrap();
+    let client = ClientName::new(HISTORY_CLIENT).unwrap();
+    mcp_client::enable_at(&mut db, &client, AccessLevel::Pseudonymous).unwrap();
+    drop(db);
+    // A raw insert: `access_log::append` times a call now, and the log is
+    // append-only (no UPDATE), so this is how a call gets an earlier `at`.
+    // An hour before now: strictly earlier than anything the flows log.
+    let connection = rusqlite::Connection::open(path).unwrap();
+    connection
+        .execute(
+            "INSERT INTO mcp_access_log (at, client, tool, access_level, outcome, purpose, \
+             args_redacted_json, row_count, result_hash, withheld_count) \
+             VALUES (strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 hour'), ?1, \
+             'spending_by_category', 'pseudonymous', 'ok', 'Monthly review', \
+             '{\"month\":\"2026-11\"}', 3, 'seeded-hash', 1)",
+            [HISTORY_CLIENT],
+        )
+        .unwrap();
+    let call_id = connection.last_insert_rowid();
+    let call_at = connection
+        .query_row(
+            "SELECT at FROM mcp_access_log WHERE id = ?1",
+            [call_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    AiHistory { call_id, call_at }
+}
+
+/// Asserts the baseline holds exactly the seeded client and call, so a
+/// later comparison is never empty against empty.
+fn assert_seeded(
+    history: &AiHistory,
+    log: &[Vec<rusqlite::types::Value>],
+    clients: &[Vec<rusqlite::types::Value>],
+) {
+    assert_eq!(log.len(), 1, "the seeded call is in the baseline");
+    assert_eq!(
+        log[0][0],
+        rusqlite::types::Value::Integer(history.call_id),
+        "{log:?}"
+    );
+    assert_eq!(clients.len(), 1, "the seeded client is in the baseline");
+    assert_eq!(clients[0][0], text(HISTORY_CLIENT), "{clients:?}");
+}
+
 /// A scratch database with AI access off.
 fn switched_off() -> (TempDir, std::path::PathBuf) {
     let dir = TempDir::new().unwrap();
@@ -585,6 +691,7 @@ fn clicking_or_entering_it_opens_settings_on_mcp_and_never_changes_the_switch(
     cx: &mut TestAppContext,
 ) {
     let (_dir, path) = switched_off();
+    let history = seed_ai_history(&path);
     assert!(
         switch_row(&setting_rows(&path)).is_some(),
         "the switch is stored"
@@ -608,6 +715,7 @@ fn clicking_or_entering_it_opens_settings_on_mcp_and_never_changes_the_switch(
     );
     let log = table_rows(&path, "mcp_access_log");
     let clients = table_rows(&path, "mcp_client");
+    assert_seeded(&history, &log, &clients);
     let unchanged = |step: &str, cx: &mut VisualTestContext| {
         settle(cx);
         assert!(
@@ -629,12 +737,12 @@ fn clicking_or_entering_it_opens_settings_on_mcp_and_never_changes_the_switch(
         assert_eq!(
             table_rows(&path, "mcp_access_log"),
             log,
-            "{step}: no call was pending, so none is logged"
+            "{step}: no call was pending, so none is logged, and the earlier one is as it was"
         );
         assert_eq!(
             table_rows(&path, "mcp_client"),
             clients,
-            "{step}: no client changed"
+            "{step}: the seeded client is as it was"
         );
     };
 
@@ -688,6 +796,8 @@ fn opening_settings_logs_the_pending_call(
     activate: impl FnOnce(&Entity<ShellView>, &mut VisualTestContext),
 ) {
     let (_dir, path) = switched_off();
+    let started = stored_now(&path);
+    let history = seed_ai_history(&path);
     let seeded = seed_window(&path);
     let (shell, mut cx) = open_database(cx, path.clone());
     let cx = &mut cx;
@@ -702,7 +812,7 @@ fn opening_settings_logs_the_pending_call(
     );
     let log = table_rows(&path, "mcp_access_log");
     let clients = table_rows(&path, "mcp_client");
-    assert!(logged_calls(&path).is_empty(), "nothing logged yet");
+    assert_seeded(&history, &log, &clients);
     access_log::pending::record(
         &path,
         &NewEntry {
@@ -710,30 +820,68 @@ fn opening_settings_logs_the_pending_call(
             tool: "monthly_summary".to_owned(),
             access_level: None,
             outcome: Outcome::RefusedUnavailable,
-            purpose: None,
-            args_redacted_json: "{}".to_owned(),
+            purpose: Some("Budget check".to_owned()),
+            args_redacted_json: r#"{"months":3}"#.to_owned(),
             row_count: 0,
             result_hash: None,
             withheld_count: 0,
         },
     )
     .unwrap();
+    let (pending_id, pending_at) = pending_call(&path);
 
     activate(&shell, cx);
     settle(cx);
     assert_eq!(on_clients(&shell, cx), (true, View::Home, Section::Clients));
     assert_eq!(
         logged_calls(&path),
-        [(
-            "codex".to_owned(),
-            "monthly_summary".to_owned(),
-            "refused_unavailable".to_owned()
-        )],
-        "the flush logged exactly the pending call"
+        [
+            (
+                HISTORY_CLIENT.to_owned(),
+                "spending_by_category".to_owned(),
+                "ok".to_owned()
+            ),
+            (
+                "codex".to_owned(),
+                "monthly_summary".to_owned(),
+                "refused_unavailable".to_owned()
+            )
+        ],
+        "the flush logged exactly the pending call, after the earlier one"
     );
     let logged = table_rows(&path, "mcp_access_log");
     assert_eq!(logged.len(), log.len() + 1, "one call more");
     assert_eq!(logged[..log.len()], log[..], "no earlier call changed");
+    // The flushed call, on every column of the log.
+    use rusqlite::types::Value::{Integer, Null};
+    let flushed = by_column(&path, "mcp_access_log", &logged[log.len()]);
+    let expected: std::collections::BTreeMap<String, rusqlite::types::Value> = [
+        ("id", Integer(history.call_id + 1)),
+        ("at", text(&pending_at)),
+        ("client", text("codex")),
+        ("tool", text("monthly_summary")),
+        ("access_level", Null),
+        ("outcome", text("refused_unavailable")),
+        ("purpose", text("Budget check")),
+        ("args_redacted_json", text(r#"{"months":3}"#)),
+        ("row_count", Integer(0)),
+        ("result_hash", Null),
+        ("withheld_count", Integer(0)),
+        ("pending_id", text(&pending_id)),
+        ("summarised_calls", Null),
+    ]
+    .into_iter()
+    .map(|(column, value)| (column.to_owned(), value))
+    .collect();
+    assert_eq!(flushed, expected, "the flushed call, column by column");
+    // Its time is when the call was refused: after the earlier call, and
+    // not before this test started.
+    assert!(
+        pending_at > history.call_at,
+        "{pending_at} > {}",
+        history.call_at
+    );
+    assert!(pending_at >= started, "{pending_at} >= {started}");
     assert!(!setting::mcp_enabled(&Database::open(&path).unwrap().reader().unwrap()).unwrap());
     let after = setting_rows(&path);
     assert_eq!(
@@ -745,7 +893,7 @@ fn opening_settings_logs_the_pending_call(
     assert_eq!(
         table_rows(&path, "mcp_client"),
         clients,
-        "no client changed"
+        "the seeded client is as it was"
     );
 }
 
