@@ -6,7 +6,7 @@
 //! The statement is synthetic bank text with the noise merchant clean-up
 //! removes, read by the `uk-example-current` test preset.
 
-mod common;
+use crate::common;
 
 use chrono::NaiveDate;
 use common::{Scratch, mappings};

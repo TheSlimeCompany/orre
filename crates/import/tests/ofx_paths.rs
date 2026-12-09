@@ -3,7 +3,7 @@
 //! the database holds, including statement balances (`LEDGERBAL`) and
 //! their reconciliation.
 
-mod common;
+use crate::common;
 
 use chrono::NaiveDate;
 use orre_core::account::{self, AccountKind, EnteredBalance, EnteredSource};

@@ -1,7 +1,7 @@
 //! `merchant_history` end to end: levels, personal data, the access log,
 //! the summary over every row and the cap.
 
-mod support;
+use crate::support;
 
 use orre_core::access_log::Outcome;
 use serde_json::{Value, json};

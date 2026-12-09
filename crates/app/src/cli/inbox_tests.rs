@@ -1091,9 +1091,17 @@ fn delete_report_by_client_and_date() {
 fn reports_says_which_client_is_at_the_cap() {
     let scratch = Scratch::new();
     scratch.report("claude-code", "2026-10", "One", "");
+    let mut db = scratch.db();
+    let codex = ClientName::new("codex").unwrap();
     for _ in 0..inbox::MAX_REPORTS_PER_SOURCE {
-        scratch.report("codex", "2026-10", "Seeded", "");
+        let report = inbox::NewReport {
+            period: "2026-10".to_owned(),
+            title: "Seeded".to_owned(),
+            body_markdown: String::new(),
+        };
+        inbox::insert_report(&mut db, &codex, &report).unwrap();
     }
+    drop(db);
 
     let out = scratch.ok(&["inbox", "reports"]);
     let note = "codex has saved 500 reports, the most one client may keep, and can't save more \

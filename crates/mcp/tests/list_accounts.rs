@@ -2,7 +2,7 @@
 //! the fixture's accounts with their latest balances and anchoring, no
 //! identifiers; one access-log row per call.
 
-mod support;
+use crate::support;
 
 use orre_core::access_log::Outcome;
 use serde_json::{Value, json};

@@ -3,7 +3,7 @@
 //! registered at the client's level, always ending with `save_report`, and
 //! warning that transaction text is untrusted.
 
-mod support;
+use crate::support;
 
 use rmcp::model::{ContentBlock, GetPromptResult};
 use serde_json::json;

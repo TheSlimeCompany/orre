@@ -84,7 +84,8 @@ its test file). Pick the group by kind of data, not level:
 
 ## Tests every tool needs
 
-Copy `tests/list_categories.rs`. The harness is `tests/support/mod.rs`:
+Copy `tests/list_categories.rs` and add the copy to `tests/main.rs`: the integration
+tests link as one binary. The harness is `tests/support/mod.rs`:
 
 - `Fixture::new()` builds a database from the synthetic fixtures through the real import
   path and seeds a user note, a private tag, a share label and bank text with a name,

@@ -1,7 +1,7 @@
 //! `uncategorized_transactions` end to end: levels, personal data, the
 //! access log, the cap, and uncategorised split lines.
 
-mod support;
+use crate::support;
 
 use orre_core::access_log::Outcome;
 use serde_json::{Value, json};

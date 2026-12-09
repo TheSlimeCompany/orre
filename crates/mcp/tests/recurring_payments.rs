@@ -1,7 +1,7 @@
 //! `recurring_payments` end to end, on the fixture database plus a seeded
 //! account with recurring payments and a schedule (`support::recurring`).
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 

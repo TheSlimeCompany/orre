@@ -3,7 +3,7 @@
 //! It is an `aggregate` tool, the lowest level, so there is no level that
 //! should be refused it: no `refused_level` case here.
 
-mod support;
+use crate::support;
 
 use orre_core::access_log::Outcome;
 use orre_core::account::AccountKind;

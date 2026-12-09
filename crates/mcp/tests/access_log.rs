@@ -4,7 +4,7 @@
 //! characters, the result hash follows the result, refused calls have no
 //! hash, and rows older than 12 months go when a server starts.
 
-mod support;
+use crate::support;
 
 use orre_core::access_log::Outcome;
 use orre_core::envelope::is_invisible;

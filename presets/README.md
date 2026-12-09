@@ -15,7 +15,7 @@ Run commands inside the dev shell (the project [`README.md`](../README.md) →
    fake merchants, IDs, amounts, notes and addresses, with the real headers, formats and
    quirks kept. Never commit real bank data ([`fixtures/README.md`](../fixtures/README.md),
    [`AGENTS.md`](../AGENTS.md) → "Personal financial data").
-3. Run `ORRE_BLESS_GOLDEN=1 cargo test -p orre-import --test preset_golden`. It writes
+3. Run `ORRE_BLESS_GOLDEN=1 cargo test -p orre-import --test integration preset_golden`. It writes
    the missing golden file, `crates/import/tests/golden/<region>/<bank>.txt`, and never
    overwrites one that exists. Check the file. Then run `cargo test -p orre-import`,
    which checks that the preset loads and imports its fixture.
@@ -84,7 +84,7 @@ the golden file as they are. Don't regenerate or edit a golden file to make a fa
 away.
 
 To create the golden file of a new preset, add its fixture, then run
-`ORRE_BLESS_GOLDEN=1 cargo test -p orre-import --test preset_golden`. It writes only
+`ORRE_BLESS_GOLDEN=1 cargo test -p orre-import --test integration preset_golden`. It writes only
 the golden files that are missing and never overwrites one. Check the file, and commit it
 with the preset. A preset with no golden file fails the test.
 

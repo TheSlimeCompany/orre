@@ -1,7 +1,7 @@
 //! `search_transactions` end to end: levels, personal data, the access
 //! log, filters, the row shape (splits, refunds, shared costs) and the cap.
 
-mod support;
+use crate::support;
 
 use orre_core::access_log::Outcome;
 use serde_json::{Value, json};

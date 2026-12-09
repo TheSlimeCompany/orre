@@ -78,3 +78,9 @@ codegen-units = 1
 strip = true
 # panic stays "unwind" (the default): this is a GPUI desktop app, and abort is
 # a poorer default for a GUI and for crash reports.
+
+# Optimise dependencies (GPUI, SQLite, regex, …) in dev and test builds; the
+# workspace crates stay at opt-level 0 so incremental rebuilds stay fast.
+# Unoptimised GPUI layout/text shaping and SQLite dominated test time.
+[profile.dev.package."*"]
+opt-level = 2

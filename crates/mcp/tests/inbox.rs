@@ -15,7 +15,7 @@
 //! 5. refusing payloads core refuses, writing nothing and logging `error`;
 //! 6. returning the pending suggestion for an identical proposal.
 
-mod support;
+use crate::support;
 
 use orre_core::access_log::Outcome;
 use orre_core::money::MAX_MINOR;

@@ -7,7 +7,7 @@
 //! 3. one call writes exactly one access-log row, with the tool, client,
 //!    level, outcome, row count and purpose.
 
-mod support;
+use crate::support;
 
 use orre_core::access_log::Outcome;
 use orre_core::category::{self, CategoryKey};

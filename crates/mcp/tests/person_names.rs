@@ -4,7 +4,7 @@
 //! names do: at `standard`, which is full access by design. At
 //! `pseudonymous` it never appears, in any tool, in any field.
 
-mod support;
+use crate::support;
 
 use serde_json::{Value, json};
 use support::*;

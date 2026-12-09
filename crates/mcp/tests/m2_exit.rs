@@ -13,7 +13,7 @@
 //! "where did my money go last month?"; this test makes the calls such a
 //! client makes.
 
-mod support;
+use crate::support;
 
 use orre_core::access_log::Outcome;
 use orre_core::inbox::{self, ApproveOptions, SuggestionId};

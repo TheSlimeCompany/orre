@@ -5,7 +5,7 @@
 //! cases are in `restore.rs`; the file's own guarantees (crash between
 //! insert and truncate, the cap) are tested in `orre_core`.
 
-mod support;
+use crate::support;
 
 use std::fs::OpenOptions;
 use std::sync::Barrier;

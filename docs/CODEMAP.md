@@ -413,6 +413,8 @@ checked by `cli::run_with`.
 - Importer-path tests: `crates/import/tests/` and `crates/app/tests/` (M1.19);
   `crates/import/tests/m1_exit.rs` walks the M1 exit criteria end to end.
 - MCP: `crates/mcp/tests/` (above).
+- Each crate's `tests/*.rs` link as one binary, `integration` (`tests/main.rs` lists
+  them, `autotests = false`): a new test file is added there.
 - Invariant checks: `crates/core/tests/invariants.rs` scans the workspace's source for
   rules in `AGENTS.md` → "Invariants"; `.lefthook/pre-push/` holds the ones that need
   git or `cargo tree` (shipped migrations, dependency direction).
