@@ -31,6 +31,10 @@ type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 /// The `group` name on a nav item, which its icon and label follow on hover.
 const GROUP: &str = "orre-nav-item";
 
+/// The trailing count's colour ([`NavItem::count`]): plain `ink-2` text,
+/// with no fill, border or shape around it.
+pub(crate) const NAV_COUNT_COLOR: Rgba = color::INK_2;
+
 /// How a nav item is coloured in one state (`DESIGN.md` → "Nav", the state
 /// table).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,6 +80,7 @@ impl NavColors {
 /// A sidebar nav item: `spacing-row` (32) tall, `radius-md`, 8px inline
 /// padding and a 10px gap between a 16px icon, the label in `text-body`,
 /// and the shortcut as plain `faint` meta text in a 24px right-aligned lane.
+/// A [count](NavItem::count), when there is one, ends the row after the lane.
 ///
 /// | State | Fill | Label | Icon |
 /// |---|---|---|---|
@@ -103,6 +108,7 @@ pub struct NavItem {
     icon: Glyph,
     label: SharedString,
     shortcut: Option<SharedString>,
+    count: Option<(ElementId, usize)>,
     current: bool,
     action: bool,
     focus: Option<FocusHandle>,
@@ -119,6 +125,7 @@ impl NavItem {
             icon,
             label: label.into(),
             shortcut: None,
+            count: None,
             current: false,
             action: false,
             focus: None,
@@ -131,6 +138,14 @@ impl NavItem {
     /// "Ctrl+1" on Windows and Linux). The binding lives in the keymap.
     pub fn shortcut(mut self, keys: impl Into<SharedString>) -> Self {
         self.shortcut = Some(keys.into());
+        self
+    }
+
+    /// Ends the row with `count` as a plain number in `ink-2` meta text, no
+    /// badge: the element `id`, named by the number. Nothing is drawn at
+    /// zero. Clicking it is clicking the row.
+    pub fn count(mut self, id: impl Into<ElementId>, count: usize) -> Self {
+        self.count = (count > 0).then(|| (id.into(), count));
         self
     }
 
@@ -253,6 +268,21 @@ impl RenderOnce for NavItem {
                         .text_role(typography::META)
                         .text_color(color::FAINT)
                         .child(keys),
+                )
+            })
+            .when_some(self.count, |this, (id, count)| {
+                let count = SharedString::from(count.to_string());
+                this.child(
+                    div()
+                        .id(id)
+                        // Lets UI tests find it; a no-op outside them.
+                        .test_support()
+                        .aria_label(count.clone())
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .text_role(typography::META)
+                        .text_color(NAV_COUNT_COLOR)
+                        .child(count),
                 )
             })
             .when_some(self.on_click, |this, handler| {

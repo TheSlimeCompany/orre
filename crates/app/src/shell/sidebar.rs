@@ -1,6 +1,7 @@
 //! The sidebar (`docs/DESIGN.md` → "Layout" and "Components" → **Nav**):
 //! 224 wide on `sidebar`, with a hairline right edge. Top to bottom: the
-//! wordmark, the three places ([`Place::ALL`]), and at the
+//! wordmark, the three places ([`Place::ALL`]), Home ending with the Inbox
+//! count (plain `ink-2`, hidden at zero; SLI-184), and at the
 //! foot "Import a file" and Settings, then under a hairline the "AI access
 //! is off" row (SLI-175) while the kill switch is off, and the storage
 //! line. Settings and the AI row open the Settings dialog over the open
@@ -57,6 +58,8 @@ const CONTEXT: &str = "OrreSidebar";
 pub const SIDEBAR_ID: &str = "sidebar";
 /// The wordmark's element id.
 pub const WORDMARK_ID: &str = "sidebar-wordmark";
+/// The Inbox count at the end of the Home row (SLI-184).
+pub const HOME_COUNT_ID: &str = "nav-home-count";
 /// "Import a file"'s element id.
 pub const IMPORT_ID: &str = "nav-import";
 /// The foot's Settings item's element id.
@@ -90,9 +93,9 @@ pub(crate) const STORAGE_COLOR: Rgba = color::FAINT;
 
 /// The brand at the top of the sidebar: the mark and the wordmark.
 pub(crate) struct Brand {
-    /// The mark's colour: the accent (SLI-108's `iris`, in the 0.2
-    /// tokens). In the app only; the app icon and `assets/brand/` keep
-    /// the logo's orange (SLI-89).
+    /// The mark's colour: `ink` (SLI-185), as the wordmark beside it;
+    /// before that the accent (SLI-108's `iris`). In the app only; the app
+    /// icon and `assets/brand/` keep the logo's orange (SLI-89).
     pub mark: Rgba,
     /// The wordmark's text, in capitals (SLI-108).
     pub wordmark: &'static str,
@@ -100,7 +103,7 @@ pub(crate) struct Brand {
 
 /// What the sidebar draws as its brand.
 pub(crate) const BRAND: Brand = Brand {
-    mark: color::ACCENT,
+    mark: color::INK,
     wordmark: "ORRE",
 };
 
@@ -326,12 +329,18 @@ impl ShellView {
                     .child(Tracked::new(WORDMARK, BRAND.wordmark)),
             );
 
+        // Home ends with the Inbox count; the shell redraws as it changes.
+        let inbox = self.inbox.read(cx).badge();
         let places = place_shortcuts(&Place::ALL)
             .into_iter()
             .map(|(binding, place)| {
                 let nav = NavItem::new(place.element_id(), place.glyph(), place.label())
                     .shortcut(keys(&binding))
                     .current(self.view == place.view());
+                let nav = match place {
+                    Place::Home => nav.count(HOME_COUNT_ID, inbox),
+                    Place::Ledger | Place::Accounts => nav,
+                };
                 item(nav, Item::Place(place), cx)
             });
         let places: Vec<_> = places.collect();
