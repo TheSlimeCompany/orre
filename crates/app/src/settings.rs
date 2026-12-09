@@ -271,6 +271,9 @@ pub struct SettingsView {
     client_controls: HashMap<ClientName, clients::RowControls>,
     /// The one open … menu, and whose row it is on.
     client_menu: Option<clients::ClientMenu>,
+    /// Where the dialog was last laid out: a … menu with no room below
+    /// its button inside it opens upward.
+    dialog_bounds: clients::Measured,
 
     log_filter: LogFilter,
     log: Vec<LogRow>,
@@ -417,6 +420,7 @@ impl SettingsView {
             selected_client: None,
             client_controls: HashMap::new(),
             client_menu: None,
+            dialog_bounds: clients::Measured::default(),
             log_filter: LogFilter::default(),
             log: Vec::new(),
             log_more: false,
@@ -1537,9 +1541,11 @@ impl Render for SettingsView {
             .child(page);
         let view = cx.entity().downgrade();
         let close = view.clone();
+        let measured = self.dialog_bounds.clone();
         Dialog::new("Settings", &self.dialog_focus)
             .width(SETTINGS_DIALOG_WIDTH)
             .height(dialog_height(window))
+            .on_bounds(move |bounds, _, _| measured.set(Some(bounds)))
             .close(move |_, cx| {
                 let _ = close.update(cx, |this, cx| this.close(cx));
             })

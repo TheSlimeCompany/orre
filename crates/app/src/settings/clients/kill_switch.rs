@@ -928,25 +928,133 @@ fn one_client_menu_opens_at_a_time_and_a_gone_client_leaves_no_controls(cx: &mut
     assert_eq!(menus_drawn(cx), 0);
 }
 
-/// SLI-157 (i): a row's … menu opens leftwards from its button, so it
-/// stays inside the Settings dialog's right edge.
+/// SLI-157 (i), SLI-193: a row's … menu opens leftwards from its button,
+/// so it stays inside the Settings dialog's right edge; below its button
+/// while there's room for it in the dialog, and above it on the lowest row
+/// in view when there isn't (18 clients, at 1024×700 and 1440×900): on
+/// HEAD 518eb78 that menu ran 32px and 42px past the dialog's foot. It
+/// flips, never moves along, so it never covers its own row.
 #[gpui_kit::test]
 fn a_rows_menu_stays_inside_the_dialog(cx: &mut TestAppContext) {
     use crate::theme::tokens::{size, spacing};
+    use gpui_kit::{Bounds, Pixels, point, px};
+
     let scratch = Scratch::new();
-    let (_shell, _settings, cx) = open(cx, &scratch);
-    click("client-menu-claude-code", cx);
-    let button = drawn("client-menu-claude-code", cx);
-    let option = drawn("option-show-setup", cx);
-    let menu_right = option.right() + spacing::S1 + size::HAIRLINE;
-    // Done sits at the footer's right edge, inside the dialog's padding.
-    let inside = drawn("settings-done", cx).right();
-    assert!(
-        menu_right <= inside,
-        "the menu ({menu_right:?}) ends inside the dialog ({inside:?})"
-    );
-    assert_eq!(menu_right, button.right(), "its right edge is the button's");
-    assert!(option.top() > button.bottom(), "below the button");
+    let (_shell, settings, cx) = open(cx, &scratch);
+    {
+        let mut db = scratch.db();
+        for n in 1..=16 {
+            mcp_client::enable_at(
+                &mut db,
+                &name(&format!("client-{n:02}")),
+                AccessLevel::Aggregate,
+                Enabling::Added,
+            )
+            .unwrap();
+        }
+    }
+    cx.update(|_, cx| settings.update(cx, |view, cx| view.reload_clients(cx)));
+    redraw(cx);
+    let clients: Vec<String> = cx.update(|_, cx| {
+        let clients = &settings.read(cx).ai().clients;
+        assert_eq!(clients.len(), 18);
+        clients
+            .iter()
+            .map(|client| client.name.to_string())
+            .collect()
+    });
+
+    // The open menu, from its first and last items: its padding and border
+    // around them.
+    let menu = |cx: &mut VisualTestContext| -> Bounds<Pixels> {
+        let (first, last) = (
+            drawn("option-show-setup", cx),
+            drawn("option-remove-client", cx),
+        );
+        let inset = spacing::S1 + size::HAIRLINE;
+        Bounds::from_corners(
+            point(first.left() - inset, first.top() - inset),
+            point(first.right() + inset, last.bottom() + inset),
+        )
+    };
+    let upward = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            settings
+                .read(cx)
+                .client_menu
+                .as_ref()
+                .map(|open| open.upward)
+        })
+    };
+    let close = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| settings.update(cx, |view, cx| view.close_client_menu(window, cx)));
+        redraw(cx);
+    };
+    // Opens `client`'s menu and checks what holds either way: all four of
+    // its edges inside the dialog, its right edge on the button's, its
+    // height the one it's opened by. Gives back the menu, the button and
+    // the row.
+    let open_menu = |client: &str, cx: &mut VisualTestContext| {
+        let id = format!("client-menu-{client}");
+        click(&id, cx);
+        let (menu, button) = (menu(cx), drawn(&id, cx));
+        let (dialog, row) = (
+            drawn(crate::ui::dialog::SURFACE_ID, cx),
+            drawn(&format!("client-{client}"), cx),
+        );
+        assert!(
+            menu.top() >= dialog.top()
+                && menu.bottom() <= dialog.bottom()
+                && menu.left() >= dialog.left()
+                && menu.right() <= dialog.right(),
+            "{client}: the menu ({menu:?}) is inside the dialog ({dialog:?})"
+        );
+        assert_eq!(
+            menu.right(),
+            button.right(),
+            "its right edge is the button's"
+        );
+        assert_eq!(
+            menu.size.height,
+            crate::ui::menu::context_height(&super::client_menu_groups()),
+            "drawn at the height its side is chosen by"
+        );
+        (menu, button, row)
+    };
+
+    // The first row: below its button, as before.
+    let (first, button, row) = open_menu(clients[0].as_str(), cx);
+    assert_eq!(upward(cx), Some(false));
+    assert!(first.top() >= button.bottom(), "below the button");
+    assert!(first.top() >= row.bottom(), "clear of its row");
+    close(cx);
+
+    for (width, height) in [(1024., 700.), (1440., 900.)] {
+        cx.simulate_resize(gpui_kit::size(px(width), px(height)));
+        redraw(cx);
+        // The lowest row whose … button the list shows whole.
+        let list = drawn("clients-body", cx);
+        let mut lowest: Option<(Pixels, &String)> = None;
+        for client in &clients {
+            let bottom = drawn(&format!("client-menu-{client}"), cx).bottom();
+            if bottom <= list.bottom() && lowest.is_none_or(|(low, _)| bottom > low) {
+                lowest = Some((bottom, client));
+            }
+        }
+        let (_, lowest) = lowest.expect("a row in view");
+        let (menu, button, row) = open_menu(lowest.as_str(), cx);
+        assert_eq!(
+            upward(cx),
+            Some(true),
+            "{width}×{height}: {lowest} opens up"
+        );
+        assert!(
+            menu.bottom() <= button.top(),
+            "{width}×{height}: above the button ({menu:?}, {button:?})"
+        );
+        assert!(menu.bottom() <= row.top(), "clear of its row");
+        close(cx);
+    }
 }
 
 /// SLI-157 (m): with 17 clients enabled the footer's line of names stays

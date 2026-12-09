@@ -27,11 +27,12 @@
 
 use std::rc::Rc;
 
+use gpui_kit::base::{ElementExt as _, TestSupportExt as _};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, FocusHandle, IntoElement, ParentElement as _, Pixels, RenderOnce, Rgba,
-    SharedString, Styled as _, Window, div,
+    AnyElement, App, Bounds, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, RenderOnce, Rgba, SharedString, Styled as _, Window, div,
 };
 
 use crate::theme::tokens::{color, opacity, radius, shadow, size, spacing, typography};
@@ -42,8 +43,13 @@ use crate::ui::tracked::Tracked;
 
 type Cancel = Rc<dyn Fn(&mut Window, &mut App)>;
 
+type OnBounds = Box<dyn FnOnce(Bounds<Pixels>, &mut Window, &mut App)>;
+
 /// The close control's element id.
 pub const CLOSE_ID: &str = "dialog-close";
+
+/// The dialog's surface: its panel, inside the scrim.
+pub const SURFACE_ID: &str = "dialog-surface";
 
 /// The header's close control: what it does, and whether it's off.
 struct Close {
@@ -82,6 +88,7 @@ pub struct Dialog {
     close: Option<Close>,
     /// 0 for a dialog over the window, 1 for one over another dialog.
     layer: usize,
+    on_bounds: Option<OnBounds>,
 }
 
 impl Dialog {
@@ -114,6 +121,7 @@ impl Dialog {
             height: None,
             close: None,
             layer: 0,
+            on_bounds: None,
         }
     }
 
@@ -192,6 +200,17 @@ impl Dialog {
     /// Adds an action to the footer, after those already there.
     pub fn action(mut self, button: impl IntoElement) -> Self {
         self.footer.push(button.into_any_element());
+        self
+    }
+
+    /// Calls `handler` with the surface's bounds (inside its border) each
+    /// time it's laid out, before it's painted: for a menu inside the
+    /// dialog that opens upward when it would run past the dialog's foot.
+    pub fn on_bounds(
+        mut self,
+        handler: impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_bounds = Some(Box::new(handler));
         self
     }
 
@@ -276,7 +295,10 @@ impl RenderOnce for Dialog {
                         this.child(div().flex_1().min_w_0().child(lead))
                     })
                     .children(self.footer),
-            );
+            )
+            .when_some(self.on_bounds, |this, handler| this.on_prepaint(handler))
+            .id(SURFACE_ID)
+            .test_support();
         gpui_kit::base::Dialog::new(cx)
             .layer(self.layer, true)
             .focus_handle(self.focus)

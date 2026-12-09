@@ -25,12 +25,16 @@
 //! - while AI access is off the clients stay usable at full contrast:
 //!   the off banner and the footer line are the only signal (SLI-179).
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use chrono::NaiveDateTime;
-use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::base::{ElementExt as _, TestSupportExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, Bounds, Context, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    div,
 };
 use orre_core::mcp_client::{AccessLevel, ClientName};
 
@@ -273,12 +277,31 @@ fn client_menu_groups() -> Vec<MenuGroup> {
 /// The lane of a row's … button.
 const MENU_LANE: Pixels = size::CONTROL;
 
+/// Between a row's … button and its menu, below it or above.
+const MENU_GAP: Pixels = spacing::S1;
+
+/// An element's bounds as last laid out (`ElementExt::on_prepaint`), read
+/// when the user acts on it: `None` until it's drawn.
+pub type Measured = Rc<Cell<Option<Bounds<Pixels>>>>;
+
+/// Whether a row's … menu opens upward (SLI-193): only when, opened
+/// below `trigger`, it would run past the foot of `dialog`, and above it,
+/// it stays inside the dialog's top. It flips, it's never moved along, so
+/// it never covers its own row.
+fn menu_opens_upward(trigger: Bounds<Pixels>, dialog: Bounds<Pixels>) -> bool {
+    let height = menu::context_height(&client_menu_groups());
+    trigger.bottom() + MENU_GAP + height > dialog.bottom()
+        && trigger.top() - MENU_GAP - height >= dialog.top()
+}
+
 /// A client row's level select, and its … button's focus (where focus
 /// goes back to when its menu closes). Kept for the clients listed now:
 /// a reload drops the rest (`SettingsView::land_clients`).
 pub struct RowControls {
     level: SelectState,
     menu_trigger: FocusHandle,
+    /// Where the … button was last laid out.
+    menu_bounds: Measured,
 }
 
 /// The one open … menu: whose row it belongs to, and its state. Opening
@@ -286,6 +309,8 @@ pub struct RowControls {
 pub struct ClientMenu {
     name: ClientName,
     state: SelectState,
+    /// Opened above the … button: there was no room below it.
+    upward: bool,
 }
 
 /// LAST CONNECTED for a client that never called.
@@ -356,6 +381,7 @@ impl SettingsView {
             .or_insert_with(|| RowControls {
                 level: SelectState::new(cx),
                 menu_trigger: cx.focus_handle(),
+                menu_bounds: Measured::default(),
             })
     }
 
@@ -496,7 +522,8 @@ impl SettingsView {
     /// log, Remove client… (a confirm).
     fn client_menu(&mut self, name: &ClientName, cx: &mut Context<Self>) -> AnyElement {
         let toggled = name.clone();
-        let trigger = self.row_controls(name, cx).menu_trigger.clone();
+        let controls = self.row_controls(name, cx);
+        let (trigger, measured) = (controls.menu_trigger.clone(), controls.menu_bounds.clone());
         let button = Button::new(format!("client-menu-{name}"), "…")
             .with_variant(ButtonVariant::Ghost)
             .track_focus(&trigger)
@@ -504,6 +531,7 @@ impl SettingsView {
                 this.toggle_client_menu(toggled.clone(), window, cx)
             }));
         let open = self.client_menu.as_ref().filter(|menu| &menu.name == name);
+        let upward = open.is_some_and(|open| open.upward);
         let menu = open.map(|open| {
             let (chosen, moved, dismissed) = (
                 cx.entity().downgrade(),
@@ -536,8 +564,13 @@ impl SettingsView {
             .relative()
             .flex_none()
             .child(button)
+            .on_prepaint(move |bounds, _, _| measured.set(Some(bounds)))
             .when_some(menu, |this, menu| {
-                this.child(menu::below_end(size::CONTROL + spacing::S1, menu))
+                this.child(if upward {
+                    menu::above_end(MENU_GAP, menu)
+                } else {
+                    menu::below_end(size::CONTROL + MENU_GAP, menu)
+                })
             })
             .into_any_element()
     }
@@ -557,11 +590,21 @@ impl SettingsView {
             return;
         }
         self.close_client_menu(window, cx);
-        let trigger = self.row_controls(&name, cx).menu_trigger.clone();
+        let controls = self.row_controls(&name, cx);
+        let (trigger, measured) = (controls.menu_trigger.clone(), controls.menu_bounds.get());
+        // Decided now, from the last frame's layout, so the menu is never
+        // drawn the wrong way first.
+        let upward = measured
+            .zip(self.dialog_bounds.get())
+            .is_some_and(|(trigger, dialog)| menu_opens_upward(trigger, dialog));
         let mut state = SelectState::with_trigger(trigger, cx);
         state.set_open(true, None, window, cx);
         state.highlight_first(&client_menu_groups());
-        self.client_menu = Some(ClientMenu { name, state });
+        self.client_menu = Some(ClientMenu {
+            name,
+            state,
+            upward,
+        });
         cx.notify();
     }
 
