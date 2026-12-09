@@ -1016,6 +1016,93 @@ mod tests {
         );
     }
 
+    /// SLI-189 (David's T2): as above, but the held Enter's repeats arrive
+    /// with `is_held` unset, as X11 sends them. They still aren't a fresh
+    /// press, so neither they nor Enter's release switch the toggle. Today
+    /// deactivation forgets the keys down, so the first such repeat is new
+    /// to `PressedKeys` and reads as a fresh Enter: it arms the guard, and
+    /// the release switches the toggle.
+    #[gpui_kit::test]
+    #[ignore = "SLI-189: on X11 a repeat arrives with is_held false; after deactivation forgets the keys down it reads as a fresh press"]
+    fn a_key_held_across_deactivation_with_unheld_repeats_stays_waited_for(
+        cx: &mut TestAppContext,
+    ) {
+        let (pair, mut cx) = open_pair(cx);
+        let cx = &mut cx;
+        activate(cx);
+        arrive_with_enter_held(cx);
+
+        cx.deactivate_window();
+        assert!(
+            keys_down(cx).is_empty(),
+            "deactivation forgets the keys down"
+        );
+        activate(cx);
+        for _ in 0..2 {
+            key_down("enter", false, cx);
+            redraw(cx);
+        }
+        assert_eq!(
+            focused_guard(cx),
+            Some(KeyGuard::Opening(stroke("enter"))),
+            "repeats don't end the wait"
+        );
+        key_up("enter", cx);
+        redraw(cx);
+        assert_eq!(on(&pair, cx), [false, false], "the held Enter never counts");
+
+        tap("space", cx);
+        assert_eq!(
+            on(&pair, cx),
+            [true, false],
+            "a fresh Space switches it once"
+        );
+    }
+
+    /// Space goes down on the focused toggle, arming it; the window loses
+    /// activation and gets it back with Space still held (a repeat comes
+    /// meanwhile); then Space comes up in Orre. That switches the toggle
+    /// exactly once. Intended (Aris's ruling): a press held across losing
+    /// activation is still one deliberate press on that toggle, begun while
+    /// it had focus. This is the `Armed` path: deactivation forgets the keys
+    /// down but leaves the guard armed. It isn't `Opening`, which only focus
+    /// arriving with a key already down starts.
+    #[gpui_kit::test]
+    fn a_press_held_across_losing_activation_switches_once(cx: &mut TestAppContext) {
+        let (pair, mut cx) = open_pair(cx);
+        let cx = &mut cx;
+        activate(cx);
+        tap("tab", cx);
+        assert_eq!(focused_guard(cx), Some(KeyGuard::Idle));
+
+        key_down("space", false, cx);
+        redraw(cx);
+        assert_eq!(focused_guard(cx), Some(KeyGuard::Armed), "Space arms it");
+
+        cx.deactivate_window();
+        assert!(
+            keys_down(cx).is_empty(),
+            "deactivation forgets the keys down"
+        );
+        activate(cx);
+        assert_eq!(
+            focused_guard(cx),
+            Some(KeyGuard::Armed),
+            "and leaves it armed"
+        );
+        key_down("space", true, cx);
+        redraw(cx);
+        assert_eq!(on(&pair, cx), [false, false], "nothing switches it yet");
+
+        key_up("space", cx);
+        redraw(cx);
+        assert_eq!(
+            on(&pair, cx),
+            [true, false],
+            "Space's release switches it once"
+        );
+    }
+
     /// Space goes down and, held, moves focus to the toggle; the window
     /// loses activation, Space comes up in another app, and the window comes
     /// back. One fresh Space, down and up, switches the toggle exactly once:
