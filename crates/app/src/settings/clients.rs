@@ -29,8 +29,8 @@ use chrono::NaiveDateTime;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, Context, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 use orre_core::mcp_client::{AccessLevel, ClientName};
 
@@ -126,9 +126,9 @@ pub fn level_writes(level: AccessLevel) -> &'static str {
     }
 }
 
-/// A row's Level select's options, as the row reads: "Totals only ·
-/// aggregate" ([`level_cell`]).
-fn row_level_groups() -> Vec<MenuGroup> {
+/// The Level options words first, as a row reads: "Totals only ·
+/// aggregate" ([`level_cell`]). A row's select and Add a client's.
+pub fn level_word_groups() -> Vec<MenuGroup> {
     vec![MenuGroup::new(
         None,
         AccessLevel::ALL
@@ -138,7 +138,8 @@ fn row_level_groups() -> Vec<MenuGroup> {
     )]
 }
 
-/// Add a client's Level select's options: "Aggregate · totals only".
+/// The Enable dialog's Level options (0.1, Paper `GZI-0`): "Aggregate ·
+/// totals only".
 pub fn level_groups() -> Vec<MenuGroup> {
     vec![MenuGroup::new(
         None,
@@ -198,6 +199,13 @@ pub fn kill_switch_label(on: bool) -> &'static str {
     if on { "AI access is on" } else { OFF_TITLE }
 }
 
+/// The footer lane's id on MCP.
+pub const FOOTER_LANE: &str = "settings-footer-lane";
+
+/// The footer lane's line on MCP with no client enabled (`DESIGN.md` →
+/// "Settings", No clients).
+pub const NO_CLIENT_ENABLED: &str = "No client is enabled, so nothing can call Orre yet.";
+
 /// The footer lane's line on MCP: which clients can read Orre, by the
 /// names of the enabled ones ("a", "a and b", "a, b and c").
 pub fn kill_switch_line(on: bool, clients: &[ClientRow]) -> String {
@@ -207,7 +215,7 @@ pub fn kill_switch_line(on: bool, clients: &[ClientRow]) -> String {
         .map(|client| client.name.as_str())
         .collect();
     let names = match names.as_slice() {
-        [] => return "No client is enabled, so nothing can read Orre.".to_owned(),
+        [] => return NO_CLIENT_ENABLED.to_owned(),
         [one] => (*one).to_owned(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     };
@@ -265,10 +273,19 @@ fn client_menu_groups() -> Vec<MenuGroup> {
 /// The lane of a row's … button.
 const MENU_LANE: Pixels = size::CONTROL;
 
-/// A client row's level select and … menu.
+/// A client row's level select, and its … button's focus (where focus
+/// goes back to when its menu closes). Kept for the clients listed now:
+/// a reload drops the rest (`SettingsView::land_clients`).
 pub struct RowControls {
     level: SelectState,
-    menu: SelectState,
+    menu_trigger: FocusHandle,
+}
+
+/// The one open … menu: whose row it belongs to, and its state. Opening
+/// another row's menu replaces it, so at most one is ever open.
+pub struct ClientMenu {
+    name: ClientName,
+    state: SelectState,
 }
 
 /// LAST CONNECTED for a client that never called.
@@ -338,7 +355,7 @@ impl SettingsView {
             .entry(name.clone())
             .or_insert_with(|| RowControls {
                 level: SelectState::new(cx),
-                menu: SelectState::new(cx),
+                menu_trigger: cx.focus_handle(),
             })
     }
 
@@ -428,7 +445,7 @@ impl SettingsView {
             client.name.clone(),
             client.name.clone(),
         );
-        let groups = row_level_groups();
+        let groups = level_word_groups();
         let moved = groups.clone();
         let state = &self.row_controls(&client.name, cx).level;
         Select::new(
@@ -478,54 +495,49 @@ impl SettingsView {
     /// A row's … button, and its menu while open: Show setup…, Open its
     /// log, Remove client… (a confirm).
     fn client_menu(&mut self, name: &ClientName, cx: &mut Context<Self>) -> AnyElement {
-        let open = self.client_menu.as_ref() == Some(name);
         let toggled = name.clone();
-        let trigger = self.row_controls(name, cx).menu.trigger().clone();
+        let trigger = self.row_controls(name, cx).menu_trigger.clone();
         let button = Button::new(format!("client-menu-{name}"), "…")
             .with_variant(ButtonVariant::Ghost)
             .track_focus(&trigger)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.toggle_client_menu(toggled.clone(), window, cx)
             }));
-        let menu = open.then(|| {
+        let open = self.client_menu.as_ref().filter(|menu| &menu.name == name);
+        let menu = open.map(|open| {
             let (chosen, moved, dismissed) = (
                 cx.entity().downgrade(),
                 cx.entity().downgrade(),
                 cx.entity().downgrade(),
             );
-            let (chosen_name, moved_name) = (name.clone(), name.clone());
-            MenuList::new(
-                CLIENT_MENU,
-                client_menu_groups(),
-                None,
-                &self.row_controls(name, cx).menu,
-            )
-            .context()
-            .own_keys()
-            .width(size::COLUMN_ACCOUNT + size::CONTROL)
-            .on_move(move |delta, _, cx| {
-                let _ = moved.update(cx, |this, cx| {
-                    this.row_controls(&moved_name, cx)
-                        .menu
-                        .move_highlight(&client_menu_groups(), delta);
-                    cx.notify();
-                });
-            })
-            .on_choose(move |key, window, cx| {
-                let _ = chosen.update(cx, |this, cx| {
-                    this.choose_client_action(chosen_name.clone(), key, window, cx)
-                });
-            })
-            .on_dismiss(move |window, cx| {
-                let _ = dismissed.update(cx, |this, cx| this.close_client_menu(window, cx));
-            })
+            let chosen_name = name.clone();
+            MenuList::new(CLIENT_MENU, client_menu_groups(), None, &open.state)
+                .context()
+                .own_keys()
+                .width(size::COLUMN_ACCOUNT + size::CONTROL)
+                .on_move(move |delta, _, cx| {
+                    let _ = moved.update(cx, |this, cx| {
+                        if let Some(open) = &mut this.client_menu {
+                            open.state.move_highlight(&client_menu_groups(), delta);
+                            cx.notify();
+                        }
+                    });
+                })
+                .on_choose(move |key, window, cx| {
+                    let _ = chosen.update(cx, |this, cx| {
+                        this.choose_client_action(chosen_name.clone(), key, window, cx)
+                    });
+                })
+                .on_dismiss(move |window, cx| {
+                    let _ = dismissed.update(cx, |this, cx| this.close_client_menu(window, cx));
+                })
         });
         div()
             .relative()
             .flex_none()
             .child(button)
             .when_some(menu, |this, menu| {
-                this.child(menu::below(size::CONTROL + spacing::S1, menu))
+                this.child(menu::below_end(size::CONTROL + spacing::S1, menu))
             })
             .into_any_element()
     }
@@ -536,24 +548,42 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.client_menu.as_ref() == Some(&name) {
+        if self
+            .client_menu
+            .as_ref()
+            .is_some_and(|open| open.name == name)
+        {
             self.close_client_menu(window, cx);
             return;
         }
         self.close_client_menu(window, cx);
-        let menu = &mut self.row_controls(&name, cx).menu;
-        menu.set_open(true, None, window, cx);
-        menu.highlight_first(&client_menu_groups());
-        self.client_menu = Some(name);
+        let trigger = self.row_controls(&name, cx).menu_trigger.clone();
+        let mut state = SelectState::with_trigger(trigger, cx);
+        state.set_open(true, None, window, cx);
+        state.highlight_first(&client_menu_groups());
+        self.client_menu = Some(ClientMenu { name, state });
         cx.notify();
     }
 
     fn close_client_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(name) = self.client_menu.take() {
-            self.row_controls(&name, cx)
-                .menu
-                .set_open(false, None, window, cx);
+        if let Some(mut open) = self.client_menu.take() {
+            open.state.set_open(false, None, window, cx);
             cx.notify();
+        }
+    }
+
+    /// After the clients were read again: forgets the row controls of
+    /// clients no longer listed, and their … menu if it was open.
+    pub(super) fn prune_client_controls(&mut self) {
+        let ai = &self.ai;
+        self.client_controls
+            .retain(|name, _| ai.client(name).is_some());
+        if self
+            .client_menu
+            .as_ref()
+            .is_some_and(|open| ai.client(&open.name).is_none())
+        {
+            self.client_menu = None;
         }
     }
 

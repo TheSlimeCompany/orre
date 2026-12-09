@@ -4,11 +4,9 @@
 //! Times are local and equal to UTC; schema versions are this build's, so
 //! "same as this version" reads as drawn.
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use chrono::{NaiveDate, NaiveDateTime, TimeZone as _, Utc};
-use orre_core::access_log::activity::{ClientActivity, Written};
 use orre_core::access_log::{LoggedCall, Outcome};
 use orre_core::backup::detail::{Contents, Detail, ImportSince, Since};
 use orre_core::backup::{self, Backup, Reason};
@@ -60,39 +58,18 @@ pub fn ai() -> AiData {
                 enabled: true,
                 level: AccessLevel::Standard,
                 last_seen: Some(at(11, 10, 10, 42)),
-                week: ClientActivity {
-                    calls: 214,
-                    reads: 199,
-                    read_rows: 1_906,
-                    writes: 13,
-                    refused: BTreeMap::from([(Outcome::RefusedOff, 2)]),
-                    errors: 0,
-                },
-                written: Written {
-                    suggestions: 12,
-                    reports: 1,
-                },
             },
             ClientRow {
                 name: name("codex"),
                 enabled: true,
                 level: AccessLevel::Pseudonymous,
                 last_seen: Some(at(11, 3, 21, 40)),
-                week: ClientActivity {
-                    calls: 12,
-                    reads: 12,
-                    read_rows: 73,
-                    ..ClientActivity::default()
-                },
-                written: Written::default(),
             },
             ClientRow {
                 name: name("claude-desktop"),
                 enabled: false,
                 level: AccessLevel::Aggregate,
                 last_seen: Some(at(10, 28, 8, 15)),
-                week: ClientActivity::default(),
-                written: Written::default(),
             },
         ],
         requests: vec![RequestRow {

@@ -116,8 +116,8 @@ impl SettingsStore {
         Ok(gate::open(&self.database, Database::open)?)
     }
 
-    /// The kill switch, the clients and the requests, with what each did
-    /// in the 7 days before `clock`. First moves any calls refused while
+    /// The kill switch, the clients and the requests, with the calls in
+    /// the 7 days before `clock`. First moves any calls refused while
     /// the database couldn't be opened into the log, as `orre ai-access`
     /// does (a failure leaves them for next time).
     pub fn load_ai(&self, clock: &Clock) -> Result<AiData, StoreError> {
@@ -127,9 +127,7 @@ impl SettingsStore {
         }
         let reader = db.reader()?;
         let week = activity::timestamp(clock.now - Duration::days(7));
-        let recent = activity::activity(&reader, Some(&week), writes)?;
         let ever = activity::activity(&reader, None, writes)?;
-        let written = activity::written(&reader, &week)?;
         let calls_week = activity::count(
             &reader,
             &Query {
@@ -150,8 +148,6 @@ impl SettingsStore {
             match info.status {
                 ClientStatus::Known => clients.push(ClientRow {
                     last_seen: seen(&info.last_seen_at),
-                    week: recent.get(&name).cloned().unwrap_or_default(),
-                    written: written.get(&name).copied().unwrap_or_default(),
                     enabled: info.enabled,
                     level: info.level,
                     name: info.name,

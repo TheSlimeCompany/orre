@@ -42,22 +42,31 @@ use crate::ui::field::{FieldRow, SelectField, error_caption, text_input};
 use crate::ui::menu::{Select, SelectState};
 
 use super::SettingsView;
-use super::clients::{CHIPS, PI, level_groups, level_hint, level_label, level_reads, level_writes};
+use super::clients::{
+    CHIPS, PI, level_cell, level_groups, level_hint, level_label, level_reads, level_word_groups,
+    level_writes,
+};
 use super::table::{caption, mono, plain, rich};
 
 /// The Enable dialog.
 pub struct EnableDialog {
     settings: Entity<SettingsView>,
-    name: ClientName,
-    /// When it asked, local time.
-    asked: Option<NaiveDateTime>,
+    mode: Mode,
     today: chrono::NaiveDate,
     level: AccessLevel,
     level_select: SelectState,
     focus: FocusHandle,
     error: Option<SharedString>,
-    /// Add a client: its name as typed.
-    adding: Option<Adding>,
+}
+
+/// Which dialog it is: Enable, for a client that asked, or Add a client.
+enum Mode {
+    Enable {
+        name: ClientName,
+        /// When it asked, local time.
+        asked: Option<NaiveDateTime>,
+    },
+    Add(Adding),
 }
 
 /// Add a client's name field, and the name as typed.
@@ -90,14 +99,12 @@ impl EnableDialog {
         focus.focus(window, cx);
         Self {
             settings,
-            name,
-            asked,
+            mode: Mode::Enable { name, asked },
             today,
             level: AccessLevel::Aggregate,
             level_select: SelectState::new(cx),
             focus,
             error: None,
-            adding: None,
         }
     }
 
@@ -113,7 +120,7 @@ impl EnableDialog {
         let input = cx.new(|cx| InputState::new(window, cx).default_value(typed.clone()));
         input.read(cx).focus_handle(cx).focus(window, cx);
         let _typing = cx.subscribe(&input, |this: &mut Self, input, event, cx| {
-            if let (InputEvent::Change, Some(adding)) = (event, this.adding.as_mut()) {
+            if let (InputEvent::Change, Mode::Add(adding)) = (event, &mut this.mode) {
                 adding.typed = input.read(cx).value().to_string();
                 cx.notify();
             }
@@ -121,34 +128,35 @@ impl EnableDialog {
         let today = settings.read(cx).clock().today;
         Self {
             settings,
-            name: ClientName::new(PI).expect("a client name"),
-            asked: None,
+            mode: Mode::Add(Adding {
+                input,
+                typed,
+                _typing,
+            }),
             today,
             level: AccessLevel::Aggregate,
             level_select: SelectState::new(cx),
             focus: cx.focus_handle(),
             error: None,
-            adding: Some(Adding {
-                input,
-                typed,
-                _typing,
-            }),
         }
     }
 
     /// Whether this is Add a client, for a name that didn't ask.
     pub fn is_adding(&self) -> bool {
-        self.adding.is_some()
+        matches!(self.mode, Mode::Add(_))
     }
 
     /// The name Add a client would add, as typed.
     pub fn typed(&self) -> Option<&str> {
-        self.adding.as_ref().map(|adding| adding.typed.as_str())
+        match &self.mode {
+            Mode::Add(adding) => Some(adding.typed.as_str()),
+            Mode::Enable { .. } => None,
+        }
     }
 
     /// Puts `name` in Add a client's name field: what a chip does.
     pub fn fill_in(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(adding) = &mut self.adding {
+        if let Mode::Add(adding) = &mut self.mode {
             // Setting the value doesn't report a change, so keep `typed` too.
             adding.typed = name.to_owned();
             let name = SharedString::from(name.to_owned());
@@ -176,9 +184,9 @@ impl EnableDialog {
     /// Enables the client, or says why it can't.
     pub fn submit(&mut self, cx: &mut Context<Self>) {
         let level = self.level;
-        let (name, how) = match &self.adding {
-            None => (Ok(self.name.clone()), Enabling::Asked),
-            Some(adding) => (self.added_name(adding.typed.trim(), cx), Enabling::Added),
+        let (name, how) = match &self.mode {
+            Mode::Enable { name, .. } => (Ok(name.clone()), Enabling::Asked),
+            Mode::Add(adding) => (self.added_name(adding.typed.trim(), cx), Enabling::Added),
         };
         let result = name.and_then(|name| {
             self.settings
@@ -188,7 +196,7 @@ impl EnableDialog {
         match result {
             Ok(name) => {
                 cx.emit(DialogClosed);
-                if self.adding.is_some() {
+                if self.is_adding() {
                     // Next, what to paste (`DESIGN.md` → "Connect pi").
                     self.settings
                         .update(cx, |settings, cx| settings.request_setup(name, cx));
@@ -222,18 +230,30 @@ impl EnableDialog {
         let (choose, step) = (view.clone(), view.clone());
         let chosen: SharedString = self.level.as_str().into();
         let open_chosen = chosen.clone();
-        let groups = level_groups();
+        // Add a client reads words first, as the rows do (`DESIGN.md` →
+        // "Settings"); Enable keeps 0.1's name and hint.
+        let (groups, field) = if self.is_adding() {
+            (
+                level_word_groups(),
+                SelectField::new("enable-level-field", level_cell(self.level)),
+            )
+        } else {
+            (
+                level_groups(),
+                SelectField::new("enable-level-field", level_label(self.level))
+                    .hint(level_hint(self.level)),
+            )
+        };
         let moved = groups.clone();
         Select::new(
             "enable-level",
             "Level",
-            SelectField::new("enable-level-field", level_label(self.level))
-                .hint(level_hint(self.level)),
+            field,
             groups,
             Some(chosen),
             &self.level_select,
         )
-        .menu_width(self.width() - spacing::S4 * 2. - size::FIELD_LABEL - spacing::S2)
+        .menu_width(self.level_menu_width())
         .on_toggle(move |open, window, cx| {
             let _ = view.update(cx, |this, cx| {
                 this.level_select
@@ -261,18 +281,24 @@ impl EnableDialog {
 impl EnableDialog {
     /// "Enable `my-agent`?"
     fn title(&self) -> Vec<super::table::Run> {
-        match self.adding {
-            Some(_) => vec![plain("Add a client")],
-            None => vec![plain("Enable "), mono(self.name.to_string()), plain("?")],
+        match &self.mode {
+            Mode::Add(_) => vec![plain("Add a client")],
+            Mode::Enable { name, .. } => vec![plain("Enable "), mono(name.to_string()), plain("?")],
         }
     }
 
     /// Enable is 0.1's dialog; Add a client stacks over Settings, wider.
     fn width(&self) -> gpui_kit::Pixels {
-        match self.adding {
-            Some(_) => super::NARROW_DIALOG_WIDTH,
-            None => size::DIALOG,
+        match self.mode {
+            Mode::Add(_) => super::NARROW_DIALOG_WIDTH,
+            Mode::Enable { .. } => size::DIALOG,
         }
+    }
+
+    /// The Level menu's width: the field's, the dialog inside its padding
+    /// less the label lane.
+    pub(super) fn level_menu_width(&self) -> gpui_kit::Pixels {
+        self.width() - spacing::S4 * 2. - size::FIELD_LABEL - spacing::S2
     }
 
     /// The chip whose name is typed, if any.
@@ -304,7 +330,7 @@ impl EnableDialog {
     #[cfg(any(test, feature = "dev-driver"))]
     pub fn describe(&self) -> crate::ui::describe::Dialog {
         use crate::ui::describe::{Action, Dialog};
-        if let Some(adding) = &self.adding {
+        if let Mode::Add(adding) = &self.mode {
             return Dialog {
                 title: super::table::Run::joined(&self.title()),
                 fields: vec![
@@ -313,10 +339,7 @@ impl EnableDialog {
                         Self::chip(&adding.typed).unwrap_or_default().to_owned(),
                     ),
                     ("Name".to_owned(), adding.typed.clone()),
-                    (
-                        "Level".to_owned(),
-                        format!("{} · {}", level_label(self.level), level_hint(self.level)),
-                    ),
+                    ("Level".to_owned(), level_cell(self.level)),
                     ("footer".to_owned(), Self::next_step(&adding.typed)),
                 ],
                 error: self.error.as_ref().map(ToString::to_string),
@@ -344,7 +367,11 @@ impl EnableDialog {
 impl Render for EnableDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = rich(typography::TITLE, color::TEXT, self.title()).whitespace_nowrap();
-        let asked = match self.asked {
+        let asked = match &self.mode {
+            Mode::Enable { asked, .. } => *asked,
+            Mode::Add(_) => None,
+        };
+        let asked = match asked {
             Some(time) if time.date() == self.today => vec![
                 plain("It asked to connect today at "),
                 mono(time.format("%H:%M").to_string()),
@@ -382,14 +409,14 @@ impl Render for EnableDialog {
                 this.child(error_caption(error))
             });
         let on_cancel = cx.entity().downgrade();
-        let (intro, fields, confirm, lead) = match &self.adding {
-            None => (
+        let (intro, fields, confirm, lead) = match &self.mode {
+            Mode::Enable { .. } => (
                 rich(typography::CAPTION, color::TEXT_MUTED, intro),
                 fields,
                 "Enable".to_owned(),
                 None,
             ),
-            Some(adding) => {
+            Mode::Add(adding) => {
                 let chosen = Self::chip(&adding.typed);
                 let chips = div()
                     .flex()
@@ -429,7 +456,7 @@ impl Render for EnableDialog {
         };
         Dialog::with_title(title, &self.focus)
             .width(self.width())
-            .when(self.adding.is_some(), |dialog| dialog.layer(1))
+            .when(self.is_adding(), |dialog| dialog.layer(1))
             .body(intro)
             .body(fields)
             .when_some(lead, |dialog, lead| dialog.footer_lead(caption(lead)))

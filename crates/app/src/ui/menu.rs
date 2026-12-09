@@ -820,6 +820,21 @@ pub fn below(offset: Pixels, menu: impl IntoElement) -> gpui_kit::Div {
     )
 }
 
+/// Draws `menu` below its anchor with its right edge on the anchor's: a
+/// menu opened from a trigger at the end of a row, which opens leftwards
+/// so it stays inside the dialog the row is in (Settings · MCP's … menu).
+pub fn below_end(offset: Pixels, menu: impl IntoElement) -> gpui_kit::Div {
+    div().absolute().top(offset).right_0().child(
+        deferred(
+            anchored()
+                .anchor(gpui_kit::Anchor::TopRight)
+                .snap_to_window_with_margin(spacing::S2)
+                .child(menu),
+        )
+        .with_priority(MENU_PRIORITY),
+    )
+}
+
 /// Draws `menu` with its top-left corner at `position` (window
 /// coordinates: where the pointer was), after everything else, and moved
 /// back inside the window when it would run off.

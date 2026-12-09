@@ -269,8 +269,8 @@ pub struct SettingsView {
     selected_client: Option<ClientName>,
     /// Each client row's level select and … menu.
     client_controls: HashMap<ClientName, clients::RowControls>,
-    /// The client whose … menu is open.
-    client_menu: Option<ClientName>,
+    /// The one open … menu, and whose row it is on.
+    client_menu: Option<clients::ClientMenu>,
 
     log_filter: LogFilter,
     log: Vec<LogRow>,
@@ -591,6 +591,7 @@ impl SettingsView {
             Ok(ai) => {
                 self.ai = ai;
                 self.ai_error = None;
+                self.prune_client_controls();
             }
             Err(error) => {
                 tracing::warn!(%error, "couldn't read the AI clients");
@@ -1367,8 +1368,11 @@ impl SettingsView {
         match &self.notice {
             Some(notice) => Some(table::footer_lane(notice, cx).into_any_element()),
             None => match self.section {
+                // One line: a long list of names ends in "…" (`lane_text`).
                 Section::Clients | Section::Log => Some(
                     table::lane_text(clients::kill_switch_line(self.ai.on, &self.ai.clients))
+                        .id(clients::FOOTER_LANE)
+                        .test_support()
                         .into_any_element(),
                 ),
                 Section::Backups => backups::total(&self.backups.rows)
