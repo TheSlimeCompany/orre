@@ -139,10 +139,12 @@ fn focus_on_the_kill_switch(shell: &Entity<ShellView>, cx: &mut VisualTestContex
 }
 
 #[test]
-fn the_brand_is_the_accent_mark_and_the_capitalised_wordmark() {
+fn the_brand_is_the_ink_mark_and_the_capitalised_wordmark() {
+    // SLI-185: the mark is `ink`, no longer the accent (SLI-108's `iris`).
     // SLI-108, moved here from the title bar: the mark isn't the logo's
     // orange, and the wordmark reads "ORRE" in its own type.
-    assert_eq!(BRAND.mark, color::ACCENT);
+    assert_eq!(BRAND.mark, color::INK);
+    assert_ne!(BRAND.mark, color::ACCENT, "not the accent");
     assert_ne!(BRAND.mark, gpui_kit::rgb(0xFF6B1A), "not the logo's orange");
     assert_eq!(BRAND.wordmark, "ORRE");
     assert_eq!(WORDMARK, typography::WORDMARK);
@@ -875,7 +877,8 @@ fn the_sidebar_reads_on_its_ground() {
     // The storage line is text the user reads; its icon is faint too.
     assert!(contrast(STORAGE_COLOR, color::SIDEBAR) >= 4.5);
     // The mark beside the wordmark is a non-text graphic.
-    assert!(contrast(BRAND.mark, color::SIDEBAR) >= 3.);
+    let mark = contrast(BRAND.mark, color::SIDEBAR);
+    assert!(mark >= 3., "the mark: {mark:.2}:1");
     assert!(contrast(color::INK, color::SIDEBAR) >= 4.5, "the wordmark");
 }
 

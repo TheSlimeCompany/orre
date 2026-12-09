@@ -93,9 +93,9 @@ pub(crate) const STORAGE_COLOR: Rgba = color::FAINT;
 
 /// The brand at the top of the sidebar: the mark and the wordmark.
 pub(crate) struct Brand {
-    /// The mark's colour: the accent (SLI-108's `iris`, in the 0.2
-    /// tokens). In the app only; the app icon and `assets/brand/` keep
-    /// the logo's orange (SLI-89).
+    /// The mark's colour: `ink` (SLI-185), as the wordmark beside it;
+    /// before that the accent (SLI-108's `iris`). In the app only; the app
+    /// icon and `assets/brand/` keep the logo's orange (SLI-89).
     pub mark: Rgba,
     /// The wordmark's text, in capitals (SLI-108).
     pub wordmark: &'static str,
@@ -103,7 +103,7 @@ pub(crate) struct Brand {
 
 /// What the sidebar draws as its brand.
 pub(crate) const BRAND: Brand = Brand {
-    mark: color::ACCENT,
+    mark: color::INK,
     wordmark: "ORRE",
 };
 
