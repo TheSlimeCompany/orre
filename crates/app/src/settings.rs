@@ -269,8 +269,11 @@ pub struct SettingsView {
     selected_client: Option<ClientName>,
     /// Each client row's level select and … menu.
     client_controls: HashMap<ClientName, clients::RowControls>,
-    /// The client whose … menu is open.
-    client_menu: Option<ClientName>,
+    /// The one open … menu, and whose row it is on.
+    client_menu: Option<clients::ClientMenu>,
+    /// Where the dialog was last laid out: a … menu with no room below
+    /// its button inside it opens upward.
+    dialog_bounds: clients::Measured,
 
     log_filter: LogFilter,
     log: Vec<LogRow>,
@@ -417,6 +420,7 @@ impl SettingsView {
             selected_client: None,
             client_controls: HashMap::new(),
             client_menu: None,
+            dialog_bounds: clients::Measured::default(),
             log_filter: LogFilter::default(),
             log: Vec::new(),
             log_more: false,
@@ -591,6 +595,7 @@ impl SettingsView {
             Ok(ai) => {
                 self.ai = ai;
                 self.ai_error = None;
+                self.prune_client_controls();
             }
             Err(error) => {
                 tracing::warn!(%error, "couldn't read the AI clients");
@@ -1367,8 +1372,11 @@ impl SettingsView {
         match &self.notice {
             Some(notice) => Some(table::footer_lane(notice, cx).into_any_element()),
             None => match self.section {
+                // One line: a long list of names ends in "…" (`lane_text`).
                 Section::Clients | Section::Log => Some(
                     table::lane_text(clients::kill_switch_line(self.ai.on, &self.ai.clients))
+                        .id(clients::FOOTER_LANE)
+                        .test_support()
                         .into_any_element(),
                 ),
                 Section::Backups => backups::total(&self.backups.rows)
@@ -1478,8 +1486,11 @@ fn footer_actions(element: Option<AnyElement>, done: Button) -> gpui_kit::Div {
         .gap(spacing::S3)
         .when_some(element, |this, element| {
             this.child(
+                // DESIGN.md → "Dialog": the footer's gap is 12px; the
+                // dialog's row gives the lane 8, so the slot adds the rest.
                 div()
                     .id(FOOTER_SLOT)
+                    .ml(spacing::S3 - spacing::S2)
                     .flex()
                     .items_center()
                     .child(element)
@@ -1530,9 +1541,11 @@ impl Render for SettingsView {
             .child(page);
         let view = cx.entity().downgrade();
         let close = view.clone();
+        let measured = self.dialog_bounds.clone();
         Dialog::new("Settings", &self.dialog_focus)
             .width(SETTINGS_DIALOG_WIDTH)
             .height(dialog_height(window))
+            .on_bounds(move |bounds, _, _| measured.set(Some(bounds)))
             .close(move |_, cx| {
                 let _ = close.update(cx, |this, cx| this.close(cx));
             })

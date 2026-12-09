@@ -5,7 +5,6 @@ use std::path::PathBuf;
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use orre_core::access_log::LoggedCall;
-use orre_core::access_log::activity::{ClientActivity, Written};
 use orre_core::backup::detail::{Contents, Detail};
 use orre_core::backup::{Backup, Kept};
 use orre_core::db::SchemaVersion;
@@ -29,10 +28,6 @@ pub struct ClientRow {
     pub level: AccessLevel,
     /// Its latest call or request, local time.
     pub last_seen: Option<NaiveDateTime>,
-    /// What it did in the last 7 days.
-    pub week: ClientActivity,
-    /// What it left in the Inbox in the last 7 days.
-    pub written: Written,
 }
 
 /// A client that asked to connect and hasn't been answered.

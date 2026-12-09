@@ -9,7 +9,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Rgba, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, StyledText, TextRun, div, font,
+    Styled as _, StyledText, TextLayout, TextRun, div, font,
 };
 
 use crate::theme::tokens::typography::TextRole;
@@ -261,6 +261,21 @@ pub fn rich(role: TextRole, base: Rgba, runs: Vec<Run>) -> Div {
 /// figures, mono runs included (the footer lane: "figures are tabular
 /// Inter, never mono").
 fn styled(role: TextRole, base: Rgba, runs: Vec<Run>, tabular: bool) -> Div {
+    styled_with_layout(role, base, runs, tabular).0
+}
+
+/// [`styled`], and the layout of its text: where the line is painted.
+///
+/// With `tabular` the element's own text style carries `tnum` too, not
+/// just its runs: gpui measures `text_ellipsis` with the element's font and
+/// paints with the runs, so a cut measured without tabular figures paints
+/// wider than its lane and its "…" runs out of it (SLI-157 (m)).
+fn styled_with_layout(
+    role: TextRole,
+    base: Rgba,
+    runs: Vec<Run>,
+    tabular: bool,
+) -> (Div, TextLayout) {
     let text: String = runs.iter().map(|run| run.text.as_str()).collect();
     let text_runs = runs
         .iter()
@@ -270,8 +285,7 @@ fn styled(role: TextRole, base: Rgba, runs: Vec<Run>, tabular: bool) -> Div {
             let mut face = font(if mono { family::MONO } else { role.family });
             face.weight = run.weight.unwrap_or(role.weight);
             if tabular {
-                face.features =
-                    gpui_kit::FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]));
+                face.features = tabular_figures();
             }
             TextRun {
                 len: run.text.len(),
@@ -283,10 +297,19 @@ fn styled(role: TextRole, base: Rgba, runs: Vec<Run>, tabular: bool) -> Div {
             }
         })
         .collect();
-    div()
+    let text = StyledText::new(SharedString::from(text)).with_runs(text_runs);
+    let layout = text.layout().clone();
+    let element = div()
         .text_role(role)
         .text_color(base)
-        .child(StyledText::new(SharedString::from(text)).with_runs(text_runs))
+        .when(tabular, |this| this.font_features(tabular_figures()))
+        .child(text);
+    (element, layout)
+}
+
+/// OpenType `tnum`: tabular figures.
+fn tabular_figures() -> gpui_kit::FontFeatures {
+    gpui_kit::FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]))
 }
 
 /// An inspector row: a 64px `text-muted` label, then `value` with 8px
@@ -509,15 +532,20 @@ pub const OPEN_MCP: &str = "Open MCP";
 /// A line in the footer's left lane: meta, `text-secondary`, tabular
 /// figures, one line.
 pub fn lane_text(text: impl Into<String>) -> Div {
-    styled(
+    lane_text_with_layout(text).0
+}
+
+/// [`lane_text`], and the layout of its line: where the text and its "…"
+/// are painted, which the lane's bounds don't say.
+pub(crate) fn lane_text_with_layout(text: impl Into<String>) -> (Div, TextLayout) {
+    let (element, layout) = styled_with_layout(
         typography::CAPTION,
         color::TEXT_SECONDARY,
         vec![plain(text)],
         true,
-    )
-    .min_w_0()
-    .whitespace_nowrap()
-    .text_ellipsis()
+    );
+    let element = element.min_w_0().whitespace_nowrap().text_ellipsis();
+    (element, layout)
 }
 
 /// The footer's left lane for `notice` (`DESIGN.md` → "Backups and

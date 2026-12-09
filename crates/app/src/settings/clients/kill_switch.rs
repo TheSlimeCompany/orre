@@ -12,8 +12,8 @@ use std::collections::BTreeSet;
 use gpui_kit::test::TestQueryExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AppContext as _, Entity, KeyDownEvent, KeyUpEvent, Keystroke, PlatformInput, TestAppContext,
-    VisualTestContext,
+    AppContext as _, Entity, KeyDownEvent, KeyUpEvent, Keystroke, ParentElement as _,
+    PlatformInput, Styled as _, TestAppContext, VisualTestContext,
 };
 use orre_core::access_log::{self, NewEntry, Outcome};
 use orre_core::db::Database;
@@ -24,7 +24,9 @@ use orre_mcp::access::{self, Gate};
 use orre_mcp::registry::{ToolSpec, Writes};
 use tempfile::TempDir;
 
-use super::{CHIPS, KILL_SWITCH, LEVEL_LANE, PI, level_cell, level_menu_width, off_body};
+use super::{
+    CHIPS, FOOTER_LANE, KILL_SWITCH, LEVEL_LANE, PI, level_cell, level_menu_width, off_body,
+};
 use crate::accounts::Accounts;
 use crate::settings::describe::{Action, Body, ClientsDescription, Dialog};
 use crate::settings::enable::EnableDialog;
@@ -290,11 +292,22 @@ fn drawn(id: &str, cx: &mut VisualTestContext) -> gpui_kit::Bounds<gpui_kit::Pix
 /// The width `text` takes in the BODY role, unclipped, as this window's
 /// text system lays it out.
 fn natural_body_width(text: &str, cx: &mut VisualTestContext) -> gpui_kit::Pixels {
-    use crate::theme::tokens::typography;
+    natural_width(text, crate::theme::tokens::typography::BODY, cx)
+}
+
+/// The width `text` takes in the CAPTION role (the footer lane's).
+fn natural_caption_width(text: &str, cx: &mut VisualTestContext) -> gpui_kit::Pixels {
+    natural_width(text, crate::theme::tokens::typography::CAPTION, cx)
+}
+
+fn natural_width(
+    text: &str,
+    role: crate::theme::tokens::typography::TextRole,
+    cx: &mut VisualTestContext,
+) -> gpui_kit::Pixels {
     use gpui_kit::{Font, SharedString, TextRun};
     let text = SharedString::from(text.to_owned());
     cx.update(move |window, _| {
-        let role = typography::BODY;
         let font = Font {
             family: role.family.into(),
             weight: role.weight,
@@ -441,7 +454,7 @@ fn add_a_client_opens_empty_over_settings_and_cancel_returns_to_it(cx: &mut Test
             fields: vec![
                 ("Client".to_owned(), String::new()),
                 ("Name".to_owned(), String::new()),
-                ("Level".to_owned(), "Aggregate · totals only".to_owned()),
+                ("Level".to_owned(), "Totals only · aggregate".to_owned()),
                 (
                     "footer".to_owned(),
                     "Next, Orre shows what to paste into the client.".to_owned()
@@ -767,6 +780,344 @@ fn a_rows_level_reads_whole_in_its_select_and_its_menu(cx: &mut TestAppContext) 
     }
 }
 
+/// SLI-157 (d): Add a client's Level reads words first, as the rows do,
+/// and every level reads whole in its closed select and its open menu,
+/// the tick beside it. Measured as for a row's select (above). The words
+/// are read from what the dialog draws, not from its `describe`: the
+/// closed select's value and each open option's label, as the window
+/// exposes them (plain text isn't recorded by the test window).
+#[gpui_kit::test]
+fn add_a_clients_level_reads_words_first_and_whole(cx: &mut TestAppContext) {
+    use crate::theme::tokens::{size, spacing};
+    let scratch = Scratch::new();
+    let (shell, settings, cx) = open(cx, &scratch);
+    click("add-client", cx);
+    let add = top::<EnableDialog>(&shell, cx).expect("Add a client on top");
+    let level = |cx: &mut VisualTestContext| {
+        dialog(&shell, &settings, cx)
+            .expect("Add a client")
+            .fields
+            .into_iter()
+            .find(|(label, _)| label == "Level")
+            .map(|(_, level)| level)
+    };
+    assert_eq!(level(cx).as_deref(), Some("Totals only · aggregate"));
+    // What the window exposes for an element: the closed select's value,
+    // an option's label.
+    let exposed = |id: &str, cx: &mut VisualTestContext| {
+        let target = element_id(id);
+        cx.update(|window, _| {
+            let element = window
+                .elements()
+                .into_iter()
+                .find(|element| element.path().last() == Some(&target))
+                .unwrap_or_else(|| panic!("{id} is drawn"));
+            (
+                element.value().map(str::to_owned),
+                element.label().map(str::to_owned),
+            )
+        })
+    };
+    assert_eq!(
+        exposed("enable-level", cx).0.as_deref(),
+        Some("Totals only · aggregate"),
+        "the closed select shows the level words first"
+    );
+
+    let field = drawn("enable-level", cx).size.width;
+    let field_chrome = spacing::S2_5 + spacing::S1_5 + size::MARKER + spacing::S2;
+    let option_chrome = spacing::S2 * 2. + size::ICON_LG + spacing::S2 * 2. + size::ICON_SM;
+    let menu_width = add.read_with(cx, |add, _| add.level_menu_width());
+    click("enable-level", cx);
+    for level in AccessLevel::ALL {
+        let label = level_cell(*level);
+        let natural = natural_body_width(&label, cx);
+        assert!(
+            natural + field_chrome <= field,
+            "{label} ({natural:?}) fits the closed select ({field:?})"
+        );
+        let id = format!("option-{}", level.as_str());
+        assert_eq!(
+            exposed(&id, cx).1.as_deref(),
+            Some(label.as_str()),
+            "the open option reads words first"
+        );
+        let option = drawn(&id, cx).size.width;
+        assert_eq!(
+            option,
+            menu_width - size::HAIRLINE * 2. - spacing::S1 * 2.,
+            "the option spans the menu inside its border and padding"
+        );
+        assert!(
+            natural + option_chrome <= option,
+            "{label} ({natural:?}) and the tick fit the option ({option:?})"
+        );
+    }
+    click("option-pseudonymous", cx);
+    assert_eq!(
+        level(cx).as_deref(),
+        Some("Rows without names · pseudonymous")
+    );
+    assert_eq!(
+        exposed("enable-level", cx).0.as_deref(),
+        Some("Rows without names · pseudonymous"),
+        "the closed select shows the chosen level words first"
+    );
+}
+
+/// SLI-157 (c): one … menu is open at a time, held in one place; a
+/// client that has gone (removed elsewhere, then read again) takes its
+/// row's controls and its open menu with it.
+#[gpui_kit::test]
+fn one_client_menu_opens_at_a_time_and_a_gone_client_leaves_no_controls(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_shell, settings, cx) = open(cx, &scratch);
+    let open_menu = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            settings
+                .read(cx)
+                .client_menu
+                .as_ref()
+                .map(|open| open.name.to_string())
+        })
+    };
+    let menus_drawn = |cx: &mut VisualTestContext| {
+        let option = element_id("option-show-setup");
+        cx.update(|window, _| {
+            window
+                .elements()
+                .iter()
+                .filter(|element| element.path().last() == Some(&option))
+                .count()
+        })
+    };
+    let has_controls = |client: &str, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            settings
+                .read(cx)
+                .client_controls
+                .contains_key(&name(client))
+        })
+    };
+
+    click("client-menu-claude-code", cx);
+    assert_eq!(open_menu(cx).as_deref(), Some("claude-code"));
+    assert_eq!(menus_drawn(cx), 1);
+    // Codex's … button is under claude-code's open menu (it opens
+    // leftwards over the row below), so its toggle is called directly.
+    cx.update(|window, cx| {
+        settings.update(cx, |view, cx| {
+            view.toggle_client_menu(name("codex"), window, cx)
+        })
+    });
+    redraw(cx);
+    assert_eq!(
+        open_menu(cx).as_deref(),
+        Some("codex"),
+        "opening codex's menu closed claude-code's"
+    );
+    assert_eq!(menus_drawn(cx), 1);
+
+    assert!(has_controls("codex", cx) && has_controls("claude-code", cx));
+    mcp_client::remove(&mut scratch.db(), &name("codex")).unwrap();
+    cx.update(|_, cx| settings.update(cx, |view, cx| view.reload_clients(cx)));
+    redraw(cx);
+    assert!(!has_controls("codex", cx), "codex's controls went with it");
+    assert!(has_controls("claude-code", cx));
+    assert_eq!(open_menu(cx), None, "and its open menu");
+    assert_eq!(menus_drawn(cx), 0);
+}
+
+/// SLI-157 (i), SLI-193: a row's … menu opens leftwards from its button,
+/// so it stays inside the Settings dialog's right edge; below its button
+/// while there's room for it in the dialog, and above it on the lowest row
+/// in view when there isn't (18 clients, at 1024×700 and 1440×900): on
+/// HEAD 518eb78 that menu ran 32px and 42px past the dialog's foot. It
+/// flips, never moves along, so it never covers its own row.
+#[gpui_kit::test]
+fn a_rows_menu_stays_inside_the_dialog(cx: &mut TestAppContext) {
+    use crate::theme::tokens::{size, spacing};
+    use gpui_kit::{Bounds, Pixels, point, px};
+
+    let scratch = Scratch::new();
+    let (_shell, settings, cx) = open(cx, &scratch);
+    {
+        let mut db = scratch.db();
+        for n in 1..=16 {
+            mcp_client::enable_at(
+                &mut db,
+                &name(&format!("client-{n:02}")),
+                AccessLevel::Aggregate,
+                Enabling::Added,
+            )
+            .unwrap();
+        }
+    }
+    cx.update(|_, cx| settings.update(cx, |view, cx| view.reload_clients(cx)));
+    redraw(cx);
+    let clients: Vec<String> = cx.update(|_, cx| {
+        let clients = &settings.read(cx).ai().clients;
+        assert_eq!(clients.len(), 18);
+        clients
+            .iter()
+            .map(|client| client.name.to_string())
+            .collect()
+    });
+
+    // The open menu, from its first and last items: its padding and border
+    // around them.
+    let menu = |cx: &mut VisualTestContext| -> Bounds<Pixels> {
+        let (first, last) = (
+            drawn("option-show-setup", cx),
+            drawn("option-remove-client", cx),
+        );
+        let inset = spacing::S1 + size::HAIRLINE;
+        Bounds::from_corners(
+            point(first.left() - inset, first.top() - inset),
+            point(first.right() + inset, last.bottom() + inset),
+        )
+    };
+    let upward = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            settings
+                .read(cx)
+                .client_menu
+                .as_ref()
+                .map(|open| open.upward)
+        })
+    };
+    let close = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| settings.update(cx, |view, cx| view.close_client_menu(window, cx)));
+        redraw(cx);
+    };
+    // Opens `client`'s menu and checks what holds either way: all four of
+    // its edges inside the dialog, its right edge on the button's, its
+    // height the one it's opened by. Gives back the menu, the button and
+    // the row.
+    let open_menu = |client: &str, cx: &mut VisualTestContext| {
+        let id = format!("client-menu-{client}");
+        click(&id, cx);
+        let (menu, button) = (menu(cx), drawn(&id, cx));
+        let (dialog, row) = (
+            drawn(crate::ui::dialog::SURFACE_ID, cx),
+            drawn(&format!("client-{client}"), cx),
+        );
+        assert!(
+            menu.top() >= dialog.top()
+                && menu.bottom() <= dialog.bottom()
+                && menu.left() >= dialog.left()
+                && menu.right() <= dialog.right(),
+            "{client}: the menu ({menu:?}) is inside the dialog ({dialog:?})"
+        );
+        assert_eq!(
+            menu.right(),
+            button.right(),
+            "its right edge is the button's"
+        );
+        assert_eq!(
+            menu.size.height,
+            crate::ui::menu::context_height(&super::client_menu_groups()),
+            "drawn at the height its side is chosen by"
+        );
+        (menu, button, row)
+    };
+
+    // The first row: below its button, as before.
+    let (first, button, row) = open_menu(clients[0].as_str(), cx);
+    assert_eq!(upward(cx), Some(false));
+    assert!(first.top() >= button.bottom(), "below the button");
+    assert!(first.top() >= row.bottom(), "clear of its row");
+    close(cx);
+
+    for (width, height) in [(1024., 700.), (1440., 900.)] {
+        cx.simulate_resize(gpui_kit::size(px(width), px(height)));
+        redraw(cx);
+        // The lowest row whose … button the list shows whole.
+        let list = drawn("clients-body", cx);
+        let mut lowest: Option<(Pixels, &String)> = None;
+        for client in &clients {
+            let bottom = drawn(&format!("client-menu-{client}"), cx).bottom();
+            if bottom <= list.bottom() && lowest.is_none_or(|(low, _)| bottom > low) {
+                lowest = Some((bottom, client));
+            }
+        }
+        let (_, lowest) = lowest.expect("a row in view");
+        let (menu, button, row) = open_menu(lowest.as_str(), cx);
+        assert_eq!(
+            upward(cx),
+            Some(true),
+            "{width}×{height}: {lowest} opens up"
+        );
+        assert!(
+            menu.bottom() <= button.top(),
+            "{width}×{height}: above the button ({menu:?}, {button:?})"
+        );
+        assert!(menu.bottom() <= row.top(), "clear of its row");
+        close(cx);
+    }
+}
+
+/// SLI-157 (m): with 17 clients enabled the footer's line of names stays
+/// one line beside the kill switch, longer than its lane, so it ends in
+/// "…" (`lane_text`) rather than wrapping or running under the switch.
+#[gpui_kit::test]
+fn a_long_footer_line_stays_one_line_in_its_lane(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (_shell, settings, cx) = open(cx, &scratch);
+    let one_line = drawn(FOOTER_LANE, cx).size.height;
+    {
+        let mut db = scratch.db();
+        for n in 1..=16 {
+            mcp_client::enable_at(
+                &mut db,
+                &name(&format!("client-{n:02}")),
+                AccessLevel::Aggregate,
+                Enabling::Added,
+            )
+            .unwrap();
+        }
+    }
+    cx.update(|_, cx| settings.update(cx, |view, cx| view.reload_clients(cx)));
+    redraw(cx);
+    let line = cx.update(|_, cx| {
+        let ai = settings.read(cx).ai();
+        assert_eq!(ai.enabled(), 17);
+        super::kill_switch_line(ai.on, &ai.clients)
+    });
+    let lane = drawn(FOOTER_LANE, cx);
+    let switch = drawn(KILL_SWITCH, cx);
+    assert!(
+        natural_caption_width(&line, cx) > lane.size.width,
+        "the line is longer than its lane, so it's cut"
+    );
+    assert_eq!(lane.size.height, one_line, "one line, not wrapped");
+    // DESIGN.md → "Dialog": the footer's 12px gap, not the row's 8.
+    let gap = switch.left() - lane.right();
+    assert!(
+        gap >= crate::theme::tokens::spacing::S3,
+        "12px between the lane ({:?}) and the switch ({:?}), not {gap:?}",
+        lane.right(),
+        switch.left()
+    );
+    // The lane's bounds don't say where its text is painted: lay the same
+    // line out at the lane's width and read the painted line, "…" and all.
+    let width = lane.size.width;
+    let (element, layout) = crate::settings::table::lane_text_with_layout(line);
+    cx.draw(
+        gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)),
+        gpui_kit::size(width * 2., one_line * 4.),
+        move |_, _| gpui_kit::div().w(width).min_w_0().child(element),
+    );
+    let lines = layout.line_layouts();
+    assert_eq!(lines.len(), 1, "one line");
+    assert!(layout.text().ends_with('…'), "cut: {:?}", layout.text());
+    assert!(
+        lines[0].width() <= width,
+        "the painted line ({:?}), its \"…\" included, ends inside the lane ({width:?})",
+        lines[0].width()
+    );
+}
+
 /// A client added with Add a client (pi), one on at standard and one
 /// turned off at pseudonymous by its own switch: the kill switch neither
 /// hides nor recounts any of them, off or back on.
@@ -980,8 +1331,6 @@ fn the_footer_line_says_which_clients_can_read() {
         enabled,
         level: AccessLevel::Aggregate,
         last_seen: None,
-        week: Default::default(),
-        written: Default::default(),
     };
     let none = [row("codex", false)];
     let one = [row("pi", true), row("codex", false)];
@@ -990,7 +1339,7 @@ fn the_footer_line_says_which_clients_can_read() {
     for on in [true, false] {
         assert_eq!(
             kill_switch_line(on, &none),
-            "No client is enabled, so nothing can read Orre."
+            "No client is enabled, so nothing can call Orre yet."
         );
     }
     assert_eq!(

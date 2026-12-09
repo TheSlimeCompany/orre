@@ -820,6 +820,49 @@ pub fn below(offset: Pixels, menu: impl IntoElement) -> gpui_kit::Div {
     )
 }
 
+/// Draws `menu` below its anchor with its right edge on the anchor's: a
+/// menu opened from a trigger at the end of a row, which opens leftwards
+/// so it stays inside the dialog the row is in (Settings · MCP's … menu;
+/// [`above_end`] when there's no room below).
+pub fn below_end(offset: Pixels, menu: impl IntoElement) -> gpui_kit::Div {
+    div().absolute().top(offset).right_0().child(
+        deferred(
+            anchored()
+                .anchor(gpui_kit::Anchor::TopRight)
+                .snap_to_window_with_margin(spacing::S2)
+                .child(menu),
+        )
+        .with_priority(MENU_PRIORITY),
+    )
+}
+
+/// [`below_end`] flipped: `menu`'s bottom-right corner `gap` over its
+/// anchor's top-right, for a row's … menu with no room below it inside
+/// its dialog (SLI-193).
+pub fn above_end(gap: Pixels, menu: impl IntoElement) -> gpui_kit::Div {
+    div().absolute().top(-gap).right_0().child(
+        deferred(
+            anchored()
+                .anchor(gpui_kit::Anchor::BottomRight)
+                .snap_to_window_with_margin(spacing::S2)
+                .child(menu),
+        )
+        .with_priority(MENU_PRIORITY),
+    )
+}
+
+/// The height a [`MenuList::context`] menu of `groups` (none empty) is
+/// drawn at, with no filter or max height: its items, the hairline between
+/// groups, and its padding and border. For an owner deciding, before it's
+/// drawn, which way it opens.
+pub fn context_height(groups: &[MenuGroup]) -> Pixels {
+    let items: usize = groups.iter().map(|group| group.options.len()).sum();
+    let hairlines = groups.len().saturating_sub(1);
+    size::CONTROL * items as f32
+        + (size::HAIRLINE + spacing::S1 * 2.) * hairlines as f32
+        + (spacing::S1 + size::HAIRLINE) * 2.
+}
+
 /// Draws `menu` with its top-left corner at `position` (window
 /// coordinates: where the pointer was), after everything else, and moved
 /// back inside the window when it would run off.
