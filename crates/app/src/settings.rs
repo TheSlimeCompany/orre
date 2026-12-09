@@ -1482,8 +1482,11 @@ fn footer_actions(element: Option<AnyElement>, done: Button) -> gpui_kit::Div {
         .gap(spacing::S3)
         .when_some(element, |this, element| {
             this.child(
+                // DESIGN.md → "Dialog": the footer's gap is 12px; the
+                // dialog's row gives the lane 8, so the slot adds the rest.
                 div()
                     .id(FOOTER_SLOT)
+                    .ml(spacing::S3 - spacing::S2)
                     .flex()
                     .items_center()
                     .child(element)

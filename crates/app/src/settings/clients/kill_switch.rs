@@ -12,8 +12,8 @@ use std::collections::BTreeSet;
 use gpui_kit::test::TestQueryExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AppContext as _, Entity, KeyDownEvent, KeyUpEvent, Keystroke, PlatformInput, TestAppContext,
-    VisualTestContext,
+    AppContext as _, Entity, KeyDownEvent, KeyUpEvent, Keystroke, ParentElement as _,
+    PlatformInput, Styled as _, TestAppContext, VisualTestContext,
 };
 use orre_core::access_log::{self, NewEntry, Outcome};
 use orre_core::db::Database;
@@ -983,11 +983,30 @@ fn a_long_footer_line_stays_one_line_in_its_lane(cx: &mut TestAppContext) {
         "the line is longer than its lane, so it's cut"
     );
     assert_eq!(lane.size.height, one_line, "one line, not wrapped");
+    // DESIGN.md → "Dialog": the footer's 12px gap, not the row's 8.
+    let gap = switch.left() - lane.right();
     assert!(
-        lane.right() <= switch.left(),
-        "the lane ({:?}) ends before the switch ({:?})",
+        gap >= crate::theme::tokens::spacing::S3,
+        "12px between the lane ({:?}) and the switch ({:?}), not {gap:?}",
         lane.right(),
         switch.left()
+    );
+    // The lane's bounds don't say where its text is painted: lay the same
+    // line out at the lane's width and read the painted line, "…" and all.
+    let width = lane.size.width;
+    let (element, layout) = crate::settings::table::lane_text_with_layout(line);
+    cx.draw(
+        gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)),
+        gpui_kit::size(width * 2., one_line * 4.),
+        move |_, _| gpui_kit::div().w(width).min_w_0().child(element),
+    );
+    let lines = layout.line_layouts();
+    assert_eq!(lines.len(), 1, "one line");
+    assert!(layout.text().ends_with('…'), "cut: {:?}", layout.text());
+    assert!(
+        lines[0].width() <= width,
+        "the painted line ({:?}), its \"…\" included, ends inside the lane ({width:?})",
+        lines[0].width()
     );
 }
 
