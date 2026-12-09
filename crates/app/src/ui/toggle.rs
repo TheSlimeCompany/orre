@@ -718,10 +718,7 @@ mod tests {
     }
 
     /// [`open_pair`], with its toggles drawn only if `toggles`.
-    fn open_pair_with(
-        toggles: bool,
-        cx: &mut TestAppContext,
-    ) -> (Entity<Pair>, VisualTestContext) {
+    fn open_pair_with(toggles: bool, cx: &mut TestAppContext) -> (Entity<Pair>, VisualTestContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::theme::component::install(cx);
