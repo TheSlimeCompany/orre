@@ -5,7 +5,8 @@ use gpui_kit::{
 };
 use orre_core::access_log::{self, NewEntry, Outcome};
 use orre_core::db::Database;
-use orre_core::mcp_client::ClientName;
+use orre_core::inbox as core_inbox;
+use orre_core::mcp_client::{self, AccessLevel, ClientName, Enabling};
 use orre_core::setting;
 use tempfile::TempDir;
 
@@ -16,6 +17,7 @@ use crate::shell::describe::SidebarDescription;
 use crate::shell::window_state::WindowStore;
 use crate::shell::{SAVE_DELAY, ShellView, View};
 use crate::theme::tokens::v0_2::{color, size, spacing, typography};
+use crate::ui::nav_item::NAV_COUNT_COLOR;
 use crate::ui::tests::contrast;
 
 fn init(cx: &mut TestAppContext) {
@@ -137,10 +139,12 @@ fn focus_on_the_kill_switch(shell: &Entity<ShellView>, cx: &mut VisualTestContex
 }
 
 #[test]
-fn the_brand_is_the_accent_mark_and_the_capitalised_wordmark() {
+fn the_brand_is_the_ink_mark_and_the_capitalised_wordmark() {
+    // SLI-185: the mark is `ink`, no longer the accent (SLI-108's `iris`).
     // SLI-108, moved here from the title bar: the mark isn't the logo's
     // orange, and the wordmark reads "ORRE" in its own type.
-    assert_eq!(BRAND.mark, color::ACCENT);
+    assert_eq!(BRAND.mark, color::INK);
+    assert_ne!(BRAND.mark, color::ACCENT, "not the accent");
     assert_ne!(BRAND.mark, gpui_kit::rgb(0xFF6B1A), "not the logo's orange");
     assert_eq!(BRAND.wordmark, "ORRE");
     assert_eq!(WORDMARK, typography::WORDMARK);
@@ -528,6 +532,112 @@ fn logged_calls(path: &std::path::Path) -> Vec<(String, String, String)> {
         .collect()
 }
 
+/// Text as [`table_rows`] reads it: a BLOB of its bytes.
+fn text(value: &str) -> rusqlite::types::Value {
+    rusqlite::types::Value::Blob(value.as_bytes().to_vec())
+}
+
+/// `row`, as [`table_rows`] read it from `table`, by column name.
+fn by_column(
+    path: &std::path::Path,
+    table: &str,
+    row: &[rusqlite::types::Value],
+) -> std::collections::BTreeMap<String, rusqlite::types::Value> {
+    let connection = rusqlite::Connection::open(path).unwrap();
+    let names: Vec<String> = connection
+        .prepare(&format!("PRAGMA table_info(\"{table}\")"))
+        .unwrap()
+        .query_map([], |column| column.get("name"))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(names.len(), row.len(), "{table}: a whole row");
+    names.into_iter().zip(row.iter().cloned()).collect()
+}
+
+/// The time now as the log stores it (`YYYY-MM-DDTHH:MM:SS.SSSZ`), so it
+/// compares with `at` as text.
+fn stored_now(path: &std::path::Path) -> String {
+    rusqlite::Connection::open(path)
+        .unwrap()
+        .query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |row| {
+            row.get(0)
+        })
+        .unwrap()
+}
+
+/// The one call waiting in the pending file: its id and its time.
+fn pending_call(path: &std::path::Path) -> (String, String) {
+    let file = std::fs::read_to_string(access_log::pending::path(path)).unwrap();
+    let lines: Vec<&str> = file.lines().collect();
+    assert_eq!(lines.len(), 1, "one pending call: {file}");
+    let line: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+    (
+        line["id"].as_str().unwrap().to_owned(),
+        line["at"].as_str().unwrap().to_owned(),
+    )
+}
+
+/// What [`seed_ai_history`] stored: an enabled client, and one call of
+/// its logged an hour ago. No flow in these tests may change either.
+struct AiHistory {
+    call_id: i64,
+    call_at: String,
+}
+
+/// The client the history is from. Not the pending call's (`codex`).
+const HISTORY_CLIENT: &str = "claude-code";
+
+/// Seeds the database at `path` with an enabled client and one earlier,
+/// successful call of its, with every column the log takes from a call
+/// set, so the byte-for-byte comparisons compare real rows.
+fn seed_ai_history(path: &std::path::Path) -> AiHistory {
+    let mut db = Database::open(path).unwrap();
+    let client = ClientName::new(HISTORY_CLIENT).unwrap();
+    mcp_client::enable_at(&mut db, &client, AccessLevel::Pseudonymous, Enabling::Added).unwrap();
+    drop(db);
+    // A raw insert: `access_log::append` times a call now, and the log is
+    // append-only (no UPDATE), so this is how a call gets an earlier `at`.
+    // An hour before now: strictly earlier than anything the flows log.
+    let connection = rusqlite::Connection::open(path).unwrap();
+    connection
+        .execute(
+            "INSERT INTO mcp_access_log (at, client, tool, access_level, outcome, purpose, \
+             args_redacted_json, row_count, result_hash, withheld_count) \
+             VALUES (strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 hour'), ?1, \
+             'spending_by_category', 'pseudonymous', 'ok', 'Monthly review', \
+             '{\"month\":\"2026-11\"}', 3, 'seeded-hash', 1)",
+            [HISTORY_CLIENT],
+        )
+        .unwrap();
+    let call_id = connection.last_insert_rowid();
+    let call_at = connection
+        .query_row(
+            "SELECT at FROM mcp_access_log WHERE id = ?1",
+            [call_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    AiHistory { call_id, call_at }
+}
+
+/// Asserts the baseline holds exactly the seeded client and call, so a
+/// later comparison is never empty against empty.
+fn assert_seeded(
+    history: &AiHistory,
+    log: &[Vec<rusqlite::types::Value>],
+    clients: &[Vec<rusqlite::types::Value>],
+) {
+    assert_eq!(log.len(), 1, "the seeded call is in the baseline");
+    assert_eq!(
+        log[0][0],
+        rusqlite::types::Value::Integer(history.call_id),
+        "{log:?}"
+    );
+    assert_eq!(clients.len(), 1, "the seeded client is in the baseline");
+    assert_eq!(clients[0][0], text(HISTORY_CLIENT), "{clients:?}");
+}
+
 /// A scratch database with AI access off.
 fn switched_off() -> (TempDir, std::path::PathBuf) {
     let dir = TempDir::new().unwrap();
@@ -581,6 +691,7 @@ fn clicking_or_entering_it_opens_settings_on_mcp_and_never_changes_the_switch(
     cx: &mut TestAppContext,
 ) {
     let (_dir, path) = switched_off();
+    let history = seed_ai_history(&path);
     assert!(
         switch_row(&setting_rows(&path)).is_some(),
         "the switch is stored"
@@ -604,6 +715,7 @@ fn clicking_or_entering_it_opens_settings_on_mcp_and_never_changes_the_switch(
     );
     let log = table_rows(&path, "mcp_access_log");
     let clients = table_rows(&path, "mcp_client");
+    assert_seeded(&history, &log, &clients);
     let unchanged = |step: &str, cx: &mut VisualTestContext| {
         settle(cx);
         assert!(
@@ -625,12 +737,12 @@ fn clicking_or_entering_it_opens_settings_on_mcp_and_never_changes_the_switch(
         assert_eq!(
             table_rows(&path, "mcp_access_log"),
             log,
-            "{step}: no call was pending, so none is logged"
+            "{step}: no call was pending, so none is logged, and the earlier one is as it was"
         );
         assert_eq!(
             table_rows(&path, "mcp_client"),
             clients,
-            "{step}: no client changed"
+            "{step}: the seeded client is as it was"
         );
     };
 
@@ -684,6 +796,8 @@ fn opening_settings_logs_the_pending_call(
     activate: impl FnOnce(&Entity<ShellView>, &mut VisualTestContext),
 ) {
     let (_dir, path) = switched_off();
+    let started = stored_now(&path);
+    let history = seed_ai_history(&path);
     let seeded = seed_window(&path);
     let (shell, mut cx) = open_database(cx, path.clone());
     let cx = &mut cx;
@@ -698,7 +812,7 @@ fn opening_settings_logs_the_pending_call(
     );
     let log = table_rows(&path, "mcp_access_log");
     let clients = table_rows(&path, "mcp_client");
-    assert!(logged_calls(&path).is_empty(), "nothing logged yet");
+    assert_seeded(&history, &log, &clients);
     access_log::pending::record(
         &path,
         &NewEntry {
@@ -706,30 +820,68 @@ fn opening_settings_logs_the_pending_call(
             tool: "monthly_summary".to_owned(),
             access_level: None,
             outcome: Outcome::RefusedUnavailable,
-            purpose: None,
-            args_redacted_json: "{}".to_owned(),
+            purpose: Some("Budget check".to_owned()),
+            args_redacted_json: r#"{"months":3}"#.to_owned(),
             row_count: 0,
             result_hash: None,
             withheld_count: 0,
         },
     )
     .unwrap();
+    let (pending_id, pending_at) = pending_call(&path);
 
     activate(&shell, cx);
     settle(cx);
     assert_eq!(on_clients(&shell, cx), (true, View::Home, Section::Clients));
     assert_eq!(
         logged_calls(&path),
-        [(
-            "codex".to_owned(),
-            "monthly_summary".to_owned(),
-            "refused_unavailable".to_owned()
-        )],
-        "the flush logged exactly the pending call"
+        [
+            (
+                HISTORY_CLIENT.to_owned(),
+                "spending_by_category".to_owned(),
+                "ok".to_owned()
+            ),
+            (
+                "codex".to_owned(),
+                "monthly_summary".to_owned(),
+                "refused_unavailable".to_owned()
+            )
+        ],
+        "the flush logged exactly the pending call, after the earlier one"
     );
     let logged = table_rows(&path, "mcp_access_log");
     assert_eq!(logged.len(), log.len() + 1, "one call more");
     assert_eq!(logged[..log.len()], log[..], "no earlier call changed");
+    // The flushed call, on every column of the log.
+    use rusqlite::types::Value::{Integer, Null};
+    let flushed = by_column(&path, "mcp_access_log", &logged[log.len()]);
+    let expected: std::collections::BTreeMap<String, rusqlite::types::Value> = [
+        ("id", Integer(history.call_id + 1)),
+        ("at", text(&pending_at)),
+        ("client", text("codex")),
+        ("tool", text("monthly_summary")),
+        ("access_level", Null),
+        ("outcome", text("refused_unavailable")),
+        ("purpose", text("Budget check")),
+        ("args_redacted_json", text(r#"{"months":3}"#)),
+        ("row_count", Integer(0)),
+        ("result_hash", Null),
+        ("withheld_count", Integer(0)),
+        ("pending_id", text(&pending_id)),
+        ("summarised_calls", Null),
+    ]
+    .into_iter()
+    .map(|(column, value)| (column.to_owned(), value))
+    .collect();
+    assert_eq!(flushed, expected, "the flushed call, column by column");
+    // Its time is when the call was refused: after the earlier call, and
+    // not before this test started.
+    assert!(
+        pending_at > history.call_at,
+        "{pending_at} > {}",
+        history.call_at
+    );
+    assert!(pending_at >= started, "{pending_at} >= {started}");
     assert!(!setting::mcp_enabled(&Database::open(&path).unwrap().reader().unwrap()).unwrap());
     let after = setting_rows(&path);
     assert_eq!(
@@ -741,7 +893,7 @@ fn opening_settings_logs_the_pending_call(
     assert_eq!(
         table_rows(&path, "mcp_client"),
         clients,
-        "no client changed"
+        "the seeded client is as it was"
     );
 }
 
@@ -873,6 +1025,201 @@ fn the_sidebar_reads_on_its_ground() {
     // The storage line is text the user reads; its icon is faint too.
     assert!(contrast(STORAGE_COLOR, color::SIDEBAR) >= 4.5);
     // The mark beside the wordmark is a non-text graphic.
-    assert!(contrast(BRAND.mark, color::SIDEBAR) >= 3.);
+    let mark = contrast(BRAND.mark, color::SIDEBAR);
+    assert!(mark >= 3., "the mark: {mark:.2}:1");
     assert!(contrast(color::INK, color::SIDEBAR) >= 4.5, "the wordmark");
+}
+
+// The Inbox count on Home (SLI-184) ---------------------------------------------
+
+/// Files `n` rule suggestions from an AI client into the database at
+/// `path`, as the MCP server would, and returns their ids.
+fn file_suggestions(path: &std::path::Path, n: usize) -> Vec<core_inbox::SuggestionId> {
+    let mut db = Database::open(path).unwrap();
+    let client = ClientName::new("claude-code").unwrap();
+    (0..n)
+        .map(|i| {
+            core_inbox::file_suggestion(
+                &mut db,
+                &client,
+                &core_inbox::NewSuggestion {
+                    kind: core_inbox::SuggestionKind::Rule,
+                    payload: serde_json::json!({"match_field": "description",
+                        "match_kind": "contains", "pattern": format!("SHOP {i}"),
+                        "actions": [{"kind": "set_category", "value": "bills"}]}),
+                    rationale: None,
+                },
+            )
+            .unwrap()
+            .id
+        })
+        .collect()
+}
+
+/// A database with `n` pending suggestions from an AI client.
+fn with_suggestions(n: usize) -> (TempDir, std::path::PathBuf) {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("orre.db");
+    file_suggestions(&path, n);
+    (dir, path)
+}
+
+/// The shell on `view` over the database at `path`, watching it for
+/// another process's writes as `orre` does, everything read.
+fn open_watched(
+    cx: &mut TestAppContext,
+    path: std::path::PathBuf,
+    view: View,
+) -> (Entity<ShellView>, VisualTestContext) {
+    init(cx);
+    let watched = crate::shell::live::baseline(&path);
+    let (window, shell) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                cx.new(|cx| {
+                    let mut shell = ShellView::from_database(view, Ok(path), window, cx);
+                    shell.watch(watched, cx);
+                    shell
+                })
+            })
+        })
+        .expect("open test window");
+    let mut cx = VisualTestContext::from_window(window, cx);
+    cx.run_until_parked();
+    redraw(&mut cx);
+    (shell, cx)
+}
+
+/// One live check, as the timer runs it, then a frame.
+fn check_changes(shell: &Entity<ShellView>, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| shell.update(cx, |shell, cx| shell.check_changes(cx)));
+    cx.run_until_parked();
+    redraw(cx);
+}
+
+/// The count drawn at the end of the Home row, if one is.
+fn home_count(cx: &mut VisualTestContext) -> Option<String> {
+    cx.update(|window, _| {
+        window
+            .try_find(HOME_COUNT_ID)
+            .map(|count| count.label().unwrap_or_default().to_owned())
+    })
+}
+
+#[gpui_kit::test]
+fn the_home_row_ends_with_the_inbox_count(cx: &mut TestAppContext) {
+    let (_dir, path) = with_suggestions(3);
+    let (shell, mut cx) = open_watched(cx, path, View::Ledger);
+    let cx = &mut cx;
+    assert_eq!(
+        cx.update(|_, cx| shell.read(cx).inbox().read(cx).badge()),
+        3
+    );
+    assert_eq!(home_count(cx).as_deref(), Some("3"));
+    // It is the rightmost thing on the row, after the ⌘1 lane, inside the
+    // row's 8px padding.
+    let (row, count) = cx.update(|window, _| {
+        (
+            window.find("nav-home").bounds(),
+            window.find(HOME_COUNT_ID).bounds(),
+        )
+    });
+    assert_eq!(
+        count.right(),
+        row.right() - spacing::S2,
+        "{row:?} {count:?}"
+    );
+    assert!(
+        count.left() > row.right() - spacing::S2 - spacing::S6,
+        "after the shortcut lane: {row:?} {count:?}"
+    );
+    // The row is still Home, by name: the count doesn't rename it.
+    let label = cx.update(|window, _| window.find("nav-home").label().map(str::to_owned));
+    assert_eq!(label.as_deref(), Some("Home"));
+    // No other place counts anything.
+    assert_eq!(
+        cx.update(|window, _| window.find_all(HOME_COUNT_ID).len()),
+        1
+    );
+}
+
+#[gpui_kit::test]
+fn the_home_row_shows_no_count_at_zero(cx: &mut TestAppContext) {
+    let (_dir, path) = with_suggestions(0);
+    let (shell, mut cx) = open_watched(cx, path, View::Ledger);
+    let cx = &mut cx;
+    assert_eq!(
+        cx.update(|_, cx| shell.read(cx).inbox().read(cx).badge()),
+        0
+    );
+    assert_eq!(home_count(cx), None, "no element, never a 0");
+    assert!(shows("nav-home", cx));
+}
+
+#[gpui_kit::test]
+fn the_count_follows_suggestions_arriving_and_clearing_live(cx: &mut TestAppContext) {
+    let (_dir, path) = with_suggestions(0);
+    let (shell, mut cx) = open_watched(cx, path.clone(), View::Ledger);
+    let cx = &mut cx;
+    assert_eq!(home_count(cx), None);
+
+    // Another process files two: the next check shows them, no reload.
+    let filed = file_suggestions(&path, 2);
+    check_changes(&shell, cx);
+    assert_eq!(home_count(cx).as_deref(), Some("2"));
+
+    // One is rejected in a terminal: the count drops.
+    let mut db = Database::open(&path).unwrap();
+    core_inbox::reject(&mut db, filed[0], None).unwrap();
+    check_changes(&shell, cx);
+    assert_eq!(home_count(cx).as_deref(), Some("1"));
+
+    // The last one goes: the count goes with it.
+    core_inbox::reject(&mut db, filed[1], None).unwrap();
+    check_changes(&shell, cx);
+    assert_eq!(home_count(cx), None);
+    assert_eq!(view(&shell, cx), View::Ledger, "nothing navigated");
+}
+
+/// The row with a count still opens Home, from its label or its count.
+#[gpui_kit::test]
+fn the_home_row_with_a_count_still_opens_home(cx: &mut TestAppContext) {
+    let (_dir, path) = with_suggestions(3);
+    let (shell, mut cx) = open_watched(cx, path, View::Ledger);
+    let cx = &mut cx;
+    cx.update(|window, cx| window.click("nav-home", cx));
+    redraw(cx);
+    assert_eq!(view(&shell, cx), View::Home);
+
+    cx.update(|window, cx| window.click("nav-ledger", cx));
+    redraw(cx);
+    assert_eq!(view(&shell, cx), View::Ledger);
+    cx.update(|window, cx| window.click(HOME_COUNT_ID, cx));
+    redraw(cx);
+    assert_eq!(view(&shell, cx), View::Home, "clicking the count");
+    assert_eq!(
+        home_count(cx).as_deref(),
+        Some("3"),
+        "opening Home clears nothing"
+    );
+
+    // ↵ on the focused row opens it too.
+    cx.update(|window, cx| window.click("nav-ledger", cx));
+    focus(Item::Place(Place::Home), &shell, cx);
+    press("enter", cx);
+    assert_eq!(view(&shell, cx), View::Home);
+}
+
+#[test]
+fn the_count_reads_on_the_sidebar() {
+    // A plain number in `ink-2`: text, so 4.5:1 on the `sidebar` ground.
+    assert_eq!(NAV_COUNT_COLOR, color::INK_2);
+    let ratio = contrast(NAV_COUNT_COLOR, color::SIDEBAR);
+    assert!(ratio >= 4.5, "count on sidebar: {ratio:.2}:1");
+    // Home is usually current, and the row fills on hover: the count
+    // reads on those fills too.
+    for fill in [color::SURFACE, color::SURFACE_HOVER] {
+        let ratio = contrast(NAV_COUNT_COLOR, fill);
+        assert!(ratio >= 4.5, "count on {fill:?}: {ratio:.2}:1");
+    }
 }
