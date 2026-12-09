@@ -513,10 +513,7 @@ impl RenderOnce for Toggle {
 #[cfg(test)]
 mod tests {
     use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{
-        AppContext as _, Entity, PlatformInput, Render, TestAppContext, VisualTestContext,
-        WindowOptions,
-    };
+    use gpui_kit::{Entity, PlatformInput, Render, TestAppContext, VisualTestContext, WindowOptions};
 
     use super::*;
 
