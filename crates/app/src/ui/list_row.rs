@@ -314,7 +314,7 @@ impl ListRow {
 }
 
 /// A selected row's 2px `iris` bar on its left edge, beside its `iris-soft`
-/// fill (which alone is 1.3:1 on canvas). Put it in the row's own element,
+/// fill (which alone is 1.18:1 on canvas). Put it in the row's own element,
 /// radius `md` like every row: it's an absolute overlay with a left border,
 /// so it follows the row's corners, takes no room and no clicks, and
 /// selecting a row never moves its content.

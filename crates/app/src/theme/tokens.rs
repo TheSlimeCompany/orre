@@ -79,7 +79,10 @@ pub mod color {
     /// track on a selected row is 3.13:1 (SLI-187).
     pub const IRIS_SOFT: Rgba = translucent(0x988EFE1C);
     /// `--color-iris-hover`: iris hover tint.
-    pub const IRIS_HOVER: Rgba = translucent(0xA5A0F01A);
+    pub const IRIS_HOVER: Rgba = translucent(0x988EFE12);
+    /// `--color-selection`: the text selection highlight (Pablo's ruling,
+    /// SLI-157).
+    pub const SELECTION: Rgba = translucent(0xA5A0F029);
     /// `--color-moldavite`: AI agent: primary agent buttons, agent name, live
     /// dots, agent progress.
     pub const MOLDAVITE: Rgba = opaque(0x7CC48A);
@@ -1337,6 +1340,7 @@ pub(crate) mod tests {
             ("--color-iris", hex(color::IRIS)),
             ("--color-iris-soft", hex(color::IRIS_SOFT)),
             ("--color-iris-hover", hex(color::IRIS_HOVER)),
+            ("--color-selection", hex(color::SELECTION)),
             ("--color-moldavite", hex(color::MOLDAVITE)),
             ("--color-moldavite-hover", hex(color::MOLDAVITE_HOVER)),
             ("--color-moldavite-pressed", hex(color::MOLDAVITE_PRESSED)),
@@ -1508,7 +1512,7 @@ pub(crate) mod tests {
     fn code_matches_token_export() {
         let exported = json_tokens();
         let code = code_tokens();
-        assert_eq!(exported.len(), 128, "design/tokens.json token count");
+        assert_eq!(exported.len(), 129, "design/tokens.json token count");
 
         for name in exported.keys() {
             let code_value = code
@@ -1543,6 +1547,8 @@ pub(crate) mod tests {
     #[test]
     fn colors_round_trip_through_hex() {
         assert_eq!(hex(color::IRIS_SOFT), "#988EFE1C");
+        assert_eq!(hex(color::IRIS_HOVER), "#988EFE12");
+        assert_eq!(hex(color::SELECTION), "#A5A0F029");
         assert_eq!(hex(color::CHROME), "#0F0F10");
         assert_eq!(color::ON_LIGHT, color::CHROME);
     }

@@ -131,7 +131,7 @@ fn paint(colors: &mut ThemeColor) {
     colors.accent = token(color::HOVER);
     colors.accent_foreground = token(color::TEXT);
     colors.ring = token(color::IRIS);
-    colors.selection = token(color::IRIS_SOFT);
+    colors.selection = token(color::SELECTION);
     colors.caret = token(color::TEXT);
     colors.drag_border = token(color::IRIS);
     // `iris-soft` is too faint to carry a state alone (see the lists below).
@@ -467,11 +467,14 @@ mod tests {
             BTreeSet::from([
                 "drop_target",
                 "list_active",
-                "selection",
                 "sidebar_primary",
                 "table_active",
             ])
         );
+
+        // Text selection has its own token, not `iris-soft`.
+        let selection: Hsla = color::SELECTION.into();
+        assert_eq!(colors.selection, selection);
 
         // The stock roles that pair with those fills stay `iris`.
         let iris: Hsla = color::IRIS.into();
