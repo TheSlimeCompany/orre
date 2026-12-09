@@ -29,7 +29,7 @@ use orre_core::backup::{self, Backup, Reason, Restored, gate};
 use orre_core::clock;
 use orre_core::db::Database;
 use orre_core::export::{self, Counts, Format, Options};
-use orre_core::mcp_client::{self, AccessLevel, ClientName, ClientStatus};
+use orre_core::mcp_client::{self, AccessLevel, ClientName, ClientStatus, Enabling};
 use orre_core::reporting::period::MonthStart;
 use orre_core::{account, schedule, setting, tag};
 
@@ -275,9 +275,15 @@ impl SettingsStore {
         Ok(setting::set_mcp_enabled(&mut self.open()?, on)?)
     }
 
-    /// Enables a client at `level`.
-    pub fn enable(&self, name: &ClientName, level: AccessLevel) -> Result<(), StoreError> {
-        mcp_client::enable_at(&mut self.open()?, name, level)?;
+    /// Enables a client at `level`, answering its request or adding it
+    /// (`how`; core refuses a name that is already a client).
+    pub fn enable(
+        &self,
+        name: &ClientName,
+        level: AccessLevel,
+        how: Enabling,
+    ) -> Result<(), StoreError> {
+        mcp_client::enable_at(&mut self.open()?, name, level, how)?;
         Ok(())
     }
 
@@ -449,7 +455,7 @@ mod tests {
             .unwrap();
         }
         store
-            .enable(&name("claude-code"), AccessLevel::Standard)
+            .enable(&name("claude-code"), AccessLevel::Standard, Enabling::Added)
             .unwrap();
         let ai = store.load_ai(&clock).unwrap();
         assert!(ai.on);

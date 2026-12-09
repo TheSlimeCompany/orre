@@ -69,7 +69,7 @@ use gpui_kit::{
 };
 use orre_core::access_log::activity::Cursor;
 use orre_core::backup::detail::Since;
-use orre_core::mcp_client::{AccessLevel, ClientName};
+use orre_core::mcp_client::{AccessLevel, ClientName, Enabling};
 use orre_core::reporting::period::MonthStart;
 use orre_core::watch::Topic;
 
@@ -1025,10 +1025,11 @@ impl SettingsView {
         &mut self,
         name: &ClientName,
         level: AccessLevel,
+        how: Enabling,
         cx: &mut Context<Self>,
     ) -> Result<(), SharedString> {
         self.store()?
-            .enable(name, level)
+            .enable(name, level, how)
             .map_err(|error| sentence(&error.to_string()))?;
         self.reload_section(Section::Clients);
         self.selected_client = Some(name.clone());

@@ -1811,6 +1811,9 @@ fn arrival_item(line: &ArrivalLine, generation: u64, cx: &mut Context<ShellView>
 
 impl Render for ShellView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // GPUI has no hook for a window opening: the toggles' record of
+        // which keys are down starts watching this one's activation here.
+        crate::ui::toggle::watch_window_activation(window, cx);
         let view = self.view;
         let notice = import::notice_layer(&self.imports, cx);
         // After closing an account: its undo bar (M3.17), wherever the
@@ -1873,7 +1876,9 @@ impl Render for ShellView {
                 .key_context(SHELL_CONTEXT)
                 .track_focus(&self.focus)
                 // On every focused element's path, so the toggles' record
-                // of which keys are down hears every key-up.
+                // of which keys are down hears every key-up, and every
+                // toggle's guard every key-up and fresh key-down.
+                .capture_key_down(crate::ui::toggle::press_key)
                 .capture_key_up(crate::ui::toggle::release_key)
                 .on_action(
                     cx.listener(|this, _: &ShowHome, window, cx| this.show(View::Home, window, cx)),

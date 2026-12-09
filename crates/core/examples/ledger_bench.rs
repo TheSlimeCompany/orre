@@ -62,7 +62,7 @@ use orre_core::import::{self, Committed, Confirmations};
 use orre_core::inbox::preview::{self, Preview};
 use orre_core::inbox::{self, Filter, NewSuggestion, Suggestion, SuggestionKind, SuggestionStatus};
 use orre_core::manual::{self, ManualTransaction};
-use orre_core::mcp_client::{self, AccessLevel, ClientName, ClientStatus};
+use orre_core::mcp_client::{self, AccessLevel, ClientName, ClientStatus, Enabling};
 use orre_core::money::{Currency, Money};
 use orre_core::reporting::account_tree::account_tree;
 use orre_core::reporting::budget_status::budget_status;
@@ -607,7 +607,12 @@ fn build(database: &Path) -> Result<()> {
 
     // Two clients, each with 200 pending suggestions.
     for client in CLIENTS {
-        mcp_client::enable_at(&mut db, &ClientName::new(client)?, AccessLevel::Standard)?;
+        mcp_client::enable_at(
+            &mut db,
+            &ClientName::new(client)?,
+            AccessLevel::Standard,
+            Enabling::Added,
+        )?;
     }
     file_suggestions(&mut db, &mut rng, &world)?;
 

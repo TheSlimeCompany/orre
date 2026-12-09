@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use gpui_kit::test::TestQueryExt as _;
 use gpui_kit::{ElementId, Entity, TestAppContext, VisualTestContext};
 use orre_core::db::Database;
-use orre_core::mcp_client::{self, AccessLevel, ClientName};
+use orre_core::mcp_client::{self, AccessLevel, ClientName, Enabling};
 use tempfile::TempDir;
 
 use super::act::control;
@@ -408,7 +408,13 @@ fn every_button_settings_describes_can_be_run(cx: &mut TestAppContext) {
     // A client enabled and one asking, as Settings' own tests have.
     let scratch = Scratch::new(|db| {
         let name = |name: &str| ClientName::new(name).unwrap();
-        mcp_client::enable_at(db, &name("claude-code"), AccessLevel::Standard).unwrap();
+        mcp_client::enable_at(
+            db,
+            &name("claude-code"),
+            AccessLevel::Standard,
+            Enabling::Added,
+        )
+        .unwrap();
         mcp_client::record_requested(db, &name("my-agent")).unwrap();
     });
     let mut checked = 0;
