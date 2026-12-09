@@ -1233,6 +1233,42 @@ mod tests {
         assert_eq!((row.left(), row.right()), (header.left(), header.right()));
     }
 
+    /// A resting row above a selected one.
+    struct Selected;
+
+    impl Render for Selected {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let row = |id: &'static str| {
+                TransactionRow::new(id, "Merchant", CategoryCell::uncategorised(), "−£1.00")
+            };
+            div()
+                .flex()
+                .flex_col()
+                .w(gpui_kit::px(1280.))
+                .child(row("rest"))
+                .child(row("chosen").selected(true))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_selected_row_draws_the_bar_over_its_edge(cx: &mut TestAppContext) {
+        // The stock item paints `list_active` (`iris-soft`), too faint
+        // alone: the bar carries the selection.
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            theme::component::install(cx);
+        });
+        let (_, cx) = cx.add_window_view(|_, _| Selected);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let bar = cx
+            .debug_bounds(crate::ui::list_row::BAR_SELECTOR)
+            .expect("the selected row draws the bar");
+        let (rest, chosen) = (bounds(cx, "rest"), bounds(cx, "chosen"));
+        assert_eq!(bar, chosen, "an overlay on the row: it takes no room");
+        assert_eq!(chosen.size, rest.size);
+    }
+
     /// A table holding one row, so the row's category label is the only one.
     struct OneRow(fn() -> CategoryCell);
 

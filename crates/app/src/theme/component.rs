@@ -134,6 +134,12 @@ fn paint(colors: &mut ThemeColor) {
     colors.selection = token(color::IRIS_SOFT);
     colors.caret = token(color::TEXT);
     colors.drag_border = token(color::IRIS);
+    // `iris-soft` is too faint to carry a state alone (see the lists below).
+    // Only the stock dock's tab panel paints `drop_target`, and Orre has no
+    // dock: a stock drop target that ever reaches the screen needs a 1px
+    // `iris` outline beside this fill. Orre's own drop targets (a statement
+    // dropped on the window or the import dialog, a rule dragged to a new
+    // place) take `hover` and don't read this field.
     colors.drop_target = token(color::IRIS_SOFT);
     colors.input = token(color::HAIRLINE);
     colors.link = token(color::TEXT);
@@ -259,6 +265,14 @@ fn paint(colors: &mut ThemeColor) {
     // Lists and tables sit on their surface: no fill, no stripes, no row
     // dividers; `hover` on hover, `iris-soft` when selected, sticky header
     // on `canvas` with section-label (`text-muted`) text.
+    //
+    // `iris-soft` alone is too faint to carry selection, so wherever it's
+    // painted the 2px `iris` bar (`ui::list_row::selection_bar`) goes with
+    // it. The stock `ListItem` paints `list_active` under Orre's `ListRow`
+    // and `TransactionRow`, and both add the bar. The `*_active_border`
+    // fields draw no bar: nothing reads `list_active_border`, and
+    // `table_active_border` only boxes a right-clicked cell. Only the stock
+    // table paints `table_active`, and Orre renders no stock table.
     colors.list = none;
     colors.list_even = none;
     colors.list_head = none;
@@ -287,6 +301,8 @@ fn paint(colors: &mut ThemeColor) {
     colors.sidebar_foreground = token(color::TEXT_SECONDARY);
     colors.sidebar_accent = token(color::HOVER);
     colors.sidebar_accent_foreground = token(color::TEXT);
+    // No stock component reads `sidebar_primary`, and Orre's sidebar is its
+    // own (an ink mark, not `iris-soft`). One that ever did needs the bar.
     colors.sidebar_primary = token(color::IRIS_SOFT);
     colors.sidebar_primary_foreground = token(color::WHITE);
 
@@ -426,6 +442,42 @@ mod tests {
         let fields = fields(&sentinel_palette());
         assert!(fields.len() > 100, "only {} fields", fields.len());
         assert!(fields.values().all(|hex| hex == SENTINEL));
+    }
+
+    /// `iris-soft` alone is too faint to carry a state, so every field
+    /// mapped to it is audited in [`paint`] (painted with the selection
+    /// bar, or not painted by anything Orre renders). A new one fails here
+    /// until it is.
+    #[test]
+    fn every_iris_soft_field_is_audited() {
+        let mut colors = sentinel_palette();
+        paint(&mut colors);
+        let iris_soft: Hsla = color::IRIS_SOFT.into();
+        assert_eq!(colors.list_active, iris_soft);
+
+        let fields = fields(&colors);
+        let soft = &fields["list_active"];
+        let painted: BTreeSet<&str> = fields
+            .iter()
+            .filter(|(_, hex)| *hex == soft)
+            .map(|(field, _)| field.as_str())
+            .collect();
+        assert_eq!(
+            painted,
+            BTreeSet::from([
+                "drop_target",
+                "list_active",
+                "selection",
+                "sidebar_primary",
+                "table_active",
+            ])
+        );
+
+        // The stock roles that pair with those fills stay `iris`.
+        let iris: Hsla = color::IRIS.into();
+        assert_eq!(colors.drag_border, iris);
+        assert_eq!(colors.list_active_border, iris);
+        assert_eq!(colors.table_active_border, iris);
     }
 
     #[test]
