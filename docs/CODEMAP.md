@@ -341,6 +341,14 @@ per call through its own store and changes data only through core.
   one category the same way. A save goes through `categorise` (`own::recategorize`) with
   Undo offered for one row too; a refused one keeps the editor as typed and the footer
   says so, with Try again.
+- `transactions/ledger_actions.rs` (SLI-153): E and T. E asks for a reason in a popover
+  under the row (a `MenuList` of the Exclude dialog's reasons) and calls
+  `TransactionsView::exclude`; "Other…" needs details, so it opens the Exclude dialog
+  (`ExcludeRequested`); with rows picked it writes nothing and the footer says to exclude
+  one at a time. T marks two picked rows (`mark_selected_as_transfer`) or confirms the
+  row's suggested pair (`decide_transfer`); otherwise the footer says why. The category
+  combobox scrolls past 8 options (`ui::ledger_row::MAX_OPTIONS`) and offers "Mark as a
+  transfer…" (T).
 - `transactions/opened.rs` (SLI-153): the opened row. Space (or a double-click) opens the
   focused row's Name, Tags and Note under it as drafts in its own `InputState`s (no
   blur-save); "+ Tag" toggles the draft through the tag menu, which offers no new tag. ↵ or

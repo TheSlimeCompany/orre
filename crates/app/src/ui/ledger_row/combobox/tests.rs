@@ -220,3 +220,22 @@ fn the_editor_takes_the_cell_and_the_combobox_opens_4px_under_it(cx: &mut TestAp
     );
     assert_eq!(combobox.left(), editor.left());
 }
+
+#[gpui_kit::test]
+fn a_long_list_scrolls_in_eight_rows_and_keeps_its_foot(cx: &mut TestAppContext) {
+    let cx = open(cx, || {
+        let many = (0..20)
+            .map(|n| ComboOption::new(format!("Category {n}"), CategoryLook::Uncategorised))
+            .collect();
+        vec![CategoryCombobox::new("cb").options(many).into_any_element()]
+    });
+    let options = bounds(cx, "cb-options");
+    assert_eq!(options.size.height, size::CONTROL * MAX_OPTIONS, "8 rows");
+    let transfer = bounds(cx, "cb-transfer");
+    assert!(
+        transfer.top() >= options.bottom(),
+        "the foot is under the scroll"
+    );
+    let hints = bounds(cx, "cb-hints");
+    assert!(hints.bottom() <= bounds(cx, "cb").bottom());
+}

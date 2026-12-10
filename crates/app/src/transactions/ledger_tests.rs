@@ -610,9 +610,16 @@ struct Ledger {
 
 impl Ledger {
     fn open(cx: &mut TestAppContext, count: i64) -> Self {
+        Self::open_with(cx, |path| {
+            scratch(path, count);
+        })
+    }
+
+    /// A Ledger on a scratch database `setup` fills.
+    fn open_with(cx: &mut TestAppContext, setup: impl FnOnce(&std::path::Path)) -> Self {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("orre.db");
-        scratch(&path, count);
+        setup(&path);
         let store_path = path.clone();
         let (view, mut vcx) = open_sized(cx, 1440., 900., move || {
             Source::Database(TransactionStore::new(store_path))
@@ -725,6 +732,8 @@ fn enter_opens_the_cell_editor_and_a_click_on_a_choice_saves_it(cx: &mut TestApp
     );
     assert!(shows(COMBOBOX, &mut ledger.cx), "the combobox under it");
     assert_eq!(ledger.stored(first), None, "nothing written yet");
+    // Groceries is past the first 8 choices: typing brings it up.
+    ledger.press("g r o c");
     let groceries = ledger.option("Groceries");
     ledger.click(groceries);
     assert_eq!(ledger.stored(first).as_deref(), Some("food.groceries"));
@@ -854,6 +863,7 @@ fn picked_rows_take_one_category_through_the_same_combobox(cx: &mut TestAppConte
             .map(str::to_owned)
     });
     assert_eq!(top.as_deref(), Some("Set category for 2"));
+    ledger.press("g r o c");
     let groceries = ledger.option("Groceries");
     ledger.click(groceries);
     assert_eq!(ledger.stored(order[0]).as_deref(), Some("food.groceries"));
@@ -1191,4 +1201,263 @@ fn tab_goes_name_tags_note_then_the_buttons(cx: &mut TestAppContext) {
     assert_eq!(focused(&mut ledger), "note");
     ledger.press("shift-tab");
     assert_eq!(focused(&mut ledger), "tags");
+}
+
+// E and T: AC2, AC3, AC6 --------------------------------------------------
+
+/// The reason popover's element id.
+const EXCLUDE_POPOVER: &str = "exclude-popover";
+
+/// Two rows that can be a transfer: 50.00 out of Current, into Joint, on
+/// one day; `suggest` has core's detection suggest them as a pair.
+fn transfer_rows(path: &std::path::Path, suggest: bool) -> [TransactionId; 2] {
+    let mut db = Database::open(path).unwrap();
+    let current = account::create(
+        &mut db,
+        &NewAccount::new("Current account", AccountKind::Current, Currency::GBP),
+    )
+    .unwrap();
+    let joint = account::create(
+        &mut db,
+        &NewAccount::new("Joint account", AccountKind::Current, Currency::GBP),
+    )
+    .unwrap();
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 20).unwrap();
+    let out = manual::create(
+        &mut db,
+        &ManualTransaction::new(current, day, Money::new(-5000, Currency::GBP), "TO JOINT"),
+    )
+    .unwrap();
+    let into = manual::create(
+        &mut db,
+        &ManualTransaction::new(joint, day, Money::new(5000, Currency::GBP), "FROM CURRENT"),
+    )
+    .unwrap();
+    drop(db);
+    if suggest {
+        // As core's test ledger suggests a pair, and detection writes one.
+        let conn = rusqlite::Connection::open(path).unwrap();
+        conn.execute(
+            "INSERT INTO transfer_group (status) VALUES ('suggested')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE \"transaction\" SET transfer_group_id = ?1 WHERE id IN (?2, ?3)",
+            rusqlite::params![conn.last_insert_rowid(), out, into],
+        )
+        .unwrap();
+    }
+    [out, into]
+}
+
+fn exclusion(path: &std::path::Path, id: TransactionId) -> Option<ExclusionReason> {
+    let db = Database::open(path).unwrap();
+    orre_core::exclusion::get(&db, id)
+        .unwrap()
+        .map(|exclusion| exclusion.reason)
+}
+
+fn transfer_status(
+    path: &std::path::Path,
+    id: TransactionId,
+) -> Option<orre_core::transfer::TransferStatus> {
+    let db = Database::open(path).unwrap();
+    orre_core::transfer::group_of(&db, id)
+        .unwrap()
+        .map(|group| group.status)
+}
+
+#[gpui_kit::test]
+fn e_asks_for_a_reason_and_enter_excludes_the_focused_row(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 3);
+    let first = ledger.order()[0];
+    ledger.press("e");
+    assert!(shows(EXCLUDE_POPOVER, &mut ledger.cx), "the reasons");
+    assert_eq!(exclusion(&ledger.path, first), None, "nothing written yet");
+    ledger.press("down");
+    ledger.press("enter");
+    assert_eq!(
+        exclusion(&ledger.path, first),
+        Some(ExclusionReason::Duplicate)
+    );
+    assert!(!shows(EXCLUDE_POPOVER, &mut ledger.cx));
+    assert!(shows(format!("{FOOTER_ID}-undo"), &mut ledger.cx));
+    ledger.press(&secondary("z"));
+    assert_eq!(exclusion(&ledger.path, first), None, "⌘Z includes it again");
+}
+
+#[gpui_kit::test]
+fn esc_leaves_the_reason_popover_writing_nothing(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 3);
+    let seen = wrote(&ledger.view, &mut ledger.cx);
+    let first = ledger.order()[0];
+    ledger.press("e");
+    ledger.press("down");
+    ledger.press("escape");
+    assert!(!shows(EXCLUDE_POPOVER, &mut ledger.cx));
+    assert_eq!(exclusion(&ledger.path, first), None);
+    assert!(!wrote_ledger(&seen));
+    // esc stepped back one level: the row keeps the focus.
+    assert_eq!(
+        ledger
+            .cx
+            .update(|_, cx| ledger.view.read(cx).selection.current()),
+        Some(first)
+    );
+}
+
+#[gpui_kit::test]
+fn other_asks_for_details_in_the_exclude_dialog(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 3);
+    let first = ledger.order()[0];
+    let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = events.clone();
+    ledger.cx.update(|_, cx| {
+        cx.subscribe(&ledger.view, move |_, event: &TransactionsEvent, _| {
+            sink.borrow_mut().push(event.clone());
+        })
+        .detach();
+    });
+    ledger.press("e");
+    ledger.click(format!(
+        "option-{}",
+        super::ledger_actions::reason_key(ExclusionReason::Other)
+    ));
+    assert!(
+        events
+            .borrow()
+            .iter()
+            .any(|event| matches!(event, TransactionsEvent::ExcludeRequested(id) if *id == first)),
+        "the Exclude dialog asks for the details"
+    );
+    assert_eq!(exclusion(&ledger.path, first), None);
+}
+
+#[gpui_kit::test]
+fn e_on_picked_rows_says_why_and_writes_nothing(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 3);
+    let order = ledger.order();
+    ledger.press("x");
+    ledger.press("j x");
+    ledger.press("e");
+    assert!(!shows(EXCLUDE_POPOVER, &mut ledger.cx));
+    assert_eq!(
+        footer_says(&mut ledger.cx).as_deref(),
+        Some("Exclude one row at a time")
+    );
+    assert_eq!(exclusion(&ledger.path, order[0]), None);
+    assert_eq!(exclusion(&ledger.path, order[1]), None);
+}
+
+#[gpui_kit::test]
+fn t_confirms_the_focused_rows_suggested_pair(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open_with(cx, |path| {
+        transfer_rows(path, true);
+    });
+    let focused = ledger.order()[0];
+    assert_eq!(
+        transfer_status(&ledger.path, focused),
+        Some(orre_core::transfer::TransferStatus::Suggested)
+    );
+    ledger.press("t");
+    assert_eq!(
+        transfer_status(&ledger.path, focused),
+        Some(orre_core::transfer::TransferStatus::Confirmed)
+    );
+    assert!(shows(format!("{FOOTER_ID}-undo"), &mut ledger.cx));
+}
+
+#[gpui_kit::test]
+fn t_marks_two_picked_rows_as_a_transfer(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open_with(cx, |path| {
+        transfer_rows(path, false);
+    });
+    let order = ledger.order();
+    assert_eq!(transfer_status(&ledger.path, order[0]), None);
+    ledger.press("x");
+    ledger.press("j x");
+    ledger.press("t");
+    for id in &order {
+        assert_eq!(
+            transfer_status(&ledger.path, *id),
+            Some(orre_core::transfer::TransferStatus::Confirmed)
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn t_with_no_pair_says_why_and_writes_nothing(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 3);
+    let first = ledger.order()[0];
+    let batches = ledger.batches();
+    ledger.press("t");
+    assert_eq!(
+        footer_says(&mut ledger.cx).as_deref(),
+        Some("Pick both sides of a transfer with X, then press T")
+    );
+    assert_eq!(transfer_status(&ledger.path, first), None);
+    assert_eq!(ledger.batches(), batches);
+    // Moving on puts the footer back.
+    ledger.press("j");
+    assert_ne!(
+        footer_says(&mut ledger.cx).as_deref(),
+        Some("Pick both sides of a transfer with X, then press T")
+    );
+}
+
+#[gpui_kit::test]
+fn e_and_t_in_a_field_type(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 3);
+    let first = ledger.order()[0];
+    ledger.press("space");
+    ledger.type_into("name", "");
+    ledger.press("e t");
+    assert_eq!(ledger.draft("name"), "et");
+    assert!(!shows(EXCLUDE_POPOVER, &mut ledger.cx));
+    assert_eq!(exclusion(&ledger.path, first), None);
+    assert_eq!(transfer_status(&ledger.path, first), None);
+}
+
+#[gpui_kit::test]
+fn the_opened_rows_foot_and_the_combobox_reach_e_and_t(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 3);
+    let first = ledger.order()[0];
+    ledger.press("space");
+    ledger.click(format!("txn-{first}-opened-exclude"));
+    assert!(
+        shows(EXCLUDE_POPOVER, &mut ledger.cx),
+        "Exclude… asks for a reason"
+    );
+    ledger.press("escape");
+    ledger.press("escape");
+    assert_eq!(ledger.opened(), None);
+    ledger.press("enter");
+    ledger.click(format!("{COMBOBOX}-transfer"));
+    assert_eq!(ledger.menu(), None, "the combobox closed");
+    assert_eq!(
+        footer_says(&mut ledger.cx).as_deref(),
+        Some("Pick both sides of a transfer with X, then press T")
+    );
+}
+
+#[gpui_kit::test]
+fn the_combobox_keeps_its_active_choice_and_its_foot_in_view(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 2);
+    ledger.press("enter");
+    let view = viewport(&mut ledger.cx);
+    let transfer = bounds(format!("{COMBOBOX}-transfer"), &mut ledger.cx);
+    assert!(
+        transfer.bottom() <= view.height,
+        "Mark as a transfer… is on screen"
+    );
+    for _ in 0..12 {
+        ledger.press("down");
+    }
+    let options = bounds(format!("{COMBOBOX}-options"), &mut ledger.cx);
+    let active = bounds(format!("{COMBOBOX}-option-11"), &mut ledger.cx);
+    assert!(
+        active.top() >= options.top() && active.bottom() <= options.bottom(),
+        "the 12th choice scrolled into view: {active:?} in {options:?}"
+    );
 }

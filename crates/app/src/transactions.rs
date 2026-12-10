@@ -64,6 +64,7 @@ pub mod exclude_dialog;
 pub mod fixture;
 mod inspector;
 mod ledger;
+mod ledger_actions;
 pub mod link_dialog;
 #[cfg(any(test, feature = "dev-samples"))]
 pub mod link_fixture;
@@ -199,6 +200,10 @@ gpui_kit::actions!(
         UndoLast,
         /// Space: open the focused row, or close the open one.
         OpenRow,
+        /// E: ask for a reason and exclude the row.
+        ExcludeRow,
+        /// T: mark a transfer.
+        MarkTransfer,
     ]
 );
 
@@ -214,6 +219,8 @@ pub fn init(cx: &mut App) {
         // text field: the search and a row's fields keep them.
         KeyBinding::new("x", ToggleRow, Some(CURSOR_KEYS_CONTEXT)),
         KeyBinding::new("space", OpenRow, Some(CURSOR_KEYS_CONTEXT)),
+        KeyBinding::new("e", ExcludeRow, Some(CURSOR_KEYS_CONTEXT)),
+        KeyBinding::new("t", MarkTransfer, Some(CURSOR_KEYS_CONTEXT)),
         KeyBinding::new("j", FocusDown, Some(CURSOR_KEYS_CONTEXT)),
         KeyBinding::new("k", FocusUp, Some(CURSOR_KEYS_CONTEXT)),
         KeyBinding::new("shift-j", ExtendDown, Some(CURSOR_KEYS_CONTEXT)),
@@ -651,6 +658,12 @@ pub struct TransactionsView {
     unsaved: Option<ledger::Unsaved>,
     /// The opened row and its drafts (SLI-153).
     opened: Option<opened::Opened>,
+    /// The category combobox's options, scrolled to the active one.
+    combo_scroll: gpui_kit::ScrollHandle,
+    /// E's reason popover, on its row.
+    exclude_popover: Option<ledger_actions::ExcludePopover>,
+    /// Why E or T did nothing, in the footer until the focus moves.
+    footer_note: Option<SharedString>,
     /// Whether a register has been read without error: the next one is
     /// compared with it ([`RegisterChange`]).
     has_register: bool,
@@ -746,6 +759,9 @@ impl TransactionsView {
             edit_failure: None,
             unsaved: None,
             opened: None,
+            combo_scroll: gpui_kit::ScrollHandle::new(),
+            exclude_popover: None,
+            footer_note: None,
             has_register: false,
             read_follows_own_write: false,
             removed: None,
@@ -1721,6 +1737,9 @@ impl TransactionsView {
         if let Some(state) = self.select_state(menu) {
             state.move_highlight(&groups, step);
         }
+        if matches!(menu, Menu::Row(_) | Menu::Bulk) {
+            self.reveal_combo_option(cx);
+        }
         cx.notify();
     }
 
@@ -2055,6 +2074,8 @@ impl TransactionsView {
             self.close(window, cx);
         }
         self.selection.click(id, kind, &self.order);
+        self.footer_note = None;
+        self.exclude_popover = None;
         // So does a click on another row for the opened one; a double-click
         // opens the row.
         self.drop_opened_unless_current(cx);
@@ -2074,6 +2095,8 @@ impl TransactionsView {
             Move::Extend(step) => self.selection.extend_focus(step, &self.order),
             to => self.selection.move_focus(to, &self.order),
         }
+        self.footer_note = None;
+        self.exclude_popover = None;
         self.drop_opened_unless_current(cx);
         self.undo = None;
         self.edit_failure = None;
@@ -2090,6 +2113,8 @@ impl TransactionsView {
 
     /// X: picks the focused row, or unpicks it.
     fn toggle_row(&mut self, cx: &mut Context<Self>) {
+        self.footer_note = None;
+        self.exclude_popover = None;
         if self.selection.pick_current(&self.order) {
             self.undo = None;
             self.edit_failure = None;
@@ -2119,7 +2144,9 @@ impl TransactionsView {
     /// Escape: steps back one level: closes the opened row, else clears
     /// the selection, or with nothing selected, the filters.
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.opened.is_some() {
+        if self.exclude_popover.is_some() {
+            self.dismiss_exclude(window, cx);
+        } else if self.opened.is_some() {
             self.close_opened(window, cx);
         } else if self.selection.is_empty() {
             if self.has_filters() {
@@ -2359,6 +2386,10 @@ impl TransactionsView {
             .on_action(cx.listener(|this, _: &CursorDown, _, cx| this.move_cursor(Move::DOWN, cx)))
             .on_action(cx.listener(|this, _: &ToggleRow, _, cx| this.toggle_row(cx)))
             .on_action(cx.listener(|this, _: &OpenRow, window, cx| this.toggle_opened(window, cx)))
+            .on_action(cx.listener(|this, _: &ExcludeRow, window, cx| this.exclude_key(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &MarkTransfer, window, cx| this.transfer_key(window, cx)),
+            )
             .on_action(
                 cx.listener(|this, _: &FocusDown, _, cx| this.move_selection(Move::DOWN, cx)),
             )

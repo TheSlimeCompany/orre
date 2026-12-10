@@ -13,8 +13,8 @@ use std::rc::Rc;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, ClickEvent, HighlightStyle, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, Rgba, SharedString, StatefulInteractiveElement as _,
-    Styled as _, StyledText, TestSupportExt as _, Window, div,
+    ParentElement as _, RenderOnce, Rgba, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, StyledText, TestSupportExt as _, Window, div,
 };
 
 use super::{CategoryLook, category_marker, cell_box};
@@ -40,6 +40,11 @@ pub(crate) const ICON_COLOR: Rgba = color::MUTED;
 
 /// The hint strip that closes the combobox.
 pub const HINTS: &str = "↵ assign · ⇥ next uncategorised · esc";
+
+/// How many options show before the rest scroll: as many as the app's
+/// menus show (`transactions`' `MENU_ROWS`). "New category", "Mark as a
+/// transfer…" and the hint strip stay under the scroll, always in reach.
+pub const MAX_OPTIONS: f32 = 8.;
 
 /// "Mark as a transfer…", the combobox's last item.
 pub const MARK_AS_TRANSFER: &str = "Mark as a transfer…";
@@ -135,8 +140,9 @@ pub enum ComboItem {
 /// "New category “eat”…", a separator, "Mark as a transfer…" T, and the
 /// hint strip.
 ///
-/// Elements: `{id}`, `{id}-top`, `{id}-option-{index}`, `{id}-new`,
-/// `{id}-transfer`, `{id}-hints`.
+/// Elements: `{id}`, `{id}-top`, `{id}-options` (scrolling past
+/// [`MAX_OPTIONS`]), `{id}-option-{index}`, `{id}-new`, `{id}-transfer`,
+/// `{id}-hints`.
 #[derive(IntoElement)]
 pub struct CategoryCombobox {
     id: SharedString,
@@ -149,6 +155,7 @@ pub struct CategoryCombobox {
     on_pick: Option<PickHandler>,
     on_new: Option<ClickHandler>,
     on_transfer: Option<ClickHandler>,
+    scroll: Option<ScrollHandle>,
 }
 
 impl CategoryCombobox {
@@ -166,7 +173,15 @@ impl CategoryCombobox {
             on_pick: None,
             on_new: None,
             on_transfer: None,
+            scroll: None,
         }
+    }
+
+    /// Scrolls the options through `handle`, so the owner can bring the
+    /// active one into view.
+    pub fn scroll(mut self, handle: &ScrollHandle) -> Self {
+        self.scroll = Some(handle.clone());
+        self
     }
 
     /// Opens with `line` ("3 rows to Shopping"), for a selection.
@@ -348,6 +363,8 @@ impl RenderOnce for CategoryCombobox {
         div()
             .id(id.clone())
             .test_support()
+            // Drawn over the rows below: a click on it is its own, not theirs.
+            .occlude()
             .flex()
             .flex_col()
             .w(size::POPOVER)
@@ -376,7 +393,17 @@ impl RenderOnce for CategoryCombobox {
                 )
                 .child(separator())
             })
-            .children(options)
+            .child(
+                div()
+                    .id(part("options"))
+                    .test_support()
+                    .flex()
+                    .flex_col()
+                    .max_h(size::CONTROL * MAX_OPTIONS)
+                    .overflow_y_scroll()
+                    .when_some(self.scroll, |this, scroll| this.track_scroll(&scroll))
+                    .children(options),
+            )
             .when_some(self.new_category, |this, name| {
                 let label = SharedString::from(format!("New category “{name}”…"));
                 this.child(

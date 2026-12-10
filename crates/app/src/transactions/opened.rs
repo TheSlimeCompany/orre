@@ -356,6 +356,8 @@ impl TransactionsView {
                 this.status(format!("{said}, not saved"))
             })
             .can_save(changed.any())
+            .on_exclude(cx.listener(|this, _, window, cx| this.exclude_key(window, cx)))
+            .on_transfer(cx.listener(|this, _, window, cx| this.transfer_key(window, cx)))
             .on_cancel(cx.listener(|this, _, window, cx| this.close_opened(window, cx)))
             .on_save(cx.listener(|this, _, window, cx| this.save_opened(window, cx)))
             .into_any_element()

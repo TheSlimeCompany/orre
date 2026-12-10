@@ -29,6 +29,7 @@ mod opened;
 
 pub use combobox::{
     CategoryCellEditor, CategoryCombobox, ComboItem, ComboOption, HINTS, MARK_AS_TRANSFER,
+    MAX_OPTIONS,
 };
 pub use frame::{FooterLeft, LedgerFooter, LedgerHeader};
 pub use opened::{BankFact, FROM_THE_BANK, NOTE_WIDTH, OpenedRow, bank_width, description_inset};

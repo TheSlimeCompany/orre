@@ -270,6 +270,7 @@ impl TransactionsView {
                 }))
             })
             .into_any_element();
+        let row_element = self.with_exclude_popover(id, row_element, cx);
         if !opened {
             return row_element;
         }
@@ -330,7 +331,9 @@ impl TransactionsView {
             .options(options)
             .active(active)
             .typed(self.menu_filter.read(cx).value().to_string())
-            .mark_transfer(false)
+            .scroll(&self.combo_scroll)
+            .mark_transfer(true)
+            .on_transfer(cx.listener(|this, _, window, cx| this.transfer_key(window, cx)))
             .when(self.menu == Some(Menu::Bulk), |this| {
                 this.top_line(set_category_for(self.selection.len()))
             })
@@ -376,6 +379,22 @@ impl TransactionsView {
         CategoryCellEditor::new(format!("txn-{id}-editor"), field)
             .combobox(combobox)
             .into_any_element()
+    }
+
+    /// Scrolls the combobox to its active option.
+    pub(super) fn reveal_combo_option(&self, cx: &App) {
+        let Some(key) = self.menu_state.highlighted() else {
+            return;
+        };
+        let index = self
+            .visible_groups(cx)
+            .into_iter()
+            .flat_map(|group| group.options)
+            .filter(|option| !option.disabled)
+            .position(|option| &option.key == key);
+        if let Some(index) = index {
+            self.combo_scroll.scroll_to_item(index);
+        }
     }
 
     /// Saves `key`'s category on what `menu` edits, through
@@ -536,6 +555,9 @@ impl TransactionsView {
                 message: message.into(),
                 action: TRY_AGAIN.into(),
             });
+        }
+        if let Some(note) = &self.footer_note {
+            return Some(FooterLeft::Said(note.clone()));
         }
         match self.bar_text() {
             Some(BarText::Failed(message)) => Some(FooterLeft::Failed {
