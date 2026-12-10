@@ -256,7 +256,11 @@ per call through its own store and changes data only through core.
   `LedgerRow::new(id, LedgerCells)` draws one 32px row in fixed lanes, its look from
   `RowState` (Rest, Hover, Focused, Selected, Editing, Opened) and `.select_box(..)`;
   `.account_column(false)` drops the Account lane; `.category_editor(..)` replaces the
-  category cell. Not yet drawn by the Ledger.
+  category cell. `CategoryCellEditor` (the cell's box as a `ground` well around the view's
+  field) opens `CategoryCombobox` 4px under it: options (`ComboOption`, the typed letters
+  in 500 `ink`), "New category …", "Mark as a transfer…", the hint strip, and an optional
+  top line for a selection; `ComboItem` names the active item. Shared with SLI-165's
+  review row. Not yet drawn by the Ledger.
 - `ui::list` (U.6): the keyboard behaviour every list shares. A view declares its
   list's keys as a `list::Keys` constant (↑↓, optionally Home/End and ⇧↑⇧↓) and binds
   them in its `init`; `on_list_move` hands it one `list::Move` per key; `list::step`

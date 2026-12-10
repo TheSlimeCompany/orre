@@ -23,6 +23,12 @@ use crate::theme::tokens::v0_2::{color, radius, shadow, size, spacing, typograph
 use crate::ui::icon::Glyph;
 use crate::ui::text::TextRoleExt as _;
 
+mod combobox;
+
+pub use combobox::{
+    CategoryCellEditor, CategoryCombobox, ComboItem, ComboOption, HINTS, MARK_AS_TRANSFER,
+};
+
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// The `group` name on a row, which its select box and category cell
