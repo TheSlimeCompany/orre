@@ -642,6 +642,9 @@ pub struct TransactionsView {
     /// An edit typed on a row the user then left, which didn't save: the
     /// failure bar says so until it's dismissed or the selection moves.
     edit_failure: Option<EditFailure>,
+    /// A category the Ledger's cell editor couldn't save: the footer says
+    /// so and offers to try again, while the editor keeps the typing.
+    cell_failure: Option<ledger::CellFailure>,
     /// Whether a register has been read without error: the next one is
     /// compared with it ([`RegisterChange`]).
     has_register: bool,
@@ -735,6 +738,7 @@ impl TransactionsView {
             reveal: None,
             search_stale: false,
             edit_failure: None,
+            cell_failure: None,
             has_register: false,
             read_follows_own_write: false,
             removed: None,
@@ -1655,6 +1659,8 @@ impl TransactionsView {
         let Some(menu) = self.menu.take() else {
             return;
         };
+        // The cell editor's typing goes with it, and so does its failure.
+        self.cell_failure = None;
         if menu.is_field_select() {
             if let Some(state) = self.select_state(menu) {
                 state.set_open(false, None, window, cx);
@@ -1688,6 +1694,10 @@ impl TransactionsView {
         let Some(menu) = self.menu else {
             return;
         };
+        if matches!(menu, Menu::Row(_) | Menu::Bulk) {
+            self.assign_category(menu, key, window, cx);
+            return;
+        }
         // What was typed into the tag menu names a new tag.
         let typed = self.menu_filter.read(cx).value().to_string();
         self.close(window, cx);
@@ -1713,15 +1723,12 @@ impl TransactionsView {
                     self.refilter(cx);
                 }
             }
-            Menu::Row(id) => {
-                if let Ok(category) = key.parse() {
-                    self.categorise(vec![id], category, cx);
-                }
-            }
-            Menu::Inspector | Menu::Bulk => {
+            // The Ledger's cell editor, above.
+            Menu::Row(_) | Menu::Bulk => {}
+            Menu::Inspector => {
                 if let Ok(category) = key.parse() {
                     let ids = self.selection.in_order(&self.order).collect();
-                    self.categorise(ids, category, cx);
+                    self.categorise(ids, category, false, cx);
                 }
             }
             Menu::SplitLine(line) => {
@@ -1805,11 +1812,18 @@ impl TransactionsView {
     // Changes -------------------------------------------------------------
 
     /// Sets `category` on each of `ids` that can take it, through core: one
-    /// undoable change batch. After a change to several rows, the undo bar
-    /// shows.
-    fn categorise(&mut self, ids: Vec<TransactionId>, category: i64, cx: &mut Context<Self>) {
+    /// undoable change batch. After a change to several rows, or to one
+    /// when `undo_one` (the Ledger's policy, SLI-153), Undo is offered.
+    /// Whether it saved: nothing to change is no failure.
+    fn categorise(
+        &mut self,
+        ids: Vec<TransactionId>,
+        category: i64,
+        undo_one: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(target) = self.register.category(category) else {
-            return;
+            return false;
         };
         let (key, label) = (target.key.clone(), target.label.clone());
         let items: Vec<_> = ids
@@ -1822,26 +1836,27 @@ impl TransactionsView {
             .map(|id| (id, key.clone()))
             .collect();
         if items.is_empty() {
-            return;
+            return true;
         }
         let count = items.len();
         let message = present::categorised_message(count, &label);
+        let least = if undo_one { 1 } else { 2 };
         let policy = Policy::new(Said::Category)
             .log("couldn't change the category")
             .undo(
-                move |batch: &Option<ChangeBatchId>| match batch.filter(|_| count > 1) {
+                move |batch: &Option<ChangeBatchId>| match batch.filter(|_| count >= least) {
                     Some(batch) => Offer::Show(UndoAction::Batch(batch), message),
                     None => Offer::Clear,
                 },
             );
-        if self
+        let saved = self
             .write(policy, cx, |db| own::recategorize(db, &items))
-            .is_ok()
-            // One row's category set by hand may become a rule (D6.3).
-            && let [(id, _)] = items.as_slice()
-        {
+            .is_ok();
+        // One row's category set by hand may become a rule (D6.3).
+        if saved && let [(id, _)] = items.as_slice() {
             self.propose_rule(*id, cx);
         }
+        saved
     }
 
     fn undo_change(&mut self, cx: &mut Context<Self>) {
@@ -1995,6 +2010,10 @@ impl TransactionsView {
         } else {
             ClickKind::Replace
         };
+        // A click elsewhere leaves the cell editor, writing nothing.
+        if matches!(self.menu, Some(Menu::Row(_) | Menu::Bulk)) {
+            self.close(window, cx);
+        }
         self.selection.click(id, kind, &self.order);
         self.undo = None;
         self.edit_failure = None;
@@ -2039,9 +2058,12 @@ impl TransactionsView {
         })
     }
 
-    /// Opens the category menu on the keyboard row, if it can take one.
+    /// Enter: opens the category editor on the focused row, if it can
+    /// take one, or with rows picked, on them all.
     fn edit_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.editable_current() {
+        if self.selection.is_picked() {
+            self.open(Menu::Bulk, window, cx);
+        } else if let Some(id) = self.editable_current() {
             self.open(Menu::Row(id), window, cx);
         }
     }

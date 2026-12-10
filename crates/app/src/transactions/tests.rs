@@ -301,7 +301,13 @@ fn the_fixture_cant_be_changed(cx: &mut TestAppContext) {
         description.one().unwrap().category_error.as_deref(),
         Some(super::write::SAMPLE_DATA)
     );
-    assert_eq!(description.menu, None);
+    // The cell editor stays open as it was (SLI-153): a failed save keeps
+    // what the user did, and the footer says it didn't save.
+    assert_eq!(
+        description.menu.map(|menu| menu.menu),
+        Some(Menu::Row(fixture::id("txn-bluebottle-09")))
+    );
+    assert!(shows("ledger-footer-failed-action", cx));
 }
 
 // The database ---------------------------------------------------------------
@@ -422,7 +428,8 @@ fn a_category_set_in_place_is_saved_through_core(cx: &mut TestAppContext) {
     assert_eq!(row.category, "Eating out");
     assert!(row.selected);
     assert_eq!(description.selected(), [coffee]);
-    assert_eq!(description.bar, None, "one row: no undo bar");
+    // The Ledger offers Undo for one row too (SLI-153).
+    assert_eq!(description.undo_message(), Some("1 set to Eating out"));
 }
 
 #[gpui_kit::test]

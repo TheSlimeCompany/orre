@@ -592,3 +592,315 @@ fn secondary_z_undoes_the_last_change(cx: &mut TestAppContext) {
     press(&secondary("z"), cx);
     assert!(!is_excluded(), "⌘Z undid the exclusion");
 }
+
+// The category in the cell: AC2, AC3, AC4 --------------------------------
+
+/// The combobox's element id.
+const COMBOBOX: &str = "category-combobox";
+
+/// A scratch database with `count` uncategorised payments, in a view that
+/// leaves its reads to the shell (so its writes say `Wrote`), the first
+/// row focused and the keys on the rows.
+struct Ledger {
+    _dir: TempDir,
+    path: std::path::PathBuf,
+    view: Entity<TransactionsView>,
+    cx: VisualTestContext,
+}
+
+impl Ledger {
+    fn open(cx: &mut TestAppContext, count: i64) -> Self {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("orre.db");
+        scratch(&path, count);
+        let store_path = path.clone();
+        let (view, mut vcx) = open_sized(cx, 1440., 900., move || {
+            Source::Database(TransactionStore::new(store_path))
+        });
+        let first = order(&view, &mut vcx)[0];
+        update(&view, &mut vcx, |view, cx| view.select([first], cx));
+        focus_rows(&view, &mut vcx);
+        Self {
+            _dir: dir,
+            path,
+            view,
+            cx: vcx,
+        }
+    }
+
+    fn order(&mut self) -> Vec<TransactionId> {
+        order(&self.view, &mut self.cx)
+    }
+
+    /// The stored category key of `id`, read afresh from the file.
+    fn stored(&self, id: TransactionId) -> Option<String> {
+        stored_category(&self.path, id)
+    }
+
+    fn batches(&self) -> usize {
+        let db = Database::open(&self.path).unwrap();
+        orre_core::change::list(&db).unwrap().len()
+    }
+
+    fn menu(&mut self) -> Option<Menu> {
+        self.cx.update(|_, cx| self.view.read(cx).menu)
+    }
+
+    /// The combobox option labelled `label`.
+    fn option(&mut self, label: &str) -> String {
+        (0..64)
+            .map(|index| format!("{COMBOBOX}-option-{index}"))
+            .find(|id| {
+                let id = SharedString::from(id.clone());
+                self.cx.update(move |window, _| {
+                    window
+                        .try_find(id)
+                        .is_some_and(|option| option.label() == Some(label))
+                })
+            })
+            .unwrap_or_else(|| panic!("{label} is offered"))
+    }
+
+    fn click(&mut self, id: impl Into<SharedString>) {
+        let id = id.into();
+        self.cx.update(move |window, cx| window.click(id, cx));
+        redraw(&mut self.cx);
+    }
+
+    fn press(&mut self, keys: &str) {
+        press(keys, &mut self.cx);
+    }
+
+    fn typed(&mut self) -> String {
+        self.cx
+            .update(|_, cx| self.view.read(cx).menu_filter.read(cx).value().to_string())
+    }
+}
+
+fn stored_category(path: &std::path::Path, id: TransactionId) -> Option<String> {
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+    let db = TransactionStore::new(path.to_path_buf()).open().unwrap();
+    let register =
+        orre_core::reporting::register::Register::load(&db.reader().unwrap(), today).unwrap();
+    match register.row(id).unwrap().category {
+        orre_core::reporting::register::RowCategory::Category(category) => {
+            Some(register.category(category).unwrap().key.to_string())
+        }
+        _ => None,
+    }
+}
+
+/// Every `Wrote` the view sends from now on.
+fn wrote(
+    view: &Entity<TransactionsView>,
+    cx: &mut VisualTestContext,
+) -> std::rc::Rc<std::cell::RefCell<Vec<crate::shell::live::Wrote>>> {
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = seen.clone();
+    cx.update(|_, cx| {
+        view.update(cx, |view, _| view.reload_through_shell());
+        cx.subscribe(view, move |_, event: &crate::shell::live::Wrote, _| {
+            sink.borrow_mut().push(event.clone());
+        })
+        .detach();
+    });
+    seen
+}
+
+fn wrote_ledger(seen: &std::cell::RefCell<Vec<crate::shell::live::Wrote>>) -> bool {
+    seen.borrow()
+        .iter()
+        .any(|wrote| wrote.0.contains(&orre_core::watch::Topic::Ledger))
+}
+
+#[gpui_kit::test]
+fn enter_opens_the_cell_editor_and_a_click_on_a_choice_saves_it(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 3);
+    let seen = wrote(&ledger.view, &mut ledger.cx);
+    let first = ledger.order()[0];
+    ledger.press("enter");
+    assert!(
+        shows(format!("txn-{first}-editor"), &mut ledger.cx),
+        "the cell editor"
+    );
+    assert!(shows(COMBOBOX, &mut ledger.cx), "the combobox under it");
+    assert_eq!(ledger.stored(first), None, "nothing written yet");
+    let groceries = ledger.option("Groceries");
+    ledger.click(groceries);
+    assert_eq!(ledger.stored(first).as_deref(), Some("food.groceries"));
+    assert!(wrote_ledger(&seen), "the shell is told the ledger changed");
+    assert_eq!(ledger.menu(), None, "the editor closed");
+    // A one-row change offers Undo in the footer (Ledger-only policy).
+    assert!(shows(format!("{FOOTER_ID}-undo"), &mut ledger.cx));
+    ledger.press(&secondary("z"));
+    assert_eq!(ledger.stored(first), None, "Undo put it back");
+}
+
+#[gpui_kit::test]
+fn typing_filters_and_enter_assigns_the_highlighted_choice(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 3);
+    let first = ledger.order()[0];
+    ledger.press("enter");
+    ledger.press("g r o c");
+    assert_eq!(ledger.typed(), "groc");
+    assert_eq!(ledger.stored(first), None);
+    ledger.press("enter");
+    assert_eq!(ledger.stored(first).as_deref(), Some("food.groceries"));
+}
+
+#[gpui_kit::test]
+fn tab_assigns_and_moves_to_the_next_uncategorised_row(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 3);
+    let order = ledger.order();
+    ledger.press("enter");
+    ledger.press("g r o c");
+    ledger.press("tab");
+    assert_eq!(ledger.stored(order[0]).as_deref(), Some("food.groceries"));
+    assert_eq!(
+        ledger.menu(),
+        Some(Menu::Row(order[1])),
+        "the next row's editor"
+    );
+    assert_eq!(
+        ledger
+            .cx
+            .update(|_, cx| ledger.view.read(cx).selection.current()),
+        Some(order[1])
+    );
+    assert_eq!(ledger.typed(), "", "a fresh field");
+    assert_eq!(ledger.stored(order[1]), None);
+}
+
+#[gpui_kit::test]
+fn every_way_of_leaving_the_cell_editor_writes_nothing(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 3);
+    let seen = wrote(&ledger.view, &mut ledger.cx);
+    let order = ledger.order();
+    let batches = ledger.batches();
+    let unchanged = |ledger: &mut Ledger, how: &str| {
+        for id in &order {
+            assert_eq!(ledger.stored(*id), None, "{how}: nothing stored");
+        }
+        assert_eq!(ledger.batches(), batches, "{how}: no change batch");
+        assert!(!wrote_ledger(&seen), "{how}: nothing written");
+        assert!(
+            !shows(format!("{FOOTER_ID}-undo"), &mut ledger.cx),
+            "{how}: nothing to undo"
+        );
+    };
+
+    // esc, with a choice highlighted and letters typed.
+    ledger.press("enter");
+    ledger.press("g r o c");
+    ledger.press("escape");
+    assert_eq!(ledger.menu(), None);
+    unchanged(&mut ledger, "esc");
+
+    // A click on another row.
+    ledger.press("enter");
+    ledger.press("g r o c");
+    ledger.click(format!("txn-{}", order[2]));
+    assert_eq!(ledger.menu(), None);
+    unchanged(&mut ledger, "a click on another row");
+
+    // J and K are letters in the editor's field: they filter, never save.
+    ledger.press("enter");
+    ledger.press("j k");
+    assert_eq!(ledger.typed(), "jk");
+    unchanged(&mut ledger, "J/K in the field");
+    ledger.press("escape");
+    // With the editor closed, J/K move away.
+    ledger.press("j");
+    unchanged(&mut ledger, "J after esc");
+}
+
+#[gpui_kit::test]
+fn the_category_persists_after_reopening_the_file(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 2);
+    let first = ledger.order()[0];
+    ledger.press("enter");
+    ledger.press("g r o c");
+    ledger.press("enter");
+    let path = ledger.path.clone();
+    let again = ledger.cx.update(|window, cx| {
+        cx.new(|cx| {
+            TransactionsView::new(Source::Database(TransactionStore::new(path)), window, cx)
+        })
+    });
+    redraw(&mut ledger.cx);
+    let category = ledger.cx.update(|_, cx| {
+        again
+            .read(cx)
+            .describe(cx)
+            .row(first)
+            .map(|row| row.category.clone())
+    });
+    assert_eq!(category.as_deref(), Some("Groceries"));
+    assert_eq!(ledger.stored(first).as_deref(), Some("food.groceries"));
+}
+
+#[gpui_kit::test]
+fn picked_rows_take_one_category_through_the_same_combobox(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 3);
+    let order = ledger.order();
+    ledger.press("x");
+    ledger.press("j x");
+    ledger.press("enter");
+    assert_eq!(ledger.menu(), Some(Menu::Bulk));
+    let top = ledger.cx.update(|window, _| {
+        window
+            .find(format!("{COMBOBOX}-top"))
+            .label()
+            .map(str::to_owned)
+    });
+    assert_eq!(top.as_deref(), Some("Set category for 2"));
+    let groceries = ledger.option("Groceries");
+    ledger.click(groceries);
+    assert_eq!(ledger.stored(order[0]).as_deref(), Some("food.groceries"));
+    assert_eq!(ledger.stored(order[1]).as_deref(), Some("food.groceries"));
+    assert_eq!(ledger.stored(order[2]), None);
+    ledger.press(&secondary("z"));
+    assert_eq!(ledger.stored(order[0]), None);
+    assert_eq!(ledger.stored(order[1]), None);
+}
+
+#[gpui_kit::test]
+fn a_failed_category_save_keeps_the_typing_and_says_so_in_the_footer(cx: &mut TestAppContext) {
+    // The sample data refuses every write.
+    let (view, mut cx) = fixture_sized(cx, 1440., 900.);
+    let cx = &mut cx;
+    focus_rows(&view, cx);
+    let focused = order(&view, cx)[focused_at(&view, cx)];
+    let before = cx.update(|_, cx| {
+        view.read(cx)
+            .register
+            .row(focused)
+            .unwrap()
+            .category
+            .clone()
+    });
+    press("enter", cx);
+    press("g r o c", cx);
+    press("enter", cx);
+    assert_eq!(
+        footer_says(cx).as_deref(),
+        Some("Couldn't save the category · nothing changed")
+    );
+    assert!(shows(format!("{FOOTER_ID}-failed-action"), cx), "Try again");
+    assert_eq!(
+        cx.update(|_, cx| view.read(cx).menu),
+        Some(Menu::Row(focused)),
+        "the editor stays open"
+    );
+    let typed = cx.update(|_, cx| view.read(cx).menu_filter.read(cx).value().to_string());
+    assert_eq!(typed, "groc", "the typing is kept");
+    let after = cx.update(|_, cx| {
+        view.read(cx)
+            .register
+            .row(focused)
+            .unwrap()
+            .category
+            .clone()
+    });
+    assert_eq!(after, before, "the row is as it was");
+}

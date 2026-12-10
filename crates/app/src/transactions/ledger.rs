@@ -4,12 +4,14 @@
 //! rule for when the old side pane is still drawn.
 
 use gpui_kit::component::Disableable as _;
+use gpui_kit::component::input::{self, Input};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _,
-    Window, canvas, div, list,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    SharedString, Styled as _, Window, canvas, div, list,
 };
-use orre_core::reporting::register::{RegisterRow, Sort};
+use orre_core::id::TransactionId;
+use orre_core::reporting::register::{RegisterRow, RowCategory, Sort};
 
 use super::present::{self, CellKind};
 use super::{
@@ -18,20 +20,36 @@ use super::{
 };
 use crate::format;
 use crate::theme::tokens::color as color_v0_1;
-use crate::theme::tokens::v0_2::{color, size, spacing};
+use crate::theme::tokens::v0_2::{color, size, typography};
 use crate::ui::button::{Button, ButtonVariant};
 use crate::ui::ledger_row::{
-    CategoryLook, FooterLeft, LedgerCells, LedgerFooter, LedgerHeader, LedgerRow, RowState,
-    category_marker, cell_box,
+    CategoryCellEditor, CategoryCombobox, CategoryLook, ComboItem, ComboOption, FooterLeft,
+    LedgerCells, LedgerFooter, LedgerHeader, LedgerRow, RowState,
 };
 use crate::ui::marker::Marker;
-use crate::ui::menu;
+use crate::ui::text::TextRoleExt as _;
 use crate::ui::transaction_row::{SortedBy, TransactionColumn};
 
 /// The footer's element id.
 pub(super) const FOOTER_ID: &str = "ledger-footer";
 /// The header's element id.
 pub(super) const HEADER_ID: &str = "ledger-header";
+/// The category combobox, drawn under the cell being edited.
+pub(super) const COMBOBOX_ID: &str = "category-combobox";
+
+/// What the footer says when the cell editor couldn't save.
+pub(super) const CELL_FAILED: &str = "Couldn't save the category · nothing changed";
+
+/// The failed-save footer's action: the same save again.
+pub(super) const TRY_AGAIN: &str = "Try again";
+
+/// A category the cell editor couldn't save, to try again.
+#[derive(Clone, Debug)]
+pub(super) struct CellFailure {
+    rows: Vec<TransactionId>,
+    category: i64,
+}
+
 /// The selection bar's "Clear selection".
 pub(super) const CLEAR_SELECTION: &str = "Clear selection";
 
@@ -228,22 +246,7 @@ impl TransactionsView {
             RowState::Rest
         };
         let selected = self.selection.is_picked() && self.selection.contains(id);
-        let menu_open = self.menu == Some(Menu::Row(id));
-        let editor = menu_open.then(|| {
-            // The category's own cell, with the category menu under it.
-            div()
-                .relative()
-                .child(
-                    cell_box()
-                        .bg(color::GROUND)
-                        .child(category_marker(cells.category_look, 1.))
-                        .child(cells.category.clone()),
-                )
-                .child(menu::below(
-                    size::CELL_EDITOR + spacing::S1,
-                    self.menu_list(Menu::Row(id), cx),
-                ))
-        });
+        let editor = (self.editing_row() == Some(id)).then(|| self.render_category_editor(id, cx));
         LedgerRow::new(format!("txn-{id}"), cells)
             .state(state)
             .select_box(selected)
@@ -259,6 +262,177 @@ impl TransactionsView {
                 }))
             })
             .into_any_element()
+    }
+
+    // The category in the cell (SLI-153) -------------------------------
+
+    /// The row the category editor is drawn in: the one whose editor is
+    /// open, or for picked rows, the focused row if it's picked, else the
+    /// first picked.
+    pub(super) fn editing_row(&self) -> Option<TransactionId> {
+        match self.menu? {
+            Menu::Row(id) => Some(id),
+            Menu::Bulk => self
+                .selection
+                .current()
+                .filter(|id| self.selection.contains(*id))
+                .or_else(|| self.selection.in_order(&self.order).next()),
+            _ => None,
+        }
+    }
+
+    /// The cell editor in row `id`: the view's filter field, its keys
+    /// caught on the way down (↑↓ move, ↵ assigns, ⇥ assigns and goes on,
+    /// esc leaves), and the combobox under it.
+    fn render_category_editor(&self, id: TransactionId, cx: &mut Context<Self>) -> AnyElement {
+        let choices: Vec<_> = self
+            .visible_groups(cx)
+            .into_iter()
+            .flat_map(|group| group.options)
+            .filter(|option| !option.disabled)
+            .collect();
+        let active = self
+            .menu_state
+            .highlighted()
+            .and_then(|key| choices.iter().position(|option| &option.key == key))
+            .map(ComboItem::Option);
+        let options = choices
+            .iter()
+            .map(|option| {
+                let look = option
+                    .marker
+                    .as_ref()
+                    .map_or(CategoryLook::Uncategorised, category_look);
+                ComboOption::new(option.label.clone(), look)
+            })
+            .collect();
+        let keys: Vec<SharedString> = choices.into_iter().map(|option| option.key).collect();
+        let view = cx.entity().downgrade();
+        let combobox = CategoryCombobox::new(COMBOBOX_ID)
+            .options(options)
+            .active(active)
+            .typed(self.menu_filter.read(cx).value().to_string())
+            .mark_transfer(false)
+            .when(self.menu == Some(Menu::Bulk), |this| {
+                this.top_line(set_category_for(self.selection.len()))
+            })
+            .on_pick(move |index, window, cx| {
+                if let Some(key) = keys.get(index) {
+                    view.update(cx, |this, cx| this.choose(key, window, cx))
+                        .ok();
+                }
+            });
+        let field = div()
+            .flex()
+            .items_center()
+            .size_full()
+            .capture_action(cx.listener(|this, _: &input::MoveUp, _, cx| {
+                cx.stop_propagation();
+                this.move_highlight(-1, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &input::MoveDown, _, cx| {
+                cx.stop_propagation();
+                this.move_highlight(1, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &input::Enter, window, cx| {
+                cx.stop_propagation();
+                if let Some(key) = this.menu_state.highlighted().cloned() {
+                    this.choose(&key, window, cx);
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &input::IndentInline, window, cx| {
+                cx.stop_propagation();
+                this.assign_and_next(window, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &input::Escape, window, cx| {
+                cx.stop_propagation();
+                this.close(window, cx);
+            }))
+            .child(
+                Input::new(&self.menu_filter)
+                    .appearance(false)
+                    .w_full()
+                    .text_role(typography::BODY)
+                    .text_color(color::INK),
+            );
+        CategoryCellEditor::new(format!("txn-{id}-editor"), field)
+            .combobox(combobox)
+            .into_any_element()
+    }
+
+    /// Saves `key`'s category on what `menu` edits, through
+    /// `own::recategorize`. Saved, the editor closes; refused, it stays as
+    /// typed and the footer says so.
+    pub(super) fn assign_category(
+        &mut self,
+        menu: Menu,
+        key: &SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Ok(category) = key.parse::<i64>() else {
+            return false;
+        };
+        let rows: Vec<TransactionId> = match menu {
+            Menu::Row(id) => vec![id],
+            _ => self.selection.in_order(&self.order).collect(),
+        };
+        self.save_category(rows, category, window, cx)
+    }
+
+    fn save_category(
+        &mut self,
+        rows: Vec<TransactionId>,
+        category: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.categorise(rows.clone(), category, true, cx) {
+            self.close(window, cx);
+            true
+        } else {
+            self.cell_failure = Some(CellFailure { rows, category });
+            cx.notify();
+            false
+        }
+    }
+
+    /// The failed-save footer's Try again.
+    fn retry_category(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(CellFailure { rows, category }) = self.cell_failure.take() {
+            self.save_category(rows, category, window, cx);
+        }
+    }
+
+    /// ⇥: assigns the highlighted category, then edits the next
+    /// uncategorised row.
+    fn assign_and_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(menu), Some(key)) = (self.menu, self.menu_state.highlighted().cloned()) else {
+            return;
+        };
+        if !self.assign_category(menu, &key, window, cx) {
+            return;
+        }
+        let Menu::Row(id) = menu else {
+            return;
+        };
+        if let Some(next) = self.next_uncategorised(id) {
+            self.selection.set([next]);
+            self.reveal_current();
+            self.open(Menu::Row(next), window, cx);
+        }
+    }
+
+    /// The first row after `after` that takes a category and has none.
+    fn next_uncategorised(&self, after: TransactionId) -> Option<TransactionId> {
+        let start = self.order.iter().position(|id| *id == after)? + 1;
+        self.order[start..].iter().copied().find(|id| {
+            self.register.row(*id).is_some_and(|row| {
+                row.takes_category()
+                    && row.excluded.is_none()
+                    && row.category == RowCategory::Uncategorised
+            })
+        })
     }
 
     pub(super) fn render_ledger_header(&self, cx: &mut Context<Self>) -> LedgerHeader {
@@ -331,6 +505,12 @@ impl TransactionsView {
     /// The footer's left lane: a failed edit, else what just changed with
     /// Undo, else the selection's count and total, else the newest rows.
     fn footer_left(&self) -> Option<FooterLeft> {
+        if self.cell_failure.is_some() {
+            return Some(FooterLeft::Failed {
+                message: CELL_FAILED.into(),
+                action: TRY_AGAIN.into(),
+            });
+        }
         match self.bar_text() {
             Some(BarText::Failed(message)) => Some(FooterLeft::Failed {
                 message,
@@ -358,7 +538,13 @@ impl TransactionsView {
         let count = self.selection.len();
         let footer = LedgerFooter::new(FOOTER_ID)
             .on_undo(cx.listener(|this, _, _, cx| this.undo_change(cx)))
-            .on_failed_action(cx.listener(|this, _, _, cx| this.show_failed_edit(cx)));
+            .on_failed_action(cx.listener(|this, _, window, cx| {
+                if this.cell_failure.is_some() {
+                    this.retry_category(window, cx);
+                } else {
+                    this.show_failed_edit(cx);
+                }
+            }));
         let footer = match self.footer_left() {
             Some(left) => footer.left(left),
             None => footer,
@@ -368,23 +554,20 @@ impl TransactionsView {
                 .iter()
                 .fold(footer, |footer, (keys, label)| footer.hint(*keys, *label));
         }
-        let categorise = div()
-            .relative()
-            .flex()
-            .flex_none()
-            .child(
-                self.menu_trigger(
-                    Menu::Bulk,
-                    Button::new("bulk-categorise", set_category_for(count))
-                        .with_variant(ButtonVariant::V0_2Quiet)
-                        .with_surface(color::SHEET_FOOTER)
-                        .on_click(cx.listener(Self::keyboard_toggle(Menu::Bulk))),
-                    cx,
-                ),
-            )
-            .when(self.menu == Some(Menu::Bulk), |this| {
-                this.child(menu::above(spacing::S2, self.menu_list(Menu::Bulk, cx)))
-            });
+        // The picked rows' category is set in the cell editor, on the
+        // focused row (or the first picked).
+        let categorise = self.menu_trigger(
+            Menu::Bulk,
+            Button::new("bulk-categorise", set_category_for(count))
+                .with_variant(ButtonVariant::V0_2Quiet)
+                .with_surface(color::SHEET_FOOTER)
+                .on_click(cx.listener(|this, event, window, cx| {
+                    // The press opened it (`menu_trigger`); show its row.
+                    this.reveal_current();
+                    Self::keyboard_toggle(Menu::Bulk)(this, event, window, cx);
+                })),
+            cx,
+        );
         footer
             .action(categorise)
             .action(

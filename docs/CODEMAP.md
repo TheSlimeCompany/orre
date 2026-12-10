@@ -334,7 +334,13 @@ per call through its own store and changes data only through core.
   with no row in hand (`TransactionsView::draws_inspector`). Keys (`transactions::init`,
   never inside a text field): J/K and ↑↓ move the focus, X picks the focused row, ⇧J/⇧K
   extend the picks (`transactions::selection`: picked rows stay while the focus moves),
-  ↵ edits the category, / searches, ⌘Z undoes.
+  ↵ edits the category, / searches, ⌘Z undoes. The category is edited in its cell
+  (`CategoryCellEditor` + `CategoryCombobox`, the view's `menu_filter` as the field, its
+  keys caught on the way down): ↵ or a click assigns, ⇥ assigns and edits the next
+  uncategorised row, esc or a click elsewhere leaves writing nothing; picked rows take
+  one category the same way. A save goes through `categorise` (`own::recategorize`) with
+  Undo offered for one row too; a refused one keeps the editor as typed and the footer
+  says so, with Try again.
 - `transactions/write.rs`, the edit pipeline: `TransactionsView::write`/`query`, a
   policy plus one core call (e.g. `inbox::own::recategorize`, `change::undo`). Every
   change goes through it.
