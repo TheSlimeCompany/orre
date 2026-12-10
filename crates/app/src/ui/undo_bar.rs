@@ -248,8 +248,6 @@ fn two_lane_message(
     }
 }
 
-/// The two-lane message's tooltip: the whole message, in the tooltip look
-/// the table's suggested-transfer mark uses.
 /// The tooltip builder that shows `text` in full on hover, as the undo
 /// bar's message and the 0.2 footer error caption do (SLI-166, SLI-200).
 pub(crate) fn full_text_tip(
@@ -258,7 +256,9 @@ pub(crate) fn full_text_tip(
     move |_, cx| cx.new(|_| MessageTip(text.clone())).into()
 }
 
-pub(crate) struct MessageTip(SharedString);
+/// The two-lane message's tooltip: the whole message, in the tooltip look
+/// the table's suggested-transfer mark uses.
+struct MessageTip(SharedString);
 
 #[cfg(test)]
 thread_local! {

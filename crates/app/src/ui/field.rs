@@ -16,7 +16,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, BoxShadow, ClickEvent, ElementId, Entity, Focusable as _,
     InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Rgba, SharedString,
-    StatefulInteractiveElement as _, Styled, StyledText, Window, div, px,
+    StatefulInteractiveElement as _, Styled, StyledText, Window, div,
 };
 use gpui_kit::{Div, Pixels};
 
@@ -568,8 +568,7 @@ pub fn footer_error_caption_v0_2(text: impl Into<SharedString>) -> FooterErrorCa
 }
 
 /// The 0.2 error caption in a dialog's footer lane: at most two lines,
-/// ending in "…" when cut, and the whole text on hover then. Built each
-/// frame; what it showed last frame says whether it was cut.
+/// ending in "…" when cut, and the whole text on hover.
 #[derive(IntoElement)]
 pub struct FooterErrorCaption {
     text: SharedString,
@@ -594,65 +593,45 @@ impl FooterErrorCaption {
     }
 }
 
-/// What the caption laid out last frame, kept under its id.
-#[derive(Default)]
-struct LaidOut {
-    /// The text as laid out, soft wraps as newlines; `None` before the
-    /// first layout.
-    shown: Option<String>,
+#[cfg(test)]
+thread_local! {
+    /// The caption text as laid out, soft wraps as newlines, for tests:
+    /// they can't read rendered text back. Written by a canvas that only
+    /// records, so it never asks for another frame.
+    pub(crate) static DRAWN_CAPTION: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 impl RenderOnce for FooterErrorCaption {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let state = window.use_keyed_state(
-            self.id
-                .clone()
-                .unwrap_or_else(|| ElementId::Name("footer-error-caption".into())),
-            cx,
-            |_, _| LaidOut::default(),
-        );
-        let cut = state
-            .read(cx)
-            .shown
-            .as_deref()
-            .is_some_and(|shown| shown.trim_end().ends_with(ELLIPSIS));
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let text: String = self.text.to_string();
         let styled = StyledText::new(self.text.clone());
-        let layout = styled.layout().clone();
-        let watcher = {
-            let state = state.clone();
+        #[cfg(test)]
+        let recorder = {
+            let layout = styled.layout().clone();
             gpui_kit::canvas(
-                move |_, window, cx| {
-                    let shown = layout.text();
-                    let changed = state.read(cx).shown.as_deref() != Some(shown.as_str());
-                    if changed {
-                        state.update(cx, |state, _| state.shown = Some(shown));
-                        // The tooltip is decided next frame.
-                        window.refresh();
-                    }
+                move |_, _, _| {
+                    DRAWN_CAPTION.with(|shown| *shown.borrow_mut() = Some(layout.text()));
                 },
                 |_, _, _, _| {},
             )
-            .absolute()
-            .w(px(0.))
-            .h(px(0.))
+            .w(gpui_kit::px(0.))
+            .h(gpui_kit::px(0.))
         };
         let line = div()
             .id(ElementId::Name(
                 format!("footer-error-caption-text:{text}").into(),
             ))
-            .relative()
             .min_w_0()
             .line_clamp(FOOTER_ERROR_LINES)
             .text_ellipsis()
             .when(cfg!(test), |this| {
                 this.debug_selector(|| "footer-error-caption-text".into())
             })
-            .when(cut, |this| {
-                this.tooltip(crate::ui::undo_bar::full_text_tip(self.text.clone()))
-            })
-            .child(styled)
-            .child(watcher);
+            .tooltip(crate::ui::undo_bar::full_text_tip(self.text.clone()))
+            .child(styled);
+        #[cfg(test)]
+        let line = line.child(recorder);
         div()
             .flex()
             .items_center()
@@ -669,9 +648,6 @@ impl RenderOnce for FooterErrorCaption {
             })
     }
 }
-
-/// What GPUI appends to text it cuts short (`text_ellipsis`).
-const ELLIPSIS: &str = "…";
 
 /// A caption: 11/14 `text-muted`, wrapping.
 pub fn caption(text: impl Into<SharedString>) -> Div {
@@ -809,7 +785,7 @@ mod tests {
 #[cfg(test)]
 mod footer_tests {
     use super::*;
-    use gpui_kit::{Modifiers, TestAppContext, VisualTestContext};
+    use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, px};
 
     const LONG: &str = "Couldn't read the export settings file · nothing was changed, and the \
                         last saved settings are still in use for this export and the next";
@@ -829,8 +805,7 @@ mod footer_tests {
         }
     }
 
-    /// Draws three frames: the first lays the text out, the second knows
-    /// whether it was cut and attaches the tooltip.
+    /// Draws the caption, then reads what it laid out.
     fn open<'a>(text: &'static str, cx: &'a mut TestAppContext) -> &'a mut VisualTestContext {
         cx.update(|cx| {
             gpui_kit::init(cx);
@@ -858,11 +833,24 @@ mod footer_tests {
         crate::ui::undo_bar::SHOWN_TIP.with(|tip| tip.borrow().clone())
     }
 
-    /// Pablo, point 3: a footer caption longer than two lines ends in "…"
-    /// and shows the whole text on hover, in the undo bar's tooltip.
+    fn drawn_caption(cx: &mut VisualTestContext) -> String {
+        cx.run_until_parked();
+        super::DRAWN_CAPTION
+            .with(|shown| shown.borrow().clone())
+            .expect("the caption text is laid out")
+    }
+
+    /// Pablo, point 3: a footer caption longer than two lines is drawn cut,
+    /// ending in "…", on at most two lines, and shows the whole text on
+    /// hover, in the undo bar's tooltip.
     #[gpui_kit::test]
     fn a_long_footer_caption_ends_in_an_ellipsis_and_shows_the_full_text(cx: &mut TestAppContext) {
         let cx = open(LONG, cx);
+        let drawn = drawn_caption(cx);
+        assert!(drawn.trim_end().ends_with('…'), "ends in …: {drawn:?}");
+        assert!(drawn != LONG, "cut short: {drawn:?}");
+        let lines = drawn.lines().count();
+        assert!(lines <= 2, "at most two lines: {lines}: {drawn:?}");
         let height = cx
             .debug_bounds("footer-error-caption-text")
             .expect("the caption text is drawn")
@@ -872,10 +860,14 @@ mod footer_tests {
         assert_eq!(hover_tip(cx).as_deref(), Some(LONG));
     }
 
-    /// Short text fits in two lines: no "…", and no tooltip.
+    /// Short text fits in two lines: it is drawn whole, with no "…", and
+    /// the tooltip has the full text too.
     #[gpui_kit::test]
-    fn a_short_footer_caption_has_no_ellipsis_and_no_tooltip(cx: &mut TestAppContext) {
+    fn a_short_footer_caption_is_drawn_whole_and_shows_the_full_text(cx: &mut TestAppContext) {
         let cx = open(SHORT, cx);
-        assert_eq!(hover_tip(cx), None);
+        let drawn = drawn_caption(cx);
+        assert_eq!(drawn, SHORT);
+        assert!(!drawn.trim_end().ends_with('…'), "no …: {drawn:?}");
+        assert_eq!(hover_tip(cx).as_deref(), Some(SHORT));
     }
 }
