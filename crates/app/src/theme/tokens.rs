@@ -1148,17 +1148,6 @@ pub mod v0_2 {
         /// `inset 0 0 0 2px accent-text`: the keyboard focus ring inside
         /// borderless controls and nav items.
         pub const FOCUS_INSET: Shadow = ring(2., color::ACCENT_TEXT);
-        /// `0 16px 48px #0000008C`: a popover's drop shadow (menus, the
-        /// category combobox, the exclude-reason popover), drawn with
-        /// [`HIGHLIGHT`] and [`HAIRLINE_STRONG`] (`DESIGN.md` → "Elevation",
-        /// Popover). Code-only: Paper has no shadow tokens.
-        pub const POPOVER_DROP: Shadow = Shadow {
-            offset_y: px(16.),
-            blur: px(48.),
-            spread: px(0.),
-            color: super::super::translucent(0x0000008C),
-            inset: false,
-        };
         /// `0 24px 64px #0000008C`: a dialog's elevation.
         pub const DIALOG: Shadow = Shadow {
             offset_y: px(24.),

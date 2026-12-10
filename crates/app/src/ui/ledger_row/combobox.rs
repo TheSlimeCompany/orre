@@ -357,7 +357,7 @@ impl RenderOnce for CategoryCombobox {
             .shadow(vec![
                 shadow::HIGHLIGHT.box_shadow(),
                 shadow::HAIRLINE_STRONG.box_shadow(),
-                shadow::POPOVER_DROP.box_shadow(),
+                shadow::POPOVER.box_shadow(),
             ])
             .when_some(self.top_line, |this, line| {
                 this.child(
