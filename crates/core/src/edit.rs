@@ -46,6 +46,7 @@ mod link_tests;
 mod tests;
 
 use std::collections::BTreeSet;
+use std::fmt;
 
 use rusqlite::{Connection, TransactionBehavior};
 
@@ -303,8 +304,20 @@ fn merchant_value(text: &str) -> Value {
 }
 
 /// What the inspector's details form saves at once ([`save_details`]).
-/// `None` leaves a field as it is.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// `None` leaves a field as it is, so the UI sends `None` for every field
+/// the user didn't touch:
+///
+/// - `Some(name)` pins the name as the user's
+///   (`merchant_display_source = user`), even when it is the derived name,
+///   and no recompute changes it after.
+/// - `tags` is the whole set the row ends up with, not a change to it: a
+///   stale snapshot overwrites tags linked since it was taken.
+/// - A tag in the set that no longer exists fails the whole save with
+///   [`tag::Error::NotFound`] and nothing is written; the UI keeps what the
+///   user typed.
+///
+/// Its `Debug` shows the name and note as lengths only, never their text.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct DetailsEdit {
     /// The display merchant as typed, as [`set_merchant`] takes it: blank
     /// goes back to the derived name.
@@ -317,25 +330,39 @@ pub struct DetailsEdit {
     pub tags: Option<BTreeSet<TagId>>,
 }
 
-/// What [`save_details`] did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Saved {
-    /// The undoable change batch, `None` when nothing changed.
-    pub batch: Option<ChangeBatchId>,
+impl fmt::Debug for DetailsEdit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // User text: lengths only, as `UserNote` and `DisplayName`.
+        struct Len(usize);
+        impl fmt::Debug for Len {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(f, "len {}", self.0)
+            }
+        }
+        f.debug_struct("DetailsEdit")
+            .field("name", &self.name.as_ref().map(|name| Len(name.len())))
+            .field("note", &self.note.as_ref().map(|note| Len(note.len())))
+            .field("tags", &self.tags)
+            .finish()
+    }
 }
 
 /// Saves `edit` to `transaction`: its name, then its note, then its tags,
 /// in one DB transaction and one undoable change batch, so
-/// [`change::undo`] reverts them together. A refused field (a note over
-/// the limit, a tag that doesn't exist) saves nothing.
+/// [`change::undo`] reverts them together. `None` when nothing changed.
+/// A refused field (a note over the limit, a tag that doesn't exist)
+/// saves nothing, and so does an edit of a row that isn't there, even an
+/// empty one.
 pub fn save_details(
     db: &mut Database,
     transaction: TransactionId,
     edit: &DetailsEdit,
-) -> Result<Saved, Error> {
+) -> Result<Option<ChangeBatchId>, Error> {
     let name = edit.name.as_deref().map(merchant_value);
     let note = edit.note.as_deref().map(note_value).transpose()?;
-    let batch = record(db, |conn, recorder| {
+    record(db, |conn, recorder| {
+        // A missing row is refused even when no field would change.
+        change::read(conn, transaction, Field::Tags)?;
         if let Some(name) = name {
             recorder.set(conn, transaction, name)?;
         }
@@ -346,31 +373,29 @@ pub fn save_details(
             set_tags(conn, recorder, transaction, target)?;
         }
         Ok(())
-    })?;
-    Ok(Saved { batch })
+    })
 }
 
-/// Gives `transaction` exactly the tags in `target`, which must exist:
-/// tags it keeps stay where they are and new ones go after them, as
-/// [`add_tag`] links one. Records nothing when it has these tags already.
+/// Gives `transaction` exactly the tags in `target`. Each tag it doesn't
+/// have yet must exist ([`tag::Error::NotFound`]). Records nothing when it
+/// has these tags already.
 fn set_tags(
     conn: &Connection,
     recorder: &mut Recorder,
     transaction: TransactionId,
     target: &BTreeSet<TagId>,
 ) -> Result<(), Error> {
-    let mut tags = tags(conn, transaction)?;
-    if tags.iter().copied().collect::<BTreeSet<_>>() == *target {
-        return Ok(());
-    }
-    tags.retain(|have| target.contains(have));
+    let have = tags(conn, transaction)?;
     for &tag in target {
-        if !tags.contains(&tag) {
+        if !have.contains(&tag) {
             tag_exists(conn, tag)?;
-            tags.push(tag);
         }
     }
-    recorder.set(conn, transaction, Value::Tags(tags))?;
+    recorder.set(
+        conn,
+        transaction,
+        Value::Tags(target.iter().copied().collect()),
+    )?;
     Ok(())
 }
 

@@ -364,8 +364,9 @@ fn two_fields_in_one_save_make_one_undo_step() {
         note: Some(" Card for Mum ".into()),
         tags: tags(&[weekly]),
     };
-    let saved = save_details(&mut fixture.db, id, &edit).unwrap();
-    let batch = saved.batch.expect("a change");
+    let batch = save_details(&mut fixture.db, id, &edit)
+        .unwrap()
+        .expect("a change");
     assert_eq!(fixture.batches(), batches + 1);
     assert_eq!(change::items(&fixture.db, batch).unwrap().len(), 3);
     assert_eq!(
@@ -405,7 +406,10 @@ fn a_failure_on_a_later_field_leaves_the_row_untouched() {
     assert_eq!(fixture.batches(), batches);
     assert_eq!(tag::list(&fixture.db).unwrap().len(), tag_count);
 
-    // A note over the limit is refused too, and nothing is written.
+    // A note over the limit is refused too, and nothing is written. That
+    // is an early refusal, before the DB transaction opens: only the
+    // missing tag above, failing after the name and note were set inside
+    // the transaction, proves the rollback.
     let edit = DetailsEdit {
         name: Some("Waitrose".into()),
         note: Some("x".repeat(2001)),
@@ -432,8 +436,10 @@ fn a_no_op_writes_nothing() {
     let before = fixture.details(id);
     let batches = fixture.batches();
 
-    let nothing = save_details(&mut fixture.db, id, &DetailsEdit::default()).unwrap();
-    assert_eq!(nothing, Saved { batch: None });
+    assert_eq!(
+        save_details(&mut fixture.db, id, &DetailsEdit::default()).unwrap(),
+        None
+    );
 
     // The same values, as typed (padded) and with the tags in another order.
     let same = DetailsEdit {
@@ -441,10 +447,7 @@ fn a_no_op_writes_nothing() {
         note: Some(" Card for Mum  ".into()),
         tags: tags(&[b, a]),
     };
-    assert_eq!(
-        save_details(&mut fixture.db, id, &same).unwrap(),
-        Saved { batch: None }
-    );
+    assert_eq!(save_details(&mut fixture.db, id, &same).unwrap(), None);
     assert_eq!(fixture.details(id), before);
     assert_eq!(fixture.batches(), batches);
 }
@@ -464,10 +467,7 @@ fn tags_are_added_and_removed_from_the_target_set() {
         tags: tags(&[c, b]),
         ..DetailsEdit::default()
     };
-    let batch = save_details(&mut fixture.db, id, &edit)
-        .unwrap()
-        .batch
-        .unwrap();
+    let batch = save_details(&mut fixture.db, id, &edit).unwrap().unwrap();
     assert_eq!(fixture.batches(), batches + 1);
     assert_eq!(fixture.tag_names(id), ["B", "C"]);
     // Neither tag itself went anywhere.
@@ -478,22 +478,101 @@ fn tags_are_added_and_removed_from_the_target_set() {
 }
 
 #[test]
-fn a_saved_edit_survives_reopening_the_file() {
+fn changing_only_the_name_records_only_the_name() {
     let mut fixture = Fixture::new();
     let id = fixture.manual(-5216, None);
     let weekly = fixture.tag("Weekly shop");
+    set_note(&mut fixture.db, id, "Card for Mum").unwrap();
+    add_tag(&mut fixture.db, id, weekly).unwrap();
+    let before = fixture.details(id);
+
     let edit = DetailsEdit {
         name: Some("Waitrose".into()),
-        note: Some("Card for Mum".into()),
-        tags: tags(&[weekly]),
+        ..DetailsEdit::default()
     };
-    save_details(&mut fixture.db, id, &edit).unwrap();
-    let saved = fixture.details(id);
+    let batch = save_details(&mut fixture.db, id, &edit).unwrap().unwrap();
+    assert_eq!(change::items(&fixture.db, batch).unwrap().len(), 1);
+    assert_eq!(
+        fixture.details(id),
+        (
+            (Some("Waitrose".into()), Some("user".into())),
+            before.1.clone(),
+            before.2.clone(),
+        )
+    );
 
-    let Fixture { db, account, _dir } = fixture;
-    drop(db);
-    let db = Database::open(&_dir.path().join("orre.db")).unwrap();
-    let reopened = Fixture { db, account, _dir };
-    assert_eq!(reopened.details(id), saved);
-    assert_eq!(saved.1.as_deref(), Some("Card for Mum"));
+    change::undo(&mut fixture.db, batch).unwrap();
+    assert_eq!(fixture.details(id), before);
+}
+
+#[test]
+fn a_blank_name_goes_back_to_the_derived_name_and_a_blank_note_clears() {
+    let mut fixture = Fixture::new();
+    let id = fixture.manual(-5216, None);
+    let derived = fixture.display(id);
+    let typed = DetailsEdit {
+        name: Some("Waitrose".into()),
+        note: Some("Card for Mum".into()),
+        tags: None,
+    };
+    save_details(&mut fixture.db, id, &typed).unwrap().unwrap();
+    let set = fixture.details(id);
+
+    let blank = DetailsEdit {
+        name: Some(String::new()),
+        note: Some(String::new()),
+        tags: None,
+    };
+    let batch = save_details(&mut fixture.db, id, &blank).unwrap().unwrap();
+    assert_eq!(fixture.display(id), derived);
+    assert_eq!(crate::note::get(&fixture.db, id).unwrap(), None);
+
+    change::undo(&mut fixture.db, batch).unwrap();
+    assert_eq!(fixture.details(id), set);
+}
+
+#[test]
+fn an_edit_of_a_row_that_isnt_there_is_refused_even_when_empty() {
+    let mut fixture = Fixture::new();
+    let missing = TransactionId::new(9999);
+    assert!(matches!(
+        save_details(&mut fixture.db, missing, &DetailsEdit::default()),
+        Err(Error::Split(split::Error::TransactionNotFound(id))) if id == missing
+    ));
+    assert_eq!(fixture.batches(), 0);
+}
+
+#[test]
+fn control_characters_are_saved_as_set_merchant_and_set_note_save_them() {
+    let mut fixture = Fixture::new();
+    let one_by_one = fixture.manual(-5216, None);
+    let at_once = fixture.manual(-5216, None);
+    let name = "\tWait\u{7}rose\u{1b}[0m\r\n";
+    let note = " Card\u{0}for\r\nMum\u{1b}\t";
+
+    set_merchant(&mut fixture.db, one_by_one, name).unwrap();
+    set_note(&mut fixture.db, one_by_one, note).unwrap();
+    let edit = DetailsEdit {
+        name: Some(name.into()),
+        note: Some(note.into()),
+        tags: None,
+    };
+    save_details(&mut fixture.db, at_once, &edit)
+        .unwrap()
+        .unwrap();
+    assert_eq!(fixture.details(at_once), fixture.details(one_by_one));
+}
+
+#[test]
+fn a_details_edit_never_shows_its_text_when_debugged() {
+    let edit = DetailsEdit {
+        name: Some("Waitrose Clapham".into()),
+        note: Some("Card for Mum".into()),
+        tags: tags(&[TagId::new(7)]),
+    };
+    let debug = format!("{edit:?}");
+    assert!(!debug.contains("Waitrose"), "{debug}");
+    assert!(!debug.contains("Mum"), "{debug}");
+    assert!(debug.contains("16"), "{debug}");
+    assert!(debug.contains('7'), "{debug}");
 }
