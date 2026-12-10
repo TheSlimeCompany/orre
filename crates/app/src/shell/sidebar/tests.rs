@@ -1334,6 +1334,40 @@ fn settings_closed_after_the_status_row_went_away_returns_focus_to_the_sidebar_s
     assert!(!on_the_root(&shell, cx));
 }
 
+/// ⌘, from the AI-off row makes that row's handle the opener (not the
+/// row itself); once AI is on the row is gone, so focus goes to Settings.
+#[gpui_kit::test]
+fn cmd_comma_from_the_status_row_that_went_away_returns_focus_to_the_sidebar_settings_row(
+    cx: &mut TestAppContext,
+) {
+    let (_dir, path) = switched_off();
+    let (shell, mut cx) = open_database(cx, path.clone());
+    let cx = &mut cx;
+    focus(Item::AiAccessOff, &shell, cx);
+    press("secondary-,", cx);
+    assert!(settings_open(&shell, cx));
+    assert!(
+        !focus_on_the_kill_switch(&shell, cx),
+        "opened by ⌘, not by the row"
+    );
+    cx.update(|window, cx| {
+        let settings = shell.read(cx).settings().clone();
+        settings.update(cx, |view, cx| view.focus_kill_switch(window, cx));
+    });
+    redraw(cx);
+    key_down("space", false, cx);
+    key_up("space", cx);
+    redraw(cx);
+    assert_eq!(ai_access(&shell, &path, cx), (true, true), "turned on");
+    assert!(!shows(AI_OFF_ID, cx), "the row is gone");
+    press("escape", cx);
+    assert!(!settings_open(&shell, cx));
+    assert_eq!(focused(&shell, cx), Some(Item::Settings));
+    assert!(!on_the_root(&shell, cx));
+    let ai_off = cx.update(|_, cx| shell.read(cx).sidebar.handle(Item::AiAccessOff).clone());
+    assert_ne!(cx.update(|window, cx| window.focused(cx)), Some(ai_off));
+}
+
 #[gpui_kit::test]
 fn escape_on_an_opened_backup_closes_only_the_backup_and_keeps_the_opener(cx: &mut TestAppContext) {
     let (_dir, path) = switched_off();
