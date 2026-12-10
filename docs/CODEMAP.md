@@ -252,6 +252,16 @@ per call through its own store and changes data only through core.
   (SLI-175). Opt-in 0.2 looks, not yet wired into any screen: `ButtonVariant::V0_2*` and `IconButtonSize::V0_2`, `field::text_input_v0_2`
   with `FieldWell`, and `EmptyState::v0_2`. JetBrains Mono is bundled for 0.2 code and
   the wordmark; the theme's mono stays Geist Mono.
+- Shared 0.2 components A (SLI-200), opt-in beside 0.1 unless noted: `ui::checkbox`
+  (0.2 only; skins `gpui-base`'s checkbox; the box on the left, the whole row clickable;
+  Space and Enter each toggle once through `toggle::GuardedKeys`, the SLI-157 held-key
+  guard), `field::error_caption_v0_2` (12/16 `broken` with a 12px alert 6px before it)
+  and `field::footer_error_caption_v0_2` (the same in a dialog's footer caption lane, at
+  most two lines, ending in "…" when cut, with the whole text on hover in
+  `undo_bar::full_text_tip`, the SLI-166 tooltip), `Segmented::v0_2().in_dialog()` (the
+  30px dialog size only; 28px inspector and the import-steps panel stay 0.1), and
+  `v0_2::shadow::{DIALOG, POPOVER}`. Export uses the checkbox, the dialog segmented
+  control and the footer caption; the other 0.1 users move in SLI-178.
 - `ui::list` (U.6): the keyboard behaviour every list shares. A view declares its
   list's keys as a `list::Keys` constant (↑↓, optionally Home/End and ⇧↑⇧↓) and binds
   them in its `init`; `on_list_move` hands it one `list::Move` per key; `list::step`

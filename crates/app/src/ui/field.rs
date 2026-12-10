@@ -16,7 +16,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, BoxShadow, ClickEvent, ElementId, Entity, Focusable as _,
     InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Rgba, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div,
+    StatefulInteractiveElement as _, Styled, StyledText, Window, div,
 };
 use gpui_kit::{Div, Pixels};
 
@@ -25,6 +25,7 @@ use crate::theme::tokens::{color, font, leading, radius, size, spacing, text, ty
 use crate::ui::icon::Glyph;
 use crate::ui::marker::Marker;
 use crate::ui::text::TextRoleExt as _;
+use gpui_kit::base::TestSupportExt as _;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -518,6 +519,136 @@ pub fn error_caption(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
+/// The 0.2 error caption's alert to its text, 6px.
+const ERROR_GAP_V0_2: Pixels = v0_2::spacing::S1_5;
+
+/// The most lines the 0.2 error caption takes in a dialog's footer lane.
+const FOOTER_ERROR_LINES: usize = 2;
+
+/// 0.2's error caption (SLI-200, Pablo's ruling; the SLI-171 field error
+/// made shared): the 12px alert, 6px, then `text`, both in `broken`, text
+/// 12/16 (`text-meta`), wrapping. `text` says what failed and what didn't
+/// change. Under a field it goes directly below the well, 6px down: that's
+/// the caller's gap (the column's `spacing-1_5`). A dialog-level failure
+/// takes [`footer_error_caption_v0_2`] instead. The 0.1 [`error_caption`]
+/// is unchanged.
+pub fn error_caption_v0_2(text: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .min_w_0()
+        .error_caption_v0_2_style()
+        .child(Glyph::Alert.render())
+        .child(div().min_w_0().child(text.into()))
+}
+
+trait ErrorCaptionStyle: Styled + Sized {
+    /// What both 0.2 error captions share: 12/16 `broken` with a 6px gap
+    /// after the 12px alert, which takes the text colour as its own.
+    fn error_caption_v0_2_style(self) -> Self {
+        self.flex()
+            .items_center()
+            .min_w_0()
+            .gap(ERROR_GAP_V0_2)
+            .text_role(v0_2::typography::META)
+            .text_color(v0_2::color::BROKEN)
+    }
+}
+
+impl<T: Styled> ErrorCaptionStyle for T {}
+
+/// [`error_caption_v0_2`] for a dialog-level failure, in the dialog's footer
+/// caption lane (`Dialog::footer_lead`) in place of its normal caption while
+/// the failure stands, never in the body: wrapping to at most two lines.
+pub fn footer_error_caption_v0_2(text: impl Into<SharedString>) -> FooterErrorCaption {
+    FooterErrorCaption {
+        text: text.into(),
+        id: None,
+    }
+}
+
+/// The 0.2 error caption in a dialog's footer lane: at most two lines,
+/// ending in "…" when cut, and the whole text on hover.
+#[derive(IntoElement)]
+pub struct FooterErrorCaption {
+    text: SharedString,
+    id: Option<ElementId>,
+}
+
+impl FooterErrorCaption {
+    /// Gives the caption an element id, so tests can find it.
+    pub fn id(mut self, id: impl Into<ElementId>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    #[cfg(test)]
+    fn style(&self) -> gpui_kit::StyleRefinement {
+        gpui_kit::StyleRefinement::default().error_caption_v0_2_style()
+    }
+
+    #[cfg(test)]
+    fn lines(&self) -> usize {
+        FOOTER_ERROR_LINES
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The caption text as laid out, soft wraps as newlines, for tests:
+    /// they can't read rendered text back. Written by a canvas that only
+    /// records, so it never asks for another frame.
+    pub(crate) static DRAWN_CAPTION: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+impl RenderOnce for FooterErrorCaption {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let text: String = self.text.to_string();
+        let styled = StyledText::new(self.text.clone());
+        #[cfg(test)]
+        let recorder = {
+            let layout = styled.layout().clone();
+            gpui_kit::canvas(
+                move |_, _, _| {
+                    DRAWN_CAPTION.with(|shown| *shown.borrow_mut() = Some(layout.text()));
+                },
+                |_, _, _, _| {},
+            )
+            .w(gpui_kit::px(0.))
+            .h(gpui_kit::px(0.))
+        };
+        let line = div()
+            .id(ElementId::Name(
+                format!("footer-error-caption-text:{text}").into(),
+            ))
+            .min_w_0()
+            .line_clamp(FOOTER_ERROR_LINES)
+            .text_ellipsis()
+            .when(cfg!(test), |this| {
+                this.debug_selector(|| "footer-error-caption-text".into())
+            })
+            .tooltip(crate::ui::undo_bar::full_text_tip(self.text.clone()))
+            .child(styled);
+        #[cfg(test)]
+        let line = line.child(recorder);
+        div()
+            .flex()
+            .items_center()
+            .min_w_0()
+            .gap(ERROR_GAP_V0_2)
+            // The alert takes the text colour as its own.
+            .text_role(v0_2::typography::META)
+            .text_color(v0_2::color::BROKEN)
+            .child(Glyph::Alert.render())
+            .child(line)
+            .map(|this| match self.id {
+                Some(id) => this.id(id).test_support().into_any_element(),
+                None => this.into_any_element(),
+            })
+    }
+}
+
 /// A caption: 11/14 `text-muted`, wrapping.
 pub fn caption(text: impl Into<SharedString>) -> Div {
     div()
@@ -585,6 +716,53 @@ mod tests {
         }
     }
 
+    /// SLI-200: the 0.2 error caption is `broken` 12/16 with a 6px gap
+    /// after its 12px alert; in a footer lane it stops at two lines.
+    #[test]
+    fn the_0_2_error_caption_follows_pablos_spec() {
+        let mut field = error_caption_v0_2("Couldn't save · nothing was changed");
+        let style = field.style();
+        assert_eq!(style.text.color, Some(v0_2::color::BROKEN.into()));
+        assert_eq!(style.text.font_size, Some(gpui_kit::px(12.).into()));
+        assert_eq!(style.text.line_height, Some(gpui_kit::px(16.).into()));
+        assert_eq!(style.text.font_weight, Some(v0_2::weight::REGULAR));
+        assert_eq!(style.gap.width, Some(gpui_kit::px(6.).into()));
+        assert_eq!(style.text.line_clamp, None);
+        assert_eq!(Glyph::Alert.size(), gpui_kit::px(12.));
+
+        let footer = footer_error_caption_v0_2("Couldn't save · nothing was changed");
+        let style = footer.style();
+        assert_eq!(style.text.color, Some(v0_2::color::BROKEN.into()));
+        assert_eq!(footer.lines(), 2);
+    }
+
+    /// SLI-200 is opt-in: the 0.1 caption keeps 0.1's `caption` role in
+    /// `danger`, with no alert.
+    #[test]
+    fn the_0_1_error_caption_is_unchanged() {
+        let mut caption = error_caption("A date doesn't read.");
+        let style = caption.style();
+        assert_eq!(style.text.color, Some(color::DANGER.into()));
+        assert_eq!(style.text.font_size, Some(typography::CAPTION.size.into()));
+        assert_eq!(
+            style.text.line_height,
+            Some(typography::CAPTION.line_height.into())
+        );
+        assert_eq!(style.text.font_weight, Some(typography::CAPTION.weight));
+        assert_eq!(style.gap.width, None);
+        // 0.1's caption values, so a change to one fails here.
+        let [_, r, g, b] = 0xE5598E_u32.to_be_bytes();
+        let danger = Rgba {
+            r: f32::from(r) / 255.,
+            g: f32::from(g) / 255.,
+            b: f32::from(b) / 255.,
+            a: 1.,
+        };
+        assert_eq!(color::DANGER, danger);
+        assert_eq!(typography::CAPTION.size, gpui_kit::px(11.));
+        assert_eq!(typography::CAPTION.line_height, gpui_kit::px(14.));
+    }
+
     #[test]
     fn the_0_2_well_reads() {
         // The value on the `ground` well.
@@ -601,5 +779,95 @@ mod tests {
         }
         let glow = over(v0_2::color::ACCENT_SOFT, v0_2::color::GROUND);
         assert!(contrast(glow, v0_2::color::GROUND) > 1.);
+    }
+}
+
+#[cfg(test)]
+mod footer_tests {
+    use super::*;
+    use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, px};
+
+    const LONG: &str = "Couldn't read the export settings file · nothing was changed, and the \
+                        last saved settings are still in use for this export and the next";
+    const SHORT: &str = "Couldn't save · nothing was changed";
+
+    struct Probe {
+        text: &'static str,
+    }
+
+    impl gpui_kit::Render for Probe {
+        fn render(&mut self, _: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
+            div().w(px(220.)).child(
+                footer_error_caption_v0_2(self.text)
+                    .id("footer-error-caption-probe")
+                    .into_any_element(),
+            )
+        }
+    }
+
+    /// Draws the caption, then reads what it laid out.
+    fn open<'a>(text: &'static str, cx: &'a mut TestAppContext) -> &'a mut VisualTestContext {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::component::install(cx);
+        });
+        let (_, cx) = cx.add_window_view(move |_, _| Probe { text });
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        cx
+    }
+
+    fn hover_tip(cx: &mut VisualTestContext) -> Option<SharedString> {
+        crate::ui::undo_bar::SHOWN_TIP.with(|tip| *tip.borrow_mut() = None);
+        let at = cx
+            .debug_bounds("footer-error-caption-text")
+            .expect("the caption text is drawn")
+            .center();
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        crate::ui::undo_bar::SHOWN_TIP.with(|tip| tip.borrow().clone())
+    }
+
+    fn drawn_caption(cx: &mut VisualTestContext) -> String {
+        cx.run_until_parked();
+        super::DRAWN_CAPTION
+            .with(|shown| shown.borrow().clone())
+            .expect("the caption text is laid out")
+    }
+
+    /// Pablo, point 3: a footer caption longer than two lines is drawn cut,
+    /// ending in "…", on at most two lines, and shows the whole text on
+    /// hover, in the undo bar's tooltip.
+    #[gpui_kit::test]
+    fn a_long_footer_caption_ends_in_an_ellipsis_and_shows_the_full_text(cx: &mut TestAppContext) {
+        let cx = open(LONG, cx);
+        let drawn = drawn_caption(cx);
+        assert!(drawn.trim_end().ends_with('…'), "ends in …: {drawn:?}");
+        assert!(drawn != LONG, "cut short: {drawn:?}");
+        let lines = drawn.lines().count();
+        assert!(lines <= 2, "at most two lines: {lines}: {drawn:?}");
+        let height = cx
+            .debug_bounds("footer-error-caption-text")
+            .expect("the caption text is drawn")
+            .size
+            .height;
+        assert!(height <= px(16. * 2. + 1.), "at most two lines: {height:?}");
+        assert_eq!(hover_tip(cx).as_deref(), Some(LONG));
+    }
+
+    /// Short text fits in two lines: it is drawn whole, with no "…", and
+    /// the tooltip has the full text too.
+    #[gpui_kit::test]
+    fn a_short_footer_caption_is_drawn_whole_and_shows_the_full_text(cx: &mut TestAppContext) {
+        let cx = open(SHORT, cx);
+        let drawn = drawn_caption(cx);
+        assert_eq!(drawn, SHORT);
+        assert!(!drawn.trim_end().ends_with('…'), "no …: {drawn:?}");
+        assert_eq!(hover_tip(cx).as_deref(), Some(SHORT));
     }
 }

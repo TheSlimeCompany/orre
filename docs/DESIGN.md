@@ -298,6 +298,10 @@ Flat by default. Paper has no shadow token type, so these are the only typed val
 | Sheet | `inset 0 1px 0 highlight, inset 0 0 0 1px hairline-strong, 0 -24px 64px #0000008C` | top corners `radius-window` | The review sheet, over `scrim` |
 | Dialog | `inset 0 1px 0 highlight, inset 0 0 0 1px hairline-strong, 0 24px 64px #0000008C` | `radius-window` | Settings, restore, Since 0.1, over `scrim` |
 
+The drop parts are `v0_2::shadow::POPOVER` (`0 16px 48px #0000008C`) and
+`v0_2::shadow::DIALOG` (`0 24px 64px #0000008C`), added in SLI-200; GPUI's blur is half
+the CSS blur, and `Shadow::box_shadow` halves it.
+
 Borders are drawn as inset 1px shadows, so they never change a box's size. Other typed
 widths: 1.5px for hollow swatches, rings and the empty select box; 2px for the row bar,
 focus ring, target tick and tab underline.
@@ -487,6 +491,11 @@ dialog), `radius-md`, 30 tall, 10px inline padding, `text-label`.
 - **Error:** `inset 0 0 0 1px broken`, and under the field a 12px broken icon and a sentence
   in broken meta that says what to do next ("£36.00 more than Orre has. Check the figure,
   or find the missing rows."). Never colour alone, never a toast.
+  The sentence is `field::error_caption_v0_2` (SLI-200). A dialog-level failure that
+  isn't about one field, such as the Export dialog's unreadable date, is said in the
+  dialog footer's caption lane instead, in place of the normal caption, as
+  `field::footer_error_caption_v0_2`: the same 12/16 `broken` with the 12px alert, at
+  most two lines, ending in "…" when cut, with the whole text on hover then.
 - **Label** above in muted meta, 6px gap; **help** below in faint meta.
 - **Money:** right-aligned, tabular, the symbol a faint prefix.
 - **Search** (`container-field` 280): a 14px search icon, the placeholder "Search words or
@@ -538,6 +547,14 @@ value in `ink-2`, a 12px muted chevron. **Set:** `surface` fill, raised shadow, 
   A switch acts at once and never needs a confirm. Its label sits beside it and its
   accessible name says what it switches ("pi can call Orre"). Use a switch for on/off that
   applies now; use a checkbox for a choice a dialog's primary will apply.
+- **Checkbox** (a choice a dialog's primary will apply, e.g. the Export dialog's two
+  options; `ui::checkbox`, SLI-200): a 16×16 `radius-sm` box 8px before its label, on the
+  left; the whole row (box and label) is clickable. Unchecked: transparent with an inset
+  1.5px `indicator` edge, hovered `surface-hover`. Checked: `accent` with a 12px
+  `on-accent` check at stroke 2, hovered `accent-hover`, pressed `accent-pressed`.
+  Keyboard focus draws the 2px `accent-text` ring 2px outside the box. The row is 30px:
+  the label in `ink` 13/16, then a hint after " · " in `muted`. Space and Enter each
+  toggle it once, with the toggle's held-key guard.
 
 ### Ledger row
 
