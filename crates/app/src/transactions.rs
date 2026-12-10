@@ -71,6 +71,7 @@ pub mod linking;
 pub mod links;
 mod manual_edit;
 pub mod new_transaction;
+mod opened;
 pub mod present;
 pub mod rule_prompt;
 pub mod selection;
@@ -196,6 +197,8 @@ gpui_kit::actions!(
         FocusSearch,
         /// ⌘Z: undo the last change the footer offers.
         UndoLast,
+        /// Space: open the focused row, or close the open one.
+        OpenRow,
     ]
 );
 
@@ -210,6 +213,7 @@ pub fn init(cx: &mut App) {
         // Letters are commands, never typing (SLI-153), and only outside a
         // text field: the search and a row's fields keep them.
         KeyBinding::new("x", ToggleRow, Some(CURSOR_KEYS_CONTEXT)),
+        KeyBinding::new("space", OpenRow, Some(CURSOR_KEYS_CONTEXT)),
         KeyBinding::new("j", FocusDown, Some(CURSOR_KEYS_CONTEXT)),
         KeyBinding::new("k", FocusUp, Some(CURSOR_KEYS_CONTEXT)),
         KeyBinding::new("shift-j", ExtendDown, Some(CURSOR_KEYS_CONTEXT)),
@@ -642,9 +646,11 @@ pub struct TransactionsView {
     /// An edit typed on a row the user then left, which didn't save: the
     /// failure bar says so until it's dismissed or the selection moves.
     edit_failure: Option<EditFailure>,
-    /// A category the Ledger's cell editor couldn't save: the footer says
-    /// so and offers to try again, while the editor keeps the typing.
-    cell_failure: Option<ledger::CellFailure>,
+    /// An edit the Ledger couldn't save: the footer says so and offers to
+    /// try again, while the editor keeps the typing.
+    unsaved: Option<ledger::Unsaved>,
+    /// The opened row and its drafts (SLI-153).
+    opened: Option<opened::Opened>,
     /// Whether a register has been read without error: the next one is
     /// compared with it ([`RegisterChange`]).
     has_register: bool,
@@ -738,7 +744,8 @@ impl TransactionsView {
             reveal: None,
             search_stale: false,
             edit_failure: None,
-            cell_failure: None,
+            unsaved: None,
+            opened: None,
             has_register: false,
             read_follows_own_write: false,
             removed: None,
@@ -1405,15 +1412,35 @@ impl TransactionsView {
             Menu::Row(_) | Menu::Inspector | Menu::Bulk | Menu::SplitLine(_) => {
                 present::category_groups(&self.register)
             }
-            Menu::Tags => present::tag_groups(&self.register, self.row_tags(), ""),
+            Menu::Tags => self.tag_menu(""),
             Menu::Person => links::person_groups(self, ""),
             Menu::ManualAccount => manual_edit::account_groups(&self.register),
         }
     }
 
     /// The tags of the inspector's transaction.
-    fn row_tags(&self) -> &[orre_core::id::TagId] {
-        self.single_row().map_or(&[], |row| row.tags.as_slice())
+    /// The tags the tag menu ticks: the opened row's draft, or the
+    /// selected row's.
+    fn row_tags(&self) -> Vec<orre_core::id::TagId> {
+        match &self.opened {
+            Some(opened) => opened.tags(),
+            None => self.single_row().map_or(Vec::new(), |row| row.tags.clone()),
+        }
+    }
+
+    /// The tag menu's groups for `query`; the opened row's offers no new
+    /// tag, since Save is its only write.
+    fn tag_menu(&self, query: &str) -> Vec<MenuGroup> {
+        let mut groups = present::tag_groups(&self.register, &self.row_tags(), query);
+        if self.opened.is_some() {
+            for group in &mut groups {
+                group.options.retain(|option| {
+                    option.key != present::NEW_TAG && option.key != present::NEW_PRIVATE_TAG
+                });
+            }
+            groups.retain(|group| !group.options.is_empty());
+        }
+        groups
     }
 
     /// The state of `menu`: its select field's, or the popup menus'.
@@ -1434,7 +1461,7 @@ impl TransactionsView {
         };
         if menu == Menu::Tags {
             let query = self.menu_filter.read(cx).value();
-            return present::tag_groups(&self.register, self.row_tags(), &query);
+            return self.tag_menu(&query);
         }
         if menu == Menu::Person {
             let query = self.menu_filter.read(cx).value();
@@ -1633,6 +1660,8 @@ impl TransactionsView {
         }
         self.menu = Some(menu);
         let placeholder = match menu {
+            // The opened row adds existing tags only: Save is its one write.
+            Menu::Tags if self.opened.is_some() => "Find a tag",
             Menu::Tags => "Find or create a tag",
             Menu::Person => "Find or add a person",
             _ => "Find a category",
@@ -1660,7 +1689,9 @@ impl TransactionsView {
             return;
         };
         // The cell editor's typing goes with it, and so does its failure.
-        self.cell_failure = None;
+        if matches!(self.unsaved, Some(ledger::Unsaved::Category { .. })) {
+            self.unsaved = None;
+        }
         if menu.is_field_select() {
             if let Some(state) = self.select_state(menu) {
                 state.set_open(false, None, window, cx);
@@ -1671,7 +1702,10 @@ impl TransactionsView {
                 Menu::Account => &self.chip_focus[0],
                 Menu::Category => &self.chip_focus[1],
                 Menu::Date => &self.chip_focus[2],
-                Menu::Tags => &self.editor.tag_focus,
+                Menu::Tags => self
+                    .opened
+                    .as_ref()
+                    .map_or(&self.editor.tag_focus, |opened| &opened.tag_focus),
                 _ => &self.focus,
             };
             back.focus(window, cx);
@@ -1748,6 +1782,12 @@ impl TransactionsView {
             Menu::ManualAccount => {
                 if let Ok(id) = key.parse::<i64>() {
                     self.set_manual_account(AccountId::new(id), cx);
+                }
+            }
+            Menu::Tags if self.opened.is_some() => {
+                if let (Some(tag), Some(opened)) = (present::tag_from_key(key), &mut self.opened) {
+                    opened.toggle(tag);
+                    cx.notify();
                 }
             }
             Menu::Tags => match key.as_ref() {
@@ -2015,6 +2055,13 @@ impl TransactionsView {
             self.close(window, cx);
         }
         self.selection.click(id, kind, &self.order);
+        // So does a click on another row for the opened one; a double-click
+        // opens the row.
+        self.drop_opened_unless_current(cx);
+        if kind == ClickKind::Replace && event.click_count() >= 2 {
+            self.open_row(id, window, cx);
+            return;
+        }
         self.undo = None;
         self.edit_failure = None;
         self.focus.clone().focus(window, cx);
@@ -2027,6 +2074,7 @@ impl TransactionsView {
             Move::Extend(step) => self.selection.extend_focus(step, &self.order),
             to => self.selection.move_focus(to, &self.order),
         }
+        self.drop_opened_unless_current(cx);
         self.undo = None;
         self.edit_failure = None;
         self.reveal_current();
@@ -2068,9 +2116,12 @@ impl TransactionsView {
         }
     }
 
-    /// Escape: clears the selection, or with nothing selected, the filters.
+    /// Escape: steps back one level: closes the opened row, else clears
+    /// the selection, or with nothing selected, the filters.
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selection.is_empty() {
+        if self.opened.is_some() {
+            self.close_opened(window, cx);
+        } else if self.selection.is_empty() {
             if self.has_filters() {
                 self.clear_filters(window, cx);
             }
@@ -2307,6 +2358,7 @@ impl TransactionsView {
             .on_action(cx.listener(|this, _: &CursorUp, _, cx| this.move_cursor(Move::UP, cx)))
             .on_action(cx.listener(|this, _: &CursorDown, _, cx| this.move_cursor(Move::DOWN, cx)))
             .on_action(cx.listener(|this, _: &ToggleRow, _, cx| this.toggle_row(cx)))
+            .on_action(cx.listener(|this, _: &OpenRow, window, cx| this.toggle_opened(window, cx)))
             .on_action(
                 cx.listener(|this, _: &FocusDown, _, cx| this.move_selection(Move::DOWN, cx)),
             )

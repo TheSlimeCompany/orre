@@ -43,11 +43,16 @@ pub(super) const CELL_FAILED: &str = "Couldn't save the category · nothing chan
 /// The failed-save footer's action: the same save again.
 pub(super) const TRY_AGAIN: &str = "Try again";
 
-/// A category the cell editor couldn't save, to try again.
+/// An edit the Ledger couldn't save, kept to try again.
 #[derive(Clone, Debug)]
-pub(super) struct CellFailure {
-    rows: Vec<TransactionId>,
-    category: i64,
+pub(super) enum Unsaved {
+    /// The cell editor's category, on these rows.
+    Category {
+        rows: Vec<TransactionId>,
+        category: i64,
+    },
+    /// The opened row's drafts, which it still holds.
+    Opened,
 }
 
 /// The selection bar's "Clear selection".
@@ -233,7 +238,7 @@ impl TransactionsView {
     pub(super) fn render_ledger_row(
         &self,
         index: usize,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let row = &self.register.rows()[index];
@@ -247,7 +252,9 @@ impl TransactionsView {
         };
         let selected = self.selection.is_picked() && self.selection.contains(id);
         let editor = (self.editing_row() == Some(id)).then(|| self.render_category_editor(id, cx));
-        LedgerRow::new(format!("txn-{id}"), cells)
+        let opened = self.opened.as_ref().is_some_and(|opened| opened.row == id);
+        let state = if opened { RowState::Opened } else { state };
+        let row_element = LedgerRow::new(format!("txn-{id}"), cells)
             .state(state)
             .select_box(selected)
             .account_column(self.account_column())
@@ -258,9 +265,20 @@ impl TransactionsView {
             .when(editable, |this| {
                 this.on_category_click(cx.listener(move |this, _, window, cx| {
                     this.selection.set([id]);
+                    this.drop_opened_unless_current(cx);
                     this.open(Menu::Row(id), window, cx);
                 }))
             })
+            .into_any_element();
+        if !opened {
+            return row_element;
+        }
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .child(row_element)
+            .child(self.render_opened(row, window, cx))
             .into_any_element()
     }
 
@@ -391,16 +409,20 @@ impl TransactionsView {
             self.close(window, cx);
             true
         } else {
-            self.cell_failure = Some(CellFailure { rows, category });
+            self.unsaved = Some(Unsaved::Category { rows, category });
             cx.notify();
             false
         }
     }
 
     /// The failed-save footer's Try again.
-    fn retry_category(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(CellFailure { rows, category }) = self.cell_failure.take() {
-            self.save_category(rows, category, window, cx);
+    fn retry_unsaved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.unsaved.take() {
+            Some(Unsaved::Category { rows, category }) => {
+                self.save_category(rows, category, window, cx);
+            }
+            Some(Unsaved::Opened) => self.save_opened(window, cx),
+            None => {}
         }
     }
 
@@ -505,9 +527,13 @@ impl TransactionsView {
     /// The footer's left lane: a failed edit, else what just changed with
     /// Undo, else the selection's count and total, else the newest rows.
     fn footer_left(&self) -> Option<FooterLeft> {
-        if self.cell_failure.is_some() {
+        if let Some(unsaved) = &self.unsaved {
+            let message = match unsaved {
+                Unsaved::Category { .. } => CELL_FAILED,
+                Unsaved::Opened => super::opened::OPENED_FAILED,
+            };
             return Some(FooterLeft::Failed {
-                message: CELL_FAILED.into(),
+                message: message.into(),
                 action: TRY_AGAIN.into(),
             });
         }
@@ -539,8 +565,8 @@ impl TransactionsView {
         let footer = LedgerFooter::new(FOOTER_ID)
             .on_undo(cx.listener(|this, _, _, cx| this.undo_change(cx)))
             .on_failed_action(cx.listener(|this, _, window, cx| {
-                if this.cell_failure.is_some() {
-                    this.retry_category(window, cx);
+                if this.unsaved.is_some() {
+                    this.retry_unsaved(window, cx);
                 } else {
                     this.show_failed_edit(cx);
                 }

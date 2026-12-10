@@ -341,6 +341,13 @@ per call through its own store and changes data only through core.
   one category the same way. A save goes through `categorise` (`own::recategorize`) with
   Undo offered for one row too; a refused one keeps the editor as typed and the footer
   says so, with Try again.
+- `transactions/opened.rs` (SLI-153): the opened row. Space (or a double-click) opens the
+  focused row's Name, Tags and Note under it as drafts in its own `InputState`s (no
+  blur-save); "+ Tag" toggles the draft through the tag menu, which offers no new tag. ↵ or
+  Save is the one write, `edit::save_details`: `Some` only for changed fields, the tags a
+  whole set built from `tag::tags_of` at Save time. esc, Cancel, Space again, J/K or a
+  click on another row write nothing; a refused save keeps the drafts and the footer says
+  so (`ledger::Unsaved`).
 - `transactions/write.rs`, the edit pipeline: `TransactionsView::write`/`query`, a
   policy plus one core call (e.g. `inbox::own::recategorize`, `change::undo`). Every
   change goes through it.

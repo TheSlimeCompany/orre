@@ -904,3 +904,291 @@ fn a_failed_category_save_keeps_the_typing_and_says_so_in_the_footer(cx: &mut Te
     });
     assert_eq!(after, before, "the row is as it was");
 }
+
+// The opened row: AC2, AC3, AC4, AC6 ----------------------------------------
+
+/// The stored row `id`, read afresh from the file.
+fn stored_row(
+    path: &std::path::Path,
+    id: TransactionId,
+) -> orre_core::reporting::register::RegisterRow {
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+    let db = TransactionStore::new(path.to_path_buf()).open().unwrap();
+    let register =
+        orre_core::reporting::register::Register::load(&db.reader().unwrap(), today).unwrap();
+    register.row(id).unwrap().clone()
+}
+
+/// A tag named `name`, made behind the view's back.
+fn make_tag(path: &std::path::Path, name: &str) -> orre_core::id::TagId {
+    let mut db = Database::open(path).unwrap();
+    orre_core::tag::create(&mut db, &orre_core::tag::TagName::new(name).unwrap(), false).unwrap()
+}
+
+impl Ledger {
+    /// The opened row's id, if a row is open.
+    fn opened(&mut self) -> Option<TransactionId> {
+        self.cx
+            .update(|_, cx| self.view.read(cx).opened.as_ref().map(|opened| opened.row))
+    }
+
+    /// Sets the opened row's `field` ("name" or "note") to `text`, as typing
+    /// would leave it.
+    fn type_into(&mut self, field: &str, text: &str) {
+        let field = field.to_owned();
+        let text = text.to_owned();
+        self.cx.update(|window, cx| {
+            let opened = self.view.read(cx).opened.as_ref().unwrap();
+            let state = if field == "name" {
+                opened.name.clone()
+            } else {
+                opened.note.clone()
+            };
+            state.update(cx, |state, cx| {
+                state.set_value(text.clone(), window, cx);
+                state.focus(window, cx);
+            });
+        });
+        redraw(&mut self.cx);
+    }
+
+    fn draft(&mut self, field: &str) -> String {
+        let field = field.to_owned();
+        self.cx.update(|_, cx| {
+            let opened = self.view.read(cx).opened.as_ref().unwrap();
+            let state = if field == "name" {
+                &opened.name
+            } else {
+                &opened.note
+            };
+            state.read(cx).value().to_string()
+        })
+    }
+
+    /// Adds `tag` to the opened row's draft through its "+ Tag" menu.
+    fn pick_tag(&mut self, tag: orre_core::id::TagId) {
+        self.click("opened-add-tag");
+        self.click(format!("option-{}", present::tag_key(tag)));
+    }
+
+    fn reload(&mut self) {
+        self.cx
+            .update(|_, cx| self.view.update(cx, |view, cx| view.reload(cx)));
+        redraw(&mut self.cx);
+    }
+}
+
+#[gpui_kit::test]
+fn space_opens_the_focused_row_full_width_and_esc_closes_it(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 3);
+    let first = ledger.order()[0];
+    ledger.press("space");
+    assert_eq!(ledger.opened(), Some(first));
+    assert!(shows(format!("txn-{first}-opened"), &mut ledger.cx));
+    assert!(!side_pane(&ledger.view, &mut ledger.cx), "full width");
+    let name = stored_row(&ledger.path, first).merchant;
+    assert_eq!(ledger.draft("name"), name, "Name starts as the row's name");
+    // The keys are in the Name field: esc steps back out of the row.
+    ledger.press("escape");
+    assert_eq!(ledger.opened(), None);
+    assert!(!shows(format!("txn-{first}-opened"), &mut ledger.cx));
+}
+
+#[gpui_kit::test]
+fn save_writes_only_the_changed_fields_as_one_change(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 3);
+    let seen = wrote(&ledger.view, &mut ledger.cx);
+    let first = ledger.order()[0];
+    let batches = ledger.batches();
+    ledger.press("space");
+    // Only the note: the name must stay derived (Some(name) would pin it).
+    ledger.type_into("note", "Birthday present");
+    ledger.press("enter");
+    let row = stored_row(&ledger.path, first);
+    assert_eq!(row.note.as_deref(), Some("Birthday present"));
+    assert!(!row.merchant_set, "the untouched name isn't pinned");
+    assert_eq!(ledger.batches(), batches + 1, "one change");
+    assert!(wrote_ledger(&seen));
+    assert_eq!(ledger.opened(), None, "the row closes once saved");
+    assert!(shows(format!("{FOOTER_ID}-undo"), &mut ledger.cx));
+    // Only the name, with the Save button.
+    ledger.reload();
+    ledger.press("space");
+    ledger.type_into("name", "Corner shop");
+    ledger.click(format!("txn-{first}-opened-save"));
+    let row = stored_row(&ledger.path, first);
+    assert_eq!(row.merchant, "Corner shop");
+    assert!(row.merchant_set);
+    assert_eq!(
+        row.note.as_deref(),
+        Some("Birthday present"),
+        "the note stays"
+    );
+    assert_eq!(ledger.batches(), batches + 2);
+    // ⌘Z undoes the last save.
+    ledger.press(&secondary("z"));
+    assert!(!stored_row(&ledger.path, first).merchant_set);
+}
+
+#[gpui_kit::test]
+fn save_builds_the_tags_from_the_row_as_it_is_then(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 2);
+    let first = ledger.order()[0];
+    let work = make_tag(&ledger.path, "Work");
+    let gift = make_tag(&ledger.path, "Gift");
+    ledger.reload();
+    ledger.press("space");
+    ledger.pick_tag(work);
+    assert_eq!(ledger.opened(), Some(first), "the menu leaves the row open");
+    assert!(stored_row(&ledger.path, first).tags.is_empty(), "a draft");
+    // Linked behind the view's back while the row is open.
+    {
+        let mut db = Database::open(&ledger.path).unwrap();
+        orre_core::tag::add_to_transaction(&mut db, first, gift).unwrap();
+    }
+    ledger.click(format!("txn-{first}-opened-save"));
+    let tags: BTreeSet<_> = stored_row(&ledger.path, first).tags.into_iter().collect();
+    assert_eq!(tags, BTreeSet::from([work, gift]), "no stale snapshot");
+}
+
+#[gpui_kit::test]
+fn a_deleted_tag_fails_the_save_and_keeps_the_drafts(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 2);
+    let first = ledger.order()[0];
+    let work = make_tag(&ledger.path, "Work");
+    ledger.reload();
+    let batches = ledger.batches();
+    ledger.press("space");
+    ledger.type_into("name", "Corner shop");
+    ledger.pick_tag(work);
+    {
+        let mut db = Database::open(&ledger.path).unwrap();
+        orre_core::tag::delete(&mut db, work).unwrap();
+    }
+    ledger.click(format!("txn-{first}-opened-save"));
+    assert_eq!(
+        footer_says(&mut ledger.cx).as_deref(),
+        Some("Couldn't save the row · nothing changed")
+    );
+    assert!(shows(format!("{FOOTER_ID}-failed-action"), &mut ledger.cx));
+    assert_eq!(ledger.opened(), Some(first), "the row stays open");
+    assert_eq!(ledger.draft("name"), "Corner shop", "the typing is kept");
+    let row = stored_row(&ledger.path, first);
+    assert_ne!(row.merchant, "Corner shop");
+    assert!(!row.merchant_set);
+    assert!(row.tags.is_empty());
+    assert_eq!(ledger.batches(), batches, "nothing written");
+}
+
+#[gpui_kit::test]
+fn every_way_of_leaving_the_opened_row_writes_nothing(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 3);
+    let seen = wrote(&ledger.view, &mut ledger.cx);
+    let order = ledger.order();
+    let batches = ledger.batches();
+    let name = stored_row(&ledger.path, order[0]).merchant;
+    let unchanged = |ledger: &mut Ledger, how: &str| {
+        assert_eq!(ledger.opened(), None, "{how}: the row closed");
+        let row = stored_row(&ledger.path, order[0]);
+        assert_eq!((&row.merchant, row.merchant_set), (&name, false), "{how}");
+        assert_eq!(row.note, None, "{how}");
+        assert_eq!(ledger.batches(), batches, "{how}: no change batch");
+        assert!(!wrote_ledger(&seen), "{how}: nothing written");
+    };
+    let open = |ledger: &mut Ledger| {
+        let first = ledger.order()[0];
+        update(&ledger.view, &mut ledger.cx, |view, cx| {
+            view.select([first], cx)
+        });
+        focus_rows(&ledger.view, &mut ledger.cx);
+        ledger.press("space");
+        ledger.type_into("name", "Corner shop");
+        ledger.type_into("note", "A note");
+    };
+
+    open(&mut ledger);
+    ledger.press("escape");
+    unchanged(&mut ledger, "esc");
+
+    open(&mut ledger);
+    ledger.click(format!("txn-{}-opened-cancel", order[0]));
+    unchanged(&mut ledger, "Cancel");
+
+    open(&mut ledger);
+    ledger.click(format!("txn-{}", order[2]));
+    unchanged(&mut ledger, "a click on another row");
+
+    // Out of the fields, J moves away and Space closes the row.
+    open(&mut ledger);
+    focus_rows(&ledger.view, &mut ledger.cx);
+    ledger.press("j");
+    unchanged(&mut ledger, "J");
+
+    open(&mut ledger);
+    focus_rows(&ledger.view, &mut ledger.cx);
+    ledger.press("space");
+    unchanged(&mut ledger, "Space again");
+}
+
+#[gpui_kit::test]
+fn the_opened_rows_save_persists_after_reopening_the_file(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 2);
+    let first = ledger.order()[0];
+    ledger.press("space");
+    ledger.type_into("name", "Corner shop");
+    ledger.press("enter");
+    let path = ledger.path.clone();
+    let again = ledger.cx.update(|window, cx| {
+        cx.new(|cx| {
+            TransactionsView::new(Source::Database(TransactionStore::new(path)), window, cx)
+        })
+    });
+    redraw(&mut ledger.cx);
+    let merchant = ledger.cx.update(|_, cx| {
+        again
+            .read(cx)
+            .describe(cx)
+            .row(first)
+            .map(|row| row.merchant.clone())
+    });
+    assert_eq!(merchant.as_deref(), Some("Corner shop"));
+}
+
+#[gpui_kit::test]
+fn x_and_space_in_the_opened_rows_fields_type(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 3);
+    let first = ledger.order()[0];
+    ledger.press("space");
+    ledger.type_into("note", "");
+    ledger.press("x space x");
+    assert_eq!(ledger.draft("note"), "x x");
+    assert_eq!(ledger.opened(), Some(first), "Space didn't close the row");
+    assert!(!picks(&ledger.view, &mut ledger.cx).1, "X picked nothing");
+}
+
+#[gpui_kit::test]
+fn tab_goes_name_tags_note_then_the_buttons(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 2);
+    ledger.press("space");
+    let focused = |ledger: &mut Ledger| {
+        ledger.cx.update(|window, cx| {
+            let opened = ledger.view.read(cx).opened.as_ref().unwrap();
+            if opened.name.focus_handle(cx).is_focused(window) {
+                "name"
+            } else if opened.tag_focus.is_focused(window) {
+                "tags"
+            } else if opened.note.focus_handle(cx).is_focused(window) {
+                "note"
+            } else {
+                "elsewhere"
+            }
+        })
+    };
+    assert_eq!(focused(&mut ledger), "name", "Space puts the keys in Name");
+    ledger.press("tab");
+    assert_eq!(focused(&mut ledger), "tags");
+    ledger.press("tab");
+    assert_eq!(focused(&mut ledger), "note");
+    ledger.press("shift-tab");
+    assert_eq!(focused(&mut ledger), "tags");
+}
