@@ -869,3 +869,163 @@ fn one_a_month_lists_only_each_earlier_months_newest_backup(cx: &mut TestAppCont
         body.total
     );
 }
+
+// Focus when a dialog over Settings closes (SLI-182) -----------------------------------
+
+/// Settings reopened from the sidebar's Settings row, so that row is what
+/// its closing gives focus back to.
+fn from_the_settings_row(shell: &Entity<ShellView>, cx: &mut VisualTestContext) {
+    click("settings-done", cx);
+    assert!(!settings_open(shell, cx));
+    click("nav-settings", cx);
+    assert!(settings_open(shell, cx));
+}
+
+/// Whether focus is on the sidebar's Settings row.
+fn on_the_settings_row(cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, _| window.find("nav-settings").focused()) == Some(true)
+}
+
+/// Settings is open with focus on its tab row: not its list, not the
+/// window root, not the sidebar.
+fn assert_on_the_tab_row(
+    shell: &Entity<ShellView>,
+    settings: &Entity<SettingsView>,
+    cx: &mut VisualTestContext,
+) {
+    assert!(settings_open(shell, cx), "Settings is back");
+    cx.update(|window, cx| {
+        let view = settings.read(cx);
+        assert!(view.tabs_are_focused(window), "focus on the tab row");
+        assert!(!view.list_is_focused(window), "not the section's list");
+    });
+    assert!(!on_the_settings_row(cx));
+}
+
+#[gpui_kit::test]
+fn closing_the_stacked_delete_confirm_keeps_settings_and_its_focus(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, settings, cx, _manual, _automatic) = two_backups(cx, &scratch);
+    click("delete-backup", cx);
+    assert!(top::<DeleteBackupDialog>(&shell, cx).is_some());
+    press("escape", cx);
+    assert!(top::<DeleteBackupDialog>(&shell, cx).is_none());
+    assert!(settings_open(&shell, cx));
+    assert!(cx.update(|window, cx| settings.read(cx).list_is_focused(window)));
+    assert!(!on_the_settings_row(cx));
+}
+
+#[gpui_kit::test]
+fn closing_the_stacked_add_a_client_returns_focus_to_add_a_client(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, settings, cx) = open(cx, &scratch);
+    from_the_settings_row(&shell, cx);
+    click("add-client", cx);
+    assert!(top::<super::super::enable::EnableDialog>(&shell, cx).is_some());
+    press("escape", cx);
+    assert!(top::<super::super::enable::EnableDialog>(&shell, cx).is_none());
+    assert!(settings_open(&shell, cx));
+    assert!(cx.update(|window, cx| settings.read(cx).add_client_focus.is_focused(window)));
+    assert!(!on_the_settings_row(cx));
+}
+
+#[gpui_kit::test]
+fn closing_the_stacked_setup_dialog_keeps_settings_and_its_focus(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, settings, cx) = open(cx, &scratch);
+    from_the_settings_row(&shell, cx);
+    click("client-menu-claude-code", cx);
+    click("option-show-setup", cx);
+    assert!(top::<super::super::setup::SetupDialog>(&shell, cx).is_some());
+    press("escape", cx);
+    assert!(top::<super::super::setup::SetupDialog>(&shell, cx).is_none());
+    assert!(settings_open(&shell, cx));
+    assert!(cx.update(|window, cx| settings.read(cx).list_is_focused(window)));
+    assert!(!on_the_settings_row(cx));
+}
+
+/// Export has no page, so the section stays the one Settings was on.
+#[gpui_kit::test]
+fn closing_export_returns_focus_to_the_tab_row(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, settings, cx) = open(cx, &scratch);
+    from_the_settings_row(&shell, cx);
+    click("settings-export", cx);
+    assert!(top::<super::super::export::ExportDialog>(&shell, cx).is_some());
+    assert!(!settings_open(&shell, cx), "it took Settings' place");
+    press("escape", cx);
+    assert_on_the_tab_row(&shell, &settings, cx);
+    assert_eq!(
+        cx.update(|_, cx| settings.read(cx).section()),
+        super::super::Section::Clients,
+        "the section Settings was on"
+    );
+}
+
+#[gpui_kit::test]
+fn closing_restore_returns_focus_to_the_tab_row(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, settings, cx) = open(cx, &scratch);
+    from_the_settings_row(&shell, cx);
+    click("settings-backups", cx);
+    click("back-up-now", cx);
+    open_selected(&settings, cx);
+    click("restore-backup", cx);
+    cx.run_until_parked();
+    redraw(cx);
+    assert!(top::<RestoreDialog>(&shell, cx).is_some());
+    press("escape", cx);
+    cx.run_until_parked();
+    assert_on_the_tab_row(&shell, &settings, cx);
+    assert_eq!(selected_tab(&describe(&shell, &settings, cx)), "Backups");
+}
+
+#[gpui_kit::test]
+fn closing_restore_from_file_returns_focus_to_the_tab_row(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, settings, cx) = open(cx, &scratch);
+    from_the_settings_row(&shell, cx);
+    click("settings-backups", cx);
+    click("back-up-now", cx);
+    let file = backup::list(&scratch.path).unwrap().remove(0).path;
+    // As the system's open dialog would answer "Restore from a file…".
+    cx.update(|_, cx| {
+        settings.update(cx, |_, cx| {
+            cx.emit(super::super::SettingsEvent::RestoreRequested(
+                super::super::RestoreTarget::chosen(file),
+            ))
+        })
+    });
+    redraw(cx);
+    assert!(top::<RestoreDialog>(&shell, cx).is_some());
+    click("restore-cancel", cx);
+    cx.run_until_parked();
+    assert_on_the_tab_row(&shell, &settings, cx);
+    assert_eq!(selected_tab(&describe(&shell, &settings, cx)), "Backups");
+}
+
+#[gpui_kit::test]
+fn closing_enable_returns_focus_to_the_tab_row(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, settings, cx) = open(cx, &scratch);
+    from_the_settings_row(&shell, cx);
+    click("enable-my-agent", cx);
+    assert!(top::<super::super::enable::EnableDialog>(&shell, cx).is_some());
+    assert!(!settings_open(&shell, cx), "it took Settings' place");
+    press("escape", cx);
+    assert_on_the_tab_row(&shell, &settings, cx);
+    assert_eq!(selected_tab(&describe(&shell, &settings, cx)), "MCP");
+}
+
+#[gpui_kit::test]
+fn closing_remove_returns_focus_to_the_tab_row(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let (shell, settings, cx) = open(cx, &scratch);
+    from_the_settings_row(&shell, cx);
+    click("client-menu-claude-code", cx);
+    click("option-remove-client", cx);
+    assert!(top::<super::super::remove::RemoveDialog>(&shell, cx).is_some());
+    click("remove-cancel", cx);
+    assert_on_the_tab_row(&shell, &settings, cx);
+    assert_eq!(selected_tab(&describe(&shell, &settings, cx)), "MCP");
+}

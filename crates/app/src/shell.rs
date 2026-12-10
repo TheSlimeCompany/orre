@@ -119,7 +119,7 @@ use crate::ui::title_bar::{self, TitleBar};
 
 use arrivals::{ArrivalLine, Phase};
 use live::{Live, Shown, Wrote};
-use sidebar::Sidebar;
+use sidebar::{Item, Sidebar};
 use status::{Ai, ChecksStatus, Status};
 use window_state::WindowStore;
 
@@ -428,6 +428,21 @@ struct OpenDialog {
 struct Dialogs {
     base: OpenDialog,
     stacked: Option<OpenDialog>,
+    /// What opened Settings, while Settings or a dialog standing in its
+    /// place is the base: focus goes back to it when Settings closes.
+    settings_opener: Option<SettingsOpener>,
+}
+
+/// The control that opened Settings, where focus goes when it closes.
+#[derive(Clone, Debug)]
+enum SettingsOpener {
+    /// The sidebar's Settings row.
+    SettingsRow,
+    /// The sidebar's "AI access is off" row.
+    StatusRow,
+    /// Anything else (⌘, the status bar, the dev driver): what had focus
+    /// when Settings opened.
+    Previous(Option<FocusHandle>),
 }
 
 impl Dialogs {
@@ -957,18 +972,46 @@ impl ShellView {
         }
     }
 
-    /// Takes every dialog off the window and puts focus back on the shell.
+    /// Takes every dialog off the window and puts focus back on the shell,
+    /// or, when Settings closes, on what opened it.
     fn clear_dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let opener = if self.settings_open() {
+            self.dialog
+                .as_mut()
+                .and_then(|dialogs| dialogs.settings_opener.take())
+        } else {
+            None
+        };
         self.dialog = None;
         self.import_dialog = None;
-        self.focus.focus(window, cx);
+        let settings_row = self.sidebar.handle(Item::Settings).clone();
+        let focus = match opener {
+            None => self.focus.clone(),
+            Some(SettingsOpener::SettingsRow) => settings_row,
+            Some(SettingsOpener::StatusRow) if self.ai_access_off(cx) => {
+                self.sidebar.handle(Item::AiAccessOff).clone()
+            }
+            Some(SettingsOpener::StatusRow) => settings_row,
+            Some(SettingsOpener::Previous(Some(handle))) if handle != self.focus => handle,
+            Some(SettingsOpener::Previous(_)) => settings_row,
+        };
+        focus.focus(window, cx);
         cx.notify();
     }
 
-    /// A dialog that took Settings' place has closed: Settings comes back.
+    /// A dialog that took Settings' place has closed: Settings comes back,
+    /// with the same opener and focus on its tab row.
     fn give_settings_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.dialog = None;
-        self.open_settings(None, window, cx);
+        let opener = self
+            .dialog
+            .take()
+            .and_then(|dialogs| dialogs.settings_opener)
+            .unwrap_or(SettingsOpener::Previous(None));
+        self.open_settings_as(None, opener, window, cx);
+        if self.settings_open() {
+            self.settings
+                .update(cx, |settings, cx| settings.focus_tabs(window, cx));
+        }
     }
 
     /// The stacked dialog has closed: focus goes back to the one under it.
@@ -1472,7 +1515,18 @@ impl ShellView {
     /// Opens Settings on AI clients, with focus on the footer's kill
     /// switch: the status bar's AI item and the sidebar's "AI access is off" row.
     pub fn show_ai_clients(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_settings(Some(Section::Clients), window, cx);
+        let opener = SettingsOpener::Previous(window.focused(cx));
+        self.show_ai_clients_as(opener, window, cx);
+    }
+
+    /// [`Self::show_ai_clients`], opened by `opener`.
+    fn show_ai_clients_as(
+        &mut self,
+        opener: SettingsOpener,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings_as(Some(Section::Clients), opener, window, cx);
         if self.settings_open() {
             self.settings
                 .update(cx, |settings, cx| settings.focus_kill_switch(window, cx));
@@ -1488,6 +1542,19 @@ impl ShellView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let opener = SettingsOpener::Previous(window.focused(cx));
+        self.open_settings_as(section, opener, window, cx);
+    }
+
+    /// [`Self::open_settings`], opened by `opener`, where focus goes back
+    /// when Settings closes.
+    fn open_settings_as(
+        &mut self,
+        section: Option<Section>,
+        opener: SettingsOpener,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let open = self.settings_open();
         if self.dialog.is_some() && !open {
             return;
@@ -1498,6 +1565,9 @@ impl ShellView {
             self.settings.update(cx, |settings, cx| settings.reload(cx));
             let settings = self.settings.clone();
             self.open_dialog(settings, window, cx);
+            if let Some(dialogs) = self.dialog.as_mut() {
+                dialogs.settings_opener = Some(opener);
+            }
         }
         // The section first, so focus lands on the one asked for.
         self.settings.update(cx, |settings, cx| {
@@ -1553,12 +1623,20 @@ impl ShellView {
     ) where
         D: Render + gpui_kit::EventEmitter<DialogClosed>,
     {
-        let on_closed: OnClosed = if self.settings_open() {
-            Self::give_settings_back
+        let (on_closed, opener): (OnClosed, _) = if self.settings_open() {
+            let opener = self
+                .dialog
+                .as_mut()
+                .and_then(|dialogs| dialogs.settings_opener.take());
+            (Self::give_settings_back, opener)
         } else {
-            Self::clear_dialogs
+            (Self::clear_dialogs, None)
         };
         self.open_base(dialog, on_closed, window, cx);
+        // Settings comes back with the same opener.
+        if let Some(dialogs) = self.dialog.as_mut() {
+            dialogs.settings_opener = opener;
+        }
     }
 
     /// `dialog` as the only dialog over the window.
@@ -1575,6 +1653,7 @@ impl ShellView {
         self.dialog = Some(Dialogs {
             base,
             stacked: None,
+            settings_opener: None,
         });
         cx.notify();
     }
