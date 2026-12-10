@@ -1,7 +1,7 @@
 //! The export dialog (ROADMAP M3.16; `docs/DESIGN.md` → "Settings" →
 //! **Export dialog**; Paper `HAG-0`), opened by Export… in Settings' panel.
 //!
-//! "Export transactions" with CSV / JSON on the right; Dates (two mono
+//! "Export transactions" with CSV / JSON on the right; Dates (two
 //! fields), Accounts, Categories and Tags (selects); then "Excluded
 //! transactions · with their reason" (off) and "Notes and tags · including
 //! private ones" (on); a caption with the counts (transactions and rows:
@@ -18,15 +18,26 @@
 //! said in `danger` and Export… is disabled; private tags are offered only
 //! while notes and tags are included. Opening it from Transactions with the
 //! table's filters waits for M3.3.
+//!
+//! SLI-199 draws it in 0.2 where this file decides the look: the narrow
+//! dialog (600), 0.2 tokens, 0.2 field wells for the dates, 0.2 buttons,
+//! and Inter for the counts. The dialog surface, the format segmented
+//! control, the selects with their field rows and menus, the two toggles
+//! (0.2 wants a checkbox there, which doesn't exist yet) and the problem
+//! caption are shared 0.1 components and still draw 0.1; the select
+//! menu's sizes below are theirs, so they stay 0.1.
 
 use std::path::PathBuf;
 
 use chrono::NaiveDate;
+#[cfg(test)]
+use gpui_kit::Focusable as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, FocusHandle, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Subscription, Task, Window, div,
+    AppContext as _, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Task,
+    TestSupportExt as _, Window, div,
 };
 use orre_core::category::CategoryKey;
 use orre_core::export::{Counts, Filter, Format, Options};
@@ -35,10 +46,11 @@ use orre_core::tag::TagName;
 
 use crate::accounts::DialogClosed;
 use crate::format::{field_date, parse_date};
-use crate::theme::tokens::{color, font, size, spacing, typography};
+use crate::theme::tokens as v0_1;
+use crate::theme::tokens::v0_2::{color, size, spacing, typography};
 use crate::ui::button::{Button, ButtonVariant};
 use crate::ui::dialog::Dialog;
-use crate::ui::field::{FieldRow, SelectField, error_caption, text_input};
+use crate::ui::field::{FieldRow, FieldWell, SelectField, error_caption, text_input_v0_2};
 use crate::ui::menu::{MenuGroup, MenuOption, Select, SelectState};
 use crate::ui::segmented::Segmented;
 use crate::ui::text::TextRoleExt as _;
@@ -46,7 +58,7 @@ use crate::ui::toggle::Toggle;
 use gpui_kit::component::Disableable as _;
 
 use super::data::ExportChoices;
-use super::table::{count, mono, plain, rich};
+use super::table::{count, plain, rich};
 use super::{SettingsView, sentence};
 
 /// The select key meaning "no filter".
@@ -461,8 +473,15 @@ impl ExportDialog {
             Some(chosen),
             &self.selects[index],
         )
-        .menu_width(size::DIALOG - spacing::S4 * 2. - size::FIELD_LABEL - spacing::S2)
-        .max_height(size::CONTROL * 9.)
+        // The 0.1 select's menu, unchanged (out of SLI-199's scope): its
+        // width and nine of its rows, in 0.1's sizes (module docs).
+        .menu_width(
+            v0_1::size::DIALOG
+                - v0_1::spacing::S4 * 2.
+                - v0_1::size::FIELD_LABEL
+                - v0_1::spacing::S2,
+        )
+        .max_height(v0_1::size::CONTROL * 9.)
         .on_toggle(move |open, window, cx| {
             let _ = view.update(cx, |this, cx| {
                 this.selects[index].set_open(open, Some(&open_chosen), window, cx);
@@ -495,11 +514,11 @@ fn toggle_row(label: &str, hint: &str, toggle: Toggle) -> impl IntoElement {
         .h(size::CONTROL)
         .child(
             rich(
-                typography::BODY,
-                color::TEXT,
+                typography::LABEL,
+                color::INK,
                 vec![
                     plain(label.to_owned()),
-                    plain(format!(" · {hint}")).color(color::TEXT_MUTED),
+                    plain(format!(" · {hint}")).color(color::MUTED),
                 ],
             )
             .flex_1()
@@ -512,6 +531,22 @@ fn toggle_row(label: &str, hint: &str, toggle: Toggle) -> impl IntoElement {
 pub const TITLE: &str = "Export transactions";
 
 impl ExportDialog {
+    /// The focus handles the dialog owns, by name (test-only, SLI-199's tab
+    /// order): its own, the two date fields' and the three selects'
+    /// triggers. The segments, toggles and buttons keep their own handles;
+    /// tests find those by element ID.
+    #[cfg(test)]
+    pub(super) fn focus_handles(&self, cx: &gpui_kit::App) -> Vec<(&'static str, FocusHandle)> {
+        vec![
+            ("dialog", self.focus.clone()),
+            ("export-from", self.from.read(cx).focus_handle(cx)),
+            ("export-to", self.to.read(cx).focus_handle(cx)),
+            ("export-accounts", self.selects[0].trigger().clone()),
+            ("export-categories", self.selects[1].trigger().clone()),
+            ("export-tags", self.selects[2].trigger().clone()),
+        ]
+    }
+
     /// What the dialog shows, as plain data (test-only, ROADMAP U.3): the
     /// format and the two toggles as fields, the problem as its error, and
     /// Cancel and Export… (off until there's something to export).
@@ -546,7 +581,7 @@ impl ExportDialog {
 }
 
 impl Render for ExportDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let format = Segmented::new(
             "export-format",
             match self.format {
@@ -567,9 +602,16 @@ impl Render for ExportDialog {
                 let _ = view.update(cx, |this, cx| this.set_format(format, cx));
             }
         });
-        let date = |input: &Entity<InputState>, id: &'static str| {
-            text_input(input).id(id).flex_1().font_family(font::MONO)
+        let well = FieldWell {
+            in_dialog: true,
+            ..FieldWell::default()
         };
+        let from = text_input_v0_2(&self.from, well, window, cx)
+            .id("export-from")
+            .flex_1();
+        let to = text_input_v0_2(&self.to, well, window, cx)
+            .id("export-to")
+            .flex_1();
         let fields = div()
             .flex()
             .flex_col()
@@ -582,15 +624,15 @@ impl Render for ExportDialog {
                     .min_w_0()
                     .items_center()
                     .gap(spacing::S2)
-                    .child(date(&self.from, "export-from"))
+                    .child(from)
                     .child(
                         div()
                             .flex_none()
-                            .text_role(typography::BODY)
-                            .text_color(color::TEXT_MUTED)
+                            .text_role(typography::LABEL)
+                            .text_color(color::MUTED)
                             .child("–"),
                     )
-                    .child(date(&self.to, "export-to")),
+                    .child(to),
             ))
             .child(FieldRow::new("Accounts", self.select(Which::Account, cx)))
             .child(FieldRow::new(
@@ -602,7 +644,9 @@ impl Render for ExportDialog {
             .flex()
             .flex_col()
             .pt(spacing::S2)
-            .border_t(size::HAIRLINE)
+            // 0.2 has no stroke width token: the 1px hairline is 0.1's, as
+            // the 0.2 sidebar's is.
+            .border_t(v0_1::size::HAIRLINE)
             .border_color(color::HAIRLINE)
             .child(toggle_row(
                 "Excluded transactions",
@@ -624,10 +668,12 @@ impl Render for ExportDialog {
                 ),
             ));
         let summary = self.counts.map(|counts| {
-            let strong = |n: usize| mono(count(n as u64)).color(color::TEXT_SECONDARY);
+            // Figures are Inter, never mono (DESIGN.md → "Typography",
+            // `--font-mono`).
+            let strong = |n: usize| plain(count(n as u64)).color(color::INK_2);
             rich(
-                typography::CAPTION,
-                color::TEXT_MUTED,
+                typography::META,
+                color::MUTED,
                 vec![
                     strong(counts.transactions),
                     plain(format!(
@@ -644,7 +690,7 @@ impl Render for ExportDialog {
                          The columns are described in ",
                         if counts.rows == 1 { "row" } else { "rows" }
                     )),
-                    mono("docs/EXPORT.md"),
+                    plain("docs/EXPORT.md"),
                     plain("."),
                 ],
             )
@@ -652,29 +698,28 @@ impl Render for ExportDialog {
         let can_export = self.counts.is_some() && self.problem.is_none();
         let on_cancel = cx.entity().downgrade();
         Dialog::new(TITLE, &self.focus)
+            .width(super::NARROW_DIALOG_WIDTH)
             .title_trailing(format)
             .body(fields)
             .body(toggles)
             .when_some(summary, |this, summary| this.body(summary))
             .when_some(self.problem.clone(), |this, problem| {
-                this.body(error_caption(problem))
+                this.body(error_caption(problem).id("export-problem").test_support())
             })
             .footer_lead(
                 div()
-                    .text_role(typography::CAPTION)
-                    .text_color(color::TEXT_MUTED)
+                    .text_role(typography::META)
+                    .text_color(color::MUTED)
                     .child("Saved where you choose. Nothing is uploaded."),
             )
             .action(
                 Button::new("export-cancel", "Cancel")
-                    .with_variant(ButtonVariant::Secondary)
-                    .with_surface(color::FLOAT)
+                    .with_variant(ButtonVariant::V0_2Secondary)
                     .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
             )
             .action(
                 Button::new("export-confirm", "Export…")
-                    .with_variant(ButtonVariant::Primary)
-                    .with_surface(color::FLOAT)
+                    .with_variant(ButtonVariant::V0_2Primary)
                     .disabled(!can_export)
                     .on_click(cx.listener(|this, _, _, cx| this.export(cx))),
             )
