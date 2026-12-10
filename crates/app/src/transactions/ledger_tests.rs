@@ -1090,6 +1090,35 @@ fn save_builds_the_tags_from_the_row_as_it_is_then(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn spaces_alone_change_nothing_and_a_name_saves_trimmed(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 2);
+    let first = ledger.order()[0];
+    let batches = ledger.batches();
+    let name = stored_row(&ledger.path, first).merchant;
+    ledger.press("space");
+    // A trailing space on the name and spaces in the empty note.
+    ledger.type_into("name", &format!("{name} "));
+    ledger.type_into("note", "  ");
+    ledger.press("enter");
+    let row = stored_row(&ledger.path, first);
+    assert!(!row.merchant_set, "a space doesn't pin the name");
+    assert_eq!(row.note, None, "spaces aren't a note");
+    assert_eq!(ledger.batches(), batches, "nothing written");
+    // A real change goes in trimmed.
+    ledger.press("space");
+    ledger.type_into("name", " Corner shop ");
+    ledger.type_into("note", " A note ");
+    ledger.press("enter");
+    let row = stored_row(&ledger.path, first);
+    assert_eq!(
+        (row.merchant.as_str(), row.merchant_set),
+        ("Corner shop", true)
+    );
+    assert_eq!(row.note.as_deref(), Some("A note"));
+    assert_eq!(ledger.batches(), batches + 1);
+}
+
+#[gpui_kit::test]
 fn a_deleted_tag_fails_the_save_and_keeps_the_drafts(cx: &mut TestAppContext) {
     let mut ledger = Ledger::open(cx, 2);
     let first = ledger.order()[0];

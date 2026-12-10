@@ -146,12 +146,16 @@ impl Opened {
         }
     }
 
+    /// What the drafts change, trimmed: spaces alone change nothing (a
+    /// `Some(name)` with a trailing space would pin the name as the user's).
     fn changed(&self, cx: &App) -> Changed {
-        let name = self.name.read(cx).value().to_string();
-        let note = self.note.read(cx).value().to_string();
+        let draft = |field: &Entity<InputState>, was: &str| {
+            let text = field.read(cx).value().trim().to_owned();
+            (text != was.trim()).then_some(text)
+        };
         Changed {
-            name: (name != self.name_was).then_some(name),
-            note: (note != self.note_was).then_some(note),
+            name: draft(&self.name, &self.name_was),
+            note: draft(&self.note, &self.note_was),
             tags: !self.added.is_empty() || !self.removed.is_empty(),
         }
     }
