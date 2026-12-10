@@ -13,6 +13,7 @@ pub mod badge;
 pub mod bulk_action_bar;
 pub mod button;
 pub mod chart;
+pub mod checkbox;
 #[cfg(any(test, feature = "dev-driver"))]
 pub mod describe;
 pub mod dialog;
