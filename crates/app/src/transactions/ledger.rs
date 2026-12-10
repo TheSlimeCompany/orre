@@ -640,6 +640,61 @@ impl TransactionsView {
     }
 }
 
+/// What the snapshots drive, as the keys would (never in a release build).
+#[cfg(any(test, feature = "dev-samples"))]
+impl TransactionsView {
+    /// E on row `id`, with the first reason highlighted.
+    pub fn show_exclude_reasons(
+        &mut self,
+        id: TransactionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.selection.set([id]);
+        self.exclude_key(window, cx);
+        self.move_reason(1, cx);
+    }
+
+    /// ↵ on row `id`, `text` typed in its category cell, then ↵ again.
+    pub fn assign_typed_category(
+        &mut self,
+        id: TransactionId,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.selection.set([id]);
+        self.open(Menu::Row(id), window, cx);
+        let text = SharedString::from(text.to_owned());
+        self.menu_filter
+            .update(cx, |filter, cx| filter.set_value(text, window, cx));
+        let groups = self.visible_groups(cx);
+        self.menu_state.highlight_first(&groups);
+        if let Some(key) = self.menu_state.highlighted().cloned() {
+            self.choose(&key, window, cx);
+        }
+    }
+
+    /// Space on row `id`, `name` typed in its Name field, then Save.
+    pub fn save_opened_name(
+        &mut self,
+        id: TransactionId,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.selection.set([id]);
+        self.open_row(id, window, cx);
+        if let Some(opened) = &self.opened {
+            let name = SharedString::from(name.to_owned());
+            opened
+                .name
+                .update(cx, |field, cx| field.set_value(name, window, cx));
+        }
+        self.save_opened(window, cx);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

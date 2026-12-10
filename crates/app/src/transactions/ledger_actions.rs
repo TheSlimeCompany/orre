@@ -123,7 +123,7 @@ impl TransactionsView {
         }
     }
 
-    fn move_reason(&mut self, step: isize, cx: &mut Context<Self>) {
+    pub(super) fn move_reason(&mut self, step: isize, cx: &mut Context<Self>) {
         if let Some(popover) = &mut self.exclude_popover {
             popover.state.move_highlight(&reason_groups(), step);
             cx.notify();

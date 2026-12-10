@@ -45,6 +45,13 @@
 //! - `transactions-edit-failed`: a name typed on Vinted, then another row
 //!   clicked: the sample data refuses it and the failure bar says so
 //!   (composed, M3.10 review follow-up);
+//! - `transactions-exclude-reason`: E on the Deliveroo row, the reason
+//!   popover open with Duplicate highlighted (SLI-153);
+//! - `transactions-save-failed`: "groc" typed in Blue Bottle's category cell
+//!   and ↵: the sample data refuses it, the editor keeps the typing and the
+//!   footer says so (SLI-153);
+//! - `transactions-opened-save-failed`: Vinted opened, a name typed and
+//!   saved: refused, the drafts stay and the footer says so (SLI-153);
 //! - `sidebar-ai-on` and `sidebar-ai-off`: the whole window on Home with
 //!   the 0.2 sidebar: the wordmark, the three places, the foot,
 //!   and the storage line; `-off` with AI access off, so the foot's "AI
@@ -319,6 +326,12 @@ fn main() -> Result<()> {
         ("transactions-split-start", TableStep::SplitStart),
         ("transactions-tag-menu", TableStep::TagMenu),
         ("transactions-edit-failed", TableStep::EditFailed),
+        ("transactions-exclude-reason", TableStep::ExcludeReason),
+        ("transactions-save-failed", TableStep::SaveFailed),
+        (
+            "transactions-opened-save-failed",
+            TableStep::OpenedSaveFailed,
+        ),
     ] {
         let built: Rc<RefCell<Option<Entity<ShellView>>>> = Rc::default();
         let keep = built.clone();
@@ -370,6 +383,17 @@ fn main() -> Result<()> {
                     view.select([fixture::id("txn-vinted-06")], cx);
                     view.type_merchant("Vinted (jacket)", window, cx);
                     view.select([fixture::id("txn-bluebottle-09")], cx);
+                }
+                TableStep::ExcludeReason => {
+                    view.show_exclude_reasons(fixture::id("txn-deliveroo-08"), window, cx);
+                }
+                TableStep::SaveFailed => {
+                    let id = fixture::id("txn-bluebottle-09");
+                    view.assign_typed_category(id, "groc", window, cx);
+                }
+                TableStep::OpenedSaveFailed => {
+                    let id = fixture::id("txn-vinted-06");
+                    view.save_opened_name(id, "Vinted (jacket)", window, cx);
                 }
             });
         };
@@ -629,6 +653,9 @@ enum TableStep {
     SplitStart,
     TagMenu,
     EditFailed,
+    ExcludeReason,
+    SaveFailed,
+    OpenedSaveFailed,
 }
 
 /// Which suggestion an Inbox snapshot opens.
