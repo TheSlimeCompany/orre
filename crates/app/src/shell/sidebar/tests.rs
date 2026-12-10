@@ -1223,3 +1223,180 @@ fn the_count_reads_on_the_sidebar() {
         assert!(ratio >= 4.5, "count on {fill:?}: {ratio:.2}:1");
     }
 }
+
+// SLI-181: macOS draws the window's traffic lights at the top left, over
+// the sidebar. There the sidebar keeps a strip clear for them, which drags
+// the window; elsewhere it is drawn as before.
+
+/// The window sizes the inset tests are checked at.
+const WINDOW_SIZES: [(f32, f32); 2] = [(1440., 900.), (1280., 800.)];
+
+/// The sidebar rows, top to bottom; none may sit under the traffic lights.
+const ROWS: [&str; 5] = [
+    "nav-home",
+    "nav-ledger",
+    "nav-accounts",
+    IMPORT_ID,
+    SETTINGS_ID,
+];
+
+fn drawn(id: &str, cx: &mut VisualTestContext) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+    let id = gpui_kit::SharedString::from(id.to_owned());
+    cx.update(move |window, _| window.find(id).bounds())
+}
+
+fn resize(width: f32, height: f32, cx: &mut VisualTestContext) {
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(height)));
+    redraw(cx);
+}
+
+/// Off macOS nothing moves: the wordmark 16px under the sidebar's top, the
+/// places where they were before SLI-181 (measured at da5fcbc), and no strip.
+#[cfg(not(target_os = "macos"))]
+#[gpui_kit::test]
+fn off_macos_the_sidebar_top_is_unchanged_and_has_no_inset(cx: &mut TestAppContext) {
+    let (_shell, mut cx) = open(cx, View::Ledger, SettingsView::fixture);
+    let cx = &mut cx;
+    for (width, height) in WINDOW_SIZES {
+        resize(width, height, cx);
+        let sidebar = drawn(SIDEBAR_ID, cx);
+        assert_eq!(sidebar.size.width, size::SIDEBAR, "{width}x{height}");
+        assert_eq!(sidebar.origin.x, gpui_kit::px(0.), "{width}x{height}");
+        let wordmark = drawn(WORDMARK_ID, cx);
+        assert_eq!(
+            wordmark.top() - sidebar.top(),
+            gpui_kit::px(16.),
+            "{width}x{height}"
+        );
+        let tops: Vec<f32> = [WORDMARK_ID, "nav-home", "nav-ledger", "nav-accounts"]
+            .iter()
+            .map(|id| f32::from(drawn(id, cx).top() - sidebar.top()))
+            .collect();
+        assert_eq!(tops, PINNED_TOPS, "{width}x{height}");
+        let rows: Vec<_> = ROWS.iter().map(|id| drawn(id, cx).top()).collect();
+        assert!(rows.is_sorted(), "{width}x{height}: {rows:?}");
+        assert!(!shows(TOP_INSET_ID, cx), "{width}x{height}: no strip");
+    }
+}
+
+/// The wordmark and places' tops under the sidebar's top off macOS, as
+/// measured at da5fcbc (the same at both window sizes).
+#[cfg(not(target_os = "macos"))]
+const PINNED_TOPS: [f32; 4] = [16.0, 70.0, 104.0, 138.0];
+
+/// Runs everywhere: the macOS branch of the layout, and where the inset
+/// comes from.
+#[test]
+fn the_macos_inset_clears_the_traffic_lights() {
+    // The lights' bottom edge in the default 28px title band: 7px + 14px.
+    let lights_bottom = gpui_kit::px(21.);
+    let clearance = gpui_kit::px(7.);
+    assert_eq!(MACOS_TRAFFIC_LIGHT_INSET, gpui_kit::px(28.));
+    assert_eq!(top_padding(true), MACOS_TRAFFIC_LIGHT_INSET);
+    assert!(top_padding(true) >= lights_bottom + clearance);
+    assert_eq!(top_padding(false), BLOCK_PADDING);
+}
+
+/// On macOS the strip covers the sidebar's top, as tall as the inset, and
+/// the wordmark and every row start below it. Compiled everywhere, run on
+/// macOS only (`on_macos_the_rows_start_below_the_traffic_lights`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn assert_the_rows_start_below_the_inset(cx: &mut VisualTestContext) {
+    for (width, height) in WINDOW_SIZES {
+        resize(width, height, cx);
+        let sidebar = drawn(SIDEBAR_ID, cx);
+        let strip = drawn(TOP_INSET_ID, cx);
+        assert_eq!(strip.top(), sidebar.top(), "{width}x{height}");
+        assert_eq!(strip.left(), sidebar.left(), "{width}x{height}");
+        assert_eq!(
+            strip.size.height, MACOS_TRAFFIC_LIGHT_INSET,
+            "{width}x{height}"
+        );
+        let wordmark = drawn(WORDMARK_ID, cx);
+        assert!(
+            wordmark.top() >= sidebar.top() + MACOS_TRAFFIC_LIGHT_INSET,
+            "{width}x{height}: wordmark at {:?}",
+            wordmark.top()
+        );
+        assert!(!strip.intersects(&wordmark), "{width}x{height}: wordmark");
+        for id in ROWS {
+            let row = drawn(id, cx);
+            assert!(
+                row.top() >= sidebar.top() + MACOS_TRAFFIC_LIGHT_INSET,
+                "{width}x{height}: {id} at {:?}",
+                row.top()
+            );
+            assert!(!strip.intersects(&row), "{width}x{height}: {id}");
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn on_macos_the_rows_start_below_the_traffic_lights(cx: &mut TestAppContext) {
+    let (_shell, mut cx) = open(cx, View::Ledger, SettingsView::fixture);
+    assert_the_rows_start_below_the_inset(&mut cx);
+}
+
+/// A window holding only the strip, at the top of a 224px column.
+struct InsetHost;
+
+impl gpui_kit::Render for InsetHost {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl IntoElement {
+        div().relative().w(size::SIDEBAR).h_full().child(TopInset)
+    }
+}
+
+fn open_inset(cx: &mut TestAppContext) -> VisualTestContext {
+    init(cx);
+    let (window, _host) = cx
+        .update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| InsetHost))
+        })
+        .expect("open test window");
+    let mut cx = VisualTestContext::from_window(window, cx);
+    redraw(&mut cx);
+    cx
+}
+
+/// The test platform's `zoom` is `unimplemented!()`, so a double click that
+/// reaches `window.zoom_window()` panics with "not implemented". A double
+/// click without a move reaches no other platform call.
+#[gpui_kit::test]
+#[should_panic(expected = "not implemented")]
+fn double_clicking_the_inset_zooms_the_window(cx: &mut TestAppContext) {
+    let mut cx = open_inset(cx);
+    let at = drawn(TOP_INSET_ID, &mut cx).center();
+    for click_count in [1, 2] {
+        cx.simulate_event(gpui_kit::MouseDownEvent {
+            position: at,
+            modifiers: gpui_kit::Modifiers::none(),
+            button: gpui_kit::MouseButton::Left,
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui_kit::MouseUpEvent {
+            position: at,
+            modifiers: gpui_kit::Modifiers::none(),
+            button: gpui_kit::MouseButton::Left,
+            click_count,
+        });
+    }
+}
+
+/// As above, for `start_window_move`: pressing on the strip and moving
+/// moves the window.
+#[gpui_kit::test]
+#[should_panic(expected = "not implemented")]
+fn dragging_the_inset_moves_the_window(cx: &mut TestAppContext) {
+    let mut cx = open_inset(cx);
+    let at = drawn(TOP_INSET_ID, &mut cx).center();
+    let modifiers = gpui_kit::Modifiers::none();
+    cx.simulate_mouse_down(at, gpui_kit::MouseButton::Left, modifiers);
+    let to = gpui_kit::point(at.x + gpui_kit::px(10.), at.y);
+    cx.simulate_mouse_move(to, gpui_kit::MouseButton::Left, modifiers);
+}
