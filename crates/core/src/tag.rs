@@ -27,11 +27,11 @@
 //!
 //! # Links
 //!
-//! [`add_to_transaction`] adding a tag the transaction already has is a
-//! no-op that returns `false`, so applying a tag twice (by hand, or a rule
-//! after the user) is harmless. [`remove_from_transaction`] removes the link
-//! and never the tag. [`delete`] removes a tag's links and then the tag, in
-//! one DB transaction. Tags work the same on imported, mirrored and manual
+//! A tag is put on and taken off a transaction by the user's edit
+//! (`edit::add_tag`, `edit::remove_tag`: one undoable change, in the change
+//! log) or a rule; adding a tag the transaction already has changes
+//! nothing, and taking one off never deletes the tag. [`delete`] removes a
+//! tag's links and then the tag, in one DB transaction. Tags work the same on imported, mirrored and manual
 //! transactions: they're user-facing fields, never source fields.
 //!
 //! Tag names are user text: errors never repeat them, and they must not be
@@ -247,44 +247,6 @@ pub fn delete(db: &mut Database, id: TagId) -> Result<usize, Error> {
     tx.execute("DELETE FROM tag WHERE id = ?1", [id])?;
     tx.commit()?;
     Ok(unlinked)
-}
-
-/// Puts a tag on a transaction. Returns `false`, changing nothing, when the
-/// transaction already has it.
-pub fn add_to_transaction(
-    db: &mut Database,
-    transaction: TransactionId,
-    tag: TagId,
-) -> Result<bool, Error> {
-    let tx = db.conn_mut().transaction()?;
-    require_transaction(&tx, transaction)?;
-    load(&tx, tag)?;
-    // `transaction_tag`'s primary key is the pair, so only a repeat is
-    // ignored; a missing row is still a foreign-key error.
-    let added = tx.execute(
-        "INSERT OR IGNORE INTO transaction_tag (transaction_id, tag_id) VALUES (?1, ?2)",
-        params![transaction, tag],
-    )?;
-    tx.commit()?;
-    Ok(added == 1)
-}
-
-/// Takes a tag off a transaction. The tag itself stays. Returns `false`
-/// when the transaction didn't have it.
-pub fn remove_from_transaction(
-    db: &mut Database,
-    transaction: TransactionId,
-    tag: TagId,
-) -> Result<bool, Error> {
-    let tx = db.conn_mut().transaction()?;
-    require_transaction(&tx, transaction)?;
-    load(&tx, tag)?;
-    let removed = tx.execute(
-        "DELETE FROM transaction_tag WHERE transaction_id = ?1 AND tag_id = ?2",
-        params![transaction, tag],
-    )?;
-    tx.commit()?;
-    Ok(removed == 1)
 }
 
 /// A transaction's tags, private ones included, by name ignoring ASCII

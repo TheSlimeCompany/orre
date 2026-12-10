@@ -1,13 +1,15 @@
-//! Setting and clearing the user's note, against a real database, and that
-//! the imported note is never touched.
+//! Setting and clearing the user's note (through `edit::set_note`), against
+//! a real database, and that the imported note is never touched.
 
-use rusqlite::ErrorCode;
+use rusqlite::{ErrorCode, params};
 use tempfile::TempDir;
 
 use super::*;
 use crate::account::{self, AccountKind, NewAccount};
+use crate::edit;
 use crate::id::AccountId;
 use crate::money::Currency;
+use crate::split;
 
 struct Fixture {
     db: Database,
@@ -135,20 +137,23 @@ fn set_get_and_clear() {
     let transaction = f.manual();
     assert_eq!(get(&f.db, transaction).unwrap(), None);
 
-    let stored = set(&mut f.db, transaction, "  with Sam ").unwrap();
-    assert_eq!(stored, Some(note_of("with Sam")));
+    assert!(
+        edit::set_note(&mut f.db, transaction, "  with Sam ")
+            .unwrap()
+            .is_some()
+    );
     assert_eq!(
         get(&f.db, transaction).unwrap().as_deref(),
         Some("with Sam")
     );
 
-    set(&mut f.db, transaction, "Paid back").unwrap();
+    edit::set_note(&mut f.db, transaction, "Paid back").unwrap();
     assert_eq!(
         get(&f.db, transaction).unwrap().as_deref(),
         Some("Paid back")
     );
 
-    clear(&mut f.db, transaction).unwrap();
+    edit::set_note(&mut f.db, transaction, "").unwrap();
     assert_eq!(f.notes(transaction), (None, None));
 }
 
@@ -156,9 +161,13 @@ fn set_get_and_clear() {
 fn blank_text_clears_the_note_to_null() {
     let mut f = Fixture::new();
     let transaction = f.manual();
-    set(&mut f.db, transaction, "with Sam").unwrap();
+    edit::set_note(&mut f.db, transaction, "with Sam").unwrap();
 
-    assert_eq!(set(&mut f.db, transaction, " \n ").unwrap(), None);
+    assert!(
+        edit::set_note(&mut f.db, transaction, " \n ")
+            .unwrap()
+            .is_some()
+    );
     // NULL, not an empty string.
     let is_null: bool =
         f.db.conn()
@@ -175,10 +184,11 @@ fn blank_text_clears_the_note_to_null() {
 fn a_note_too_long_changes_nothing() {
     let mut f = Fixture::new();
     let transaction = f.manual();
-    set(&mut f.db, transaction, "with Sam").unwrap();
+    edit::set_note(&mut f.db, transaction, "with Sam").unwrap();
 
-    let err = set(&mut f.db, transaction, &"Secret ".repeat(MAX_USER_NOTE_LEN)).unwrap_err();
-    assert!(matches!(err, Error::Note(NoteError::TooLong { .. })));
+    let err =
+        edit::set_note(&mut f.db, transaction, &"Secret ".repeat(MAX_USER_NOTE_LEN)).unwrap_err();
+    assert!(matches!(err, edit::Error::Note(NoteError::TooLong { .. })));
     assert!(!err.to_string().contains("Secret"), "{err}");
     assert_eq!(
         get(&f.db, transaction).unwrap().as_deref(),
@@ -191,12 +201,12 @@ fn a_missing_transaction_is_an_error() {
     let mut f = Fixture::new();
     let missing = TransactionId::new(99);
     assert!(matches!(
-        set(&mut f.db, missing, "note"),
-        Err(Error::TransactionNotFound(id)) if id == missing
+        edit::set_note(&mut f.db, missing, "note"),
+        Err(edit::Error::Split(split::Error::TransactionNotFound(id))) if id == missing
     ));
     assert!(matches!(
-        clear(&mut f.db, missing),
-        Err(Error::TransactionNotFound(_))
+        edit::set_note(&mut f.db, missing, ""),
+        Err(edit::Error::Split(split::Error::TransactionNotFound(_)))
     ));
     assert!(matches!(
         get(&f.db, missing),
@@ -218,16 +228,16 @@ fn the_user_note_works_on_every_origin_and_leaves_the_imported_note() {
     let manual = f.manual();
 
     for transaction in [imported, mirrored] {
-        set(&mut f.db, transaction, "Split with Sam").unwrap();
+        edit::set_note(&mut f.db, transaction, "Split with Sam").unwrap();
         assert_eq!(
             f.notes(transaction),
             (Some("Rent for May".into()), Some("Split with Sam".into()))
         );
-        clear(&mut f.db, transaction).unwrap();
+        edit::set_note(&mut f.db, transaction, "").unwrap();
         assert_eq!(f.notes(transaction), (Some("Rent for May".into()), None));
     }
 
-    set(&mut f.db, manual, "Cash for the window cleaner").unwrap();
+    edit::set_note(&mut f.db, manual, "Cash for the window cleaner").unwrap();
     assert_eq!(
         f.notes(manual),
         (None, Some("Cash for the window cleaner".into()))

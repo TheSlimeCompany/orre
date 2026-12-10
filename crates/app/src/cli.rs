@@ -73,6 +73,7 @@ use std::path::Path;
 
 use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
+use orre_core::change_log::Source;
 use orre_core::db::Database;
 use orre_import::preset::Presets;
 
@@ -271,9 +272,12 @@ pub fn run_with(
     }
 }
 
-/// Opens the database, creating it (and the data dir) if needed.
+/// Opens the database, creating it (and the data dir) if needed. Its edits
+/// are logged as the CLI's (`change_log::Source::Cli`).
 fn open_or_create(path: &Path) -> anyhow::Result<Database> {
-    Database::open(path).with_context(|| format!("couldn't open the database {}", path.display()))
+    Database::open(path)
+        .map(|db| db.with_source(Source::Cli))
+        .with_context(|| format!("couldn't open the database {}", path.display()))
 }
 
 /// Opens the database only if it's there, so a read-only command never

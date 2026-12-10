@@ -62,7 +62,9 @@ use super::{
 };
 use crate::category::assign::{self, NoOwnCategory};
 use crate::change::{self, CategorySource, CategoryValue, ChangeKind, Field, Recorder, Value};
+use crate::change_log::{self, Source};
 use crate::db::Database;
+use crate::edit;
 use crate::id::{
     ChangeBatchId, LinkId, MerchantAliasId, RuleId, SplitId, TransactionId, TransferGroupId,
 };
@@ -280,10 +282,11 @@ pub fn approve(
     id: SuggestionId,
     options: ApproveOptions,
 ) -> Result<Approved, ApproveError> {
+    let source = db.source();
     let tx = db
         .conn_mut()
         .transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let approved = approve_in(&tx, id, options)?;
+    let approved = approve_in(&tx, source, id, options)?;
     tx.commit()?;
     tracing::debug!(
         suggestion = %id,
@@ -315,6 +318,7 @@ pub fn approve_all(
     if let Some(&repeated) = ids.iter().find(|id| !seen.insert(**id)) {
         return Err(ApproveError::Repeated(repeated));
     }
+    let source = db.source();
     let tx = db
         .conn_mut()
         .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -324,7 +328,7 @@ pub fn approve_all(
         if settled.contains(&id) {
             continue;
         }
-        let one = approve_in(&tx, id, options).map_err(|error| ApproveError::InList {
+        let one = approve_in(&tx, source, id, options).map_err(|error| ApproveError::InList {
             id,
             error: Box::new(error),
         })?;
@@ -340,14 +344,15 @@ pub fn approve_all(
     Ok(approved)
 }
 
-/// [`approve`] inside the caller's DB transaction: what
-/// [`impact`](super::impact) dry-runs.
+/// [`approve`] inside the caller's DB transaction, its changes logged as
+/// recorded by `source`: what [`impact`](super::impact) dry-runs.
 pub(crate) fn approve_in(
     conn: &Connection,
+    source: Source,
     id: SuggestionId,
     options: ApproveOptions,
 ) -> Result<Approved, ApproveError> {
-    approve_in_with(conn, id, options, None)
+    approve_in_with(conn, source, id, options, None)
 }
 
 /// [`approve_in`], planning a rule's application to history from `planned`
@@ -355,6 +360,7 @@ pub(crate) fn approve_in(
 /// reading every transaction again.
 pub(crate) fn approve_in_with(
     conn: &Connection,
+    source: Source,
     id: SuggestionId,
     options: ApproveOptions,
     planned: Option<rule::Planned<'_>>,
@@ -371,7 +377,7 @@ pub(crate) fn approve_in_with(
     let mut settled = Vec::new();
     let (applied, batch, record) = match &suggestion.payload {
         Payload::Categorization(items) => {
-            let (batch, transactions) = categorize(conn, items)?;
+            let (batch, transactions) = categorize(conn, source, items)?;
             let record = json!({
                 "change_batch_id": batch.map(ChangeBatchId::get),
                 "transactions": transactions.iter().map(|t| t.get()).collect::<Vec<_>>(),
@@ -389,7 +395,7 @@ pub(crate) fn approve_in_with(
                     Some(planned) => rule::preview_apply_planned(conn, rule, planned)?,
                     None => rule::preview_apply_in(conn, rule)?,
                 };
-                rule::commit_planned_in(conn, &preview, &BTreeSet::new())?.batch
+                rule::commit_planned_in(conn, source, &preview, &BTreeSet::new())?.batch
             } else {
                 None
             };
@@ -415,7 +421,11 @@ pub(crate) fn approve_in_with(
         }
         Payload::RefundLink(refund) => {
             let amount = link_amount(conn, refund)?;
-            let link = link::create_in(conn, &new_link(refund, amount))?;
+            let new = new_link(refund, amount);
+            let fields = edit::link_fields(conn, new.inflow, new.target.purchase())?;
+            let link = change_log::track(conn, source, &fields, || {
+                link::create_in(conn, &new).map_err(ApproveError::from)
+            })?;
             let record = json!({ "link_id": link.get(), "amount_minor": amount.minor() });
             (Applied::RefundLink { link }, None, record)
         }
@@ -596,6 +606,7 @@ pub(super) fn plan_categorization(
 /// when nothing changed) and the transactions it changed.
 fn categorize(
     conn: &Connection,
+    source: Source,
     items: &[CategorizationItem],
 ) -> Result<(Option<ChangeBatchId>, Vec<TransactionId>), ApproveError> {
     let plan = plan_categorization(conn, items)?;
@@ -609,7 +620,7 @@ fn categorize(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let batch = recorder.finish(conn)?;
+    let batch = recorder.finish(conn, source)?;
     Ok((batch, transactions))
 }
 
@@ -945,6 +956,7 @@ pub fn link_as_refund(
     db: &mut Database,
     group: TransferGroupId,
 ) -> Result<RefundDecided, ApproveError> {
+    let source = db.source();
     let tx = db
         .conn_mut()
         .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -973,15 +985,19 @@ pub fn link_as_refund(
     };
     let amount = Money::new(amount_a.max(amount_b), currency);
     let before = LinkRow::touching(&tx, inflow, purchase)?;
-    let link = link::create_in(
-        &tx,
-        &NewLink {
-            kind: LinkKind::Refund,
-            inflow,
-            target: LinkTarget::Purchase(purchase),
-            amount,
-        },
-    )?;
+    let fields = edit::link_fields(&tx, inflow, Some(purchase))?;
+    let link = change_log::track(&tx, source, &fields, || {
+        link::create_in(
+            &tx,
+            &NewLink {
+                kind: LinkKind::Refund,
+                inflow,
+                target: LinkTarget::Purchase(purchase),
+                amount,
+            },
+        )
+        .map_err(ApproveError::from)
+    })?;
     let mut replaced = Vec::new();
     for row in before {
         if LinkRow::load(&tx, row.id)?.as_ref() != Some(&row) {
@@ -1009,6 +1025,7 @@ pub fn link_as_refund(
 /// transaction. Refused ([`transfer::Error::Changed`]) when the link or the
 /// pair has changed since. Settled Inbox suggestions stay as they are.
 pub fn undo_refund_linked(db: &mut Database, linked: &RefundLinked) -> Result<(), ApproveError> {
+    let source = db.source();
     let tx = db
         .conn_mut()
         .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -1021,11 +1038,25 @@ pub fn undo_refund_linked(db: &mut Database, linked: &RefundLinked) -> Result<()
     {
         return Err(changed());
     }
-    tx.execute("DELETE FROM transaction_link WHERE id = ?1", [linked.link])?;
+    // The `links` of every money in it touches: the refund's, those linked
+    // to the purchase, and those of the rows it puts back.
+    let mut fields = edit::link_fields(&tx, linked.inflow, Some(linked.purchase))?;
     for row in &linked.replaced {
-        row.restore(&tx)?;
+        if !fields.contains(&(row.inflow, Field::Links)) {
+            fields.push((row.inflow, Field::Links));
+        }
     }
-    link::prune_suggestions(&tx, linked.inflow, Some(linked.purchase))?;
+    change_log::track(&tx, source, &fields, || -> Result<(), ApproveError> {
+        tx.execute("DELETE FROM transaction_link WHERE id = ?1", [linked.link])?;
+        for row in &linked.replaced {
+            row.restore(&tx)?;
+        }
+        Ok(link::prune_suggestions(
+            &tx,
+            linked.inflow,
+            Some(linked.purchase),
+        )?)
+    })?;
     transfer::undo_in(&tx, &linked.decision)?;
     tx.commit()?;
     Ok(())

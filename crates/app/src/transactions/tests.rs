@@ -903,7 +903,7 @@ fn a_note_the_field_cant_hold_isnt_rewritten_unless_edited(cx: &mut TestAppConte
     let coffee = scratch.rows[0];
     {
         let mut db = Database::open(&scratch.path).unwrap();
-        orre_core::note::set(&mut db, coffee, "first line\nsecond line").unwrap();
+        orre_core::edit::set_note(&mut db, coffee, "first line\nsecond line").unwrap();
     }
     let (view, cx) = open_database(cx, &scratch);
     click(row_id(coffee), cx);
@@ -914,7 +914,8 @@ fn a_note_the_field_cant_hold_isnt_rewritten_unless_edited(cx: &mut TestAppConte
         Some("first line\nsecond line"),
         "selecting and leaving the row changes nothing"
     );
-    assert!(orre_core::change::list(&db).unwrap().is_empty());
+    // Only the note's own edit, made before the view opened.
+    assert_eq!(orre_core::change::list(&db).unwrap().len(), 1);
     drop(view);
 }
 

@@ -209,7 +209,7 @@ M1.20–M1.23 (M1 wave 3). Migrations `V5__transaction_split.sql`, `V6__tags.sql
 1. **A new, edited or deleted merchant alias applies at once, to derived names only.**
    `transaction.merchant_display_source` (V7) is NULL when the name is derived (the
    bank text cleaned, then the aliases), `rule` when a rule action set it (M1.24) and
-   `user` when the user did (`merchant::set_user_name`). Alias changes recompute every
+   `user` when the user did (`edit::set_merchant`). Alias changes recompute every
    derived row in the same DB transaction, with no batch (rules decision point 5), and
    never touch a `rule` or `user` name. A set name can't be blank.
 2. **Manual rows are allowed on every account that holds transactions**: current,
@@ -379,8 +379,8 @@ merchant names".
    through `change::Recorder`, as the table's category edits do
    (`inbox::own::recategorize`), so `change::undo` reverts it and the change history
    (M3.13) will list it. A single-row edit shows no undo bar (the M3.3 rule). An edit
-   that changes nothing records nothing. A split goes through `split::prepare`, the same
-   checks as `split::set` (not a transfer, not linked money in, lines in the amount's
+   that changes nothing records nothing. A split goes through `split::prepare`, with the
+   checks of `split::validate` (not a transfer, not linked money in, lines in the amount's
    sign and currency summing to it exactly, the categories exist), and clears the
    transaction's own category and share first in the same batch.
 2. **The split editor's model is core's `split::draft::SplitDraft`.** Remaining is the

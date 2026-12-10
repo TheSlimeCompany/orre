@@ -469,7 +469,7 @@ fn the_names_overview_counts_derived_names_only() {
     )
     .unwrap();
     // A name the user typed isn't the alias's.
-    merchant::set_user_name(&mut f.db, rows[2], &DisplayName::new("Mine").unwrap()).unwrap();
+    crate::edit::set_merchant(&mut f.db, rows[2], "Mine").unwrap();
 
     let names = merchant::overview(&f.db).unwrap();
     assert_eq!(names.len(), 2);

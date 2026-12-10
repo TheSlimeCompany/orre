@@ -822,7 +822,7 @@ fn approval(
             Tally::of(&lines, Basis::Personal).map_err(ApproveError::from)
         };
         let before = tally(conn)?;
-        let Ok(approved) = approve_in_with(conn, id, INBOX_APPROVAL, planned) else {
+        let Ok(approved) = approve_in_with(conn, db.source(), id, INBOX_APPROVAL, planned) else {
             return Ok(None);
         };
         let after = tally(conn)?;
@@ -1008,7 +1008,7 @@ fn alias_preview(
     let named = change::dry_run(
         db,
         |conn| -> Result<Vec<(NaiveDate, TransactionId, Option<String>)>, ApproveError> {
-            let Ok(approved) = approve_in(conn, id, ApproveOptions::default()) else {
+            let Ok(approved) = approve_in(conn, db.source(), id, ApproveOptions::default()) else {
                 return Ok(Vec::new());
             };
             let Applied::MerchantAlias {
@@ -1251,6 +1251,7 @@ pub fn covered_by(db: &Database, id: SuggestionId) -> Result<Option<Covered>, Ap
         let changed = change::dry_run(db, |conn| -> Result<Option<usize>, ApproveError> {
             let Ok(approved) = approve_in(
                 conn,
+                db.source(),
                 rule.id,
                 ApproveOptions {
                     apply_to_history: true,

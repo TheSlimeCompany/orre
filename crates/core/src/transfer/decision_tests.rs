@@ -11,7 +11,7 @@ use crate::category::CategoryKey;
 use crate::exclusion::{self, ExclusionReason};
 use crate::import::{self, Committed};
 use crate::link::{self, LinkKind, LinkTarget, NewLink};
-use crate::split::{self, SplitLine};
+use crate::split::SplitLine;
 use crate::statement::{
     SourceFormat, SourceLocation, Statement, StatementLine, SubAccountKind, SubAccountRef,
 };
@@ -625,7 +625,7 @@ fn split_in_two(fx: &mut Fixture, transaction: TransactionId) {
         share_label: None,
         user_note: None,
     };
-    split::set(
+    crate::edit::set_split(
         &mut fx.db,
         transaction,
         &[line(amount / 2), line(amount - amount / 2)],

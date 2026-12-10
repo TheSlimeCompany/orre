@@ -137,6 +137,7 @@ use crate::change::{
     self, CategorySource, CategoryValue, Change, ChangeKind, ExclusionValue, Field, NameSource,
     Recorder, ShareValue, Value,
 };
+use crate::change_log::Source;
 use crate::db::Database;
 use crate::exclusion::ExclusionReason;
 use crate::id::{AccountId, BatchId, ChangeBatchId, DuplicateCandidateId, TransactionId};
@@ -897,7 +898,7 @@ pub struct Merged {
 /// duplicate in a locked period is listed in [`MergePreview::locked`]
 /// rather than refused.
 pub fn merge_preview(db: &Database, requests: &[MergeRequest]) -> Result<MergePreview, Error> {
-    change::dry_run(db, |conn| Ok(plan(conn, requests)?.0))
+    change::dry_run(db, |conn| Ok(plan(conn, db.source(), requests)?.0))
 }
 
 /// Merges what `preview` showed, as one `duplicate_merge` change batch, in
@@ -905,10 +906,11 @@ pub fn merge_preview(db: &Database, requests: &[MergeRequest]) -> Result<MergePr
 /// plan differs from the preview, and refuses a duplicate in a locked
 /// period ([`Error::Locked`]).
 pub fn merge(db: &mut Database, preview: &MergePreview) -> Result<Merged, Error> {
+    let source = db.source();
     let tx = db
         .conn_mut()
         .transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let (plan, batch) = plan(&tx, &preview.requests)?;
+    let (plan, batch) = plan(&tx, source, &preview.requests)?;
     if let Some(locked) = plan.locked.first() {
         return Err(Error::Locked {
             transaction: locked.transaction,
@@ -956,10 +958,12 @@ impl MergePreview {
 }
 
 /// Runs the merge in `conn`'s transaction. With no locked row, also writes
-/// the batch and marks the candidates merged, and returns the batch.
-/// [`crate::checks`] runs it in a rolled-back transaction.
+/// the batch (its changes logged as recorded by `source`) and marks the
+/// candidates merged, and returns the batch. [`crate::checks`] runs it in a
+/// rolled-back transaction.
 pub(crate) fn plan(
     conn: &Connection,
+    source: Source,
     requests: &[MergeRequest],
 ) -> Result<(MergePreview, Option<ChangeBatchId>), Error> {
     if requests.is_empty() {
@@ -1063,7 +1067,7 @@ pub(crate) fn plan(
 
     let changes: Vec<Change> = recorder.changes().cloned().collect();
     let batch = if locked.is_empty() {
-        let batch = recorder.finish(conn)?;
+        let batch = recorder.finish(conn, source)?;
         if let Some(batch) = batch {
             let mut mark = conn.prepare(
                 "UPDATE duplicate_candidate SET status = 'merged', kept = ?1, \

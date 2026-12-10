@@ -5,15 +5,15 @@
 //! bank's export: a source field, read-only on imported and mirrored rows
 //! (the `transaction_source_fields_read_only` trigger), and never written
 //! here. `"transaction".user_note` is the user's own, set and cleared by
-//! [`set`] and [`clear`] on a transaction of any origin (imported, mirrored
-//! or manual).
+//! `edit::set_note` (one undoable change, in the change log) on a
+//! transaction of any origin (imported, mirrored or manual).
 //!
 //! A [`UserNote`] is trimmed of surrounding whitespace; line breaks and
 //! other text inside it are kept as typed. Blank text (empty or only
-//! whitespace) is no note: [`set`] stores `NULL`. A note is at most
+//! whitespace) is no note: `edit::set_note` stores `NULL`. A note is at most
 //! [`MAX_USER_NOTE_LEN`] characters once trimmed. The schema can't check
 //! that limit without rebuilding `"transaction"`, so it holds for notes
-//! written through this module.
+//! written as a [`UserNote`].
 //!
 //! The user's note isn't sent over MCP by default (`AGENTS.md` →
 //! Invariants), and a note read back is untrusted text, matched at most,
@@ -22,7 +22,7 @@
 
 use std::fmt;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::OptionalExtension;
 
 use crate::db::Database;
 use crate::id::TransactionId;
@@ -88,23 +88,6 @@ pub enum Error {
     Database(#[from] rusqlite::Error),
 }
 
-/// Sets the user's note on a transaction from what they typed. Blank text
-/// clears it. Returns the note as stored (`None` when cleared).
-pub fn set(
-    db: &mut Database,
-    transaction: TransactionId,
-    text: &str,
-) -> Result<Option<UserNote>, Error> {
-    let note = UserNote::new(text)?;
-    write(db.conn(), transaction, note.as_ref())?;
-    Ok(note)
-}
-
-/// Clears the user's note on a transaction.
-pub fn clear(db: &mut Database, transaction: TransactionId) -> Result<(), Error> {
-    write(db.conn(), transaction, None)
-}
-
 /// The user's note on a transaction, `None` when there is none. Never the
 /// imported note.
 pub fn get(db: &Database, transaction: TransactionId) -> Result<Option<String>, Error> {
@@ -116,21 +99,6 @@ pub fn get(db: &Database, transaction: TransactionId) -> Result<Option<String>, 
         )
         .optional()?
         .ok_or(Error::TransactionNotFound(transaction))
-}
-
-fn write(
-    conn: &Connection,
-    transaction: TransactionId,
-    note: Option<&UserNote>,
-) -> Result<(), Error> {
-    let changed = conn.execute(
-        "UPDATE \"transaction\" SET user_note = ?1 WHERE id = ?2",
-        params![note.map(UserNote::as_str), transaction],
-    )?;
-    if changed == 0 {
-        return Err(Error::TransactionNotFound(transaction));
-    }
-    Ok(())
 }
 
 #[cfg(test)]

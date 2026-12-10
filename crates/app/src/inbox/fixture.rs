@@ -13,7 +13,6 @@ use orre_core::id::{AccountId, TransactionId};
 use orre_core::inbox::{self, NewSuggestion, SuggestionKind, own};
 use orre_core::manual::{self, ManualTransaction};
 use orre_core::mcp_client::{self, ClientName};
-use orre_core::merchant::{self, DisplayName};
 use orre_core::money::{Currency, Money};
 use orre_core::rule::{self, AmountBounds, MatchField, MatchKind, Pattern, RuleAction};
 use serde_json::{Value, json};
@@ -163,12 +162,7 @@ pub fn seed(db: &mut Database) {
         let merchant = text.trim_end_matches(" LONDON");
         let row = s.row_on(current, day, minor, merchant, text, None);
         if text.contains("PASS") {
-            merchant::set_user_name(
-                s.db,
-                row,
-                &DisplayName::new("Lime monthly pass").expect("a name"),
-            )
-            .expect("naming the pass");
+            orre_core::edit::set_merchant(s.db, row, "Lime monthly pass").expect("naming the pass");
         }
     }
     let to_current = s.row_on(

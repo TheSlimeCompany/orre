@@ -269,7 +269,7 @@ pub fn split_row(fixture: &Fixture, transaction: TransactionId, lines: &[(i64, O
             )
         })
         .collect();
-    orre_core::split::set(&mut db, transaction, &lines).unwrap();
+    orre_core::edit::set_split(&mut db, transaction, &lines).unwrap();
 }
 
 /// A confirmed refund of `minor` from `inflow` to `purchase`.
@@ -298,7 +298,7 @@ pub fn tag_row(fixture: &Fixture, transaction: TransactionId, name: &str, privat
         Some(tag) => tag.id,
         None => tag::create(&mut db, &name, private).unwrap(),
     };
-    tag::add_to_transaction(&mut db, transaction, id).unwrap();
+    orre_core::edit::add_tag(&mut db, transaction, id).unwrap();
 }
 
 fn transaction_currency(fixture: &Fixture, transaction: TransactionId) -> Currency {

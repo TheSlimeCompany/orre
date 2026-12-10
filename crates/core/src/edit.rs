@@ -14,7 +14,7 @@
 //! Splits, tags, notes and names are user text or the user's choices:
 //! nothing here logs them, and errors never quote them.
 //!
-//! - **Splits** go through the same checks as [`split::set`] (not a
+//! - **Splits** go through the same checks as [`split::validate`] (not a
 //!   transfer, not linked money in, lines in the amount's sign and currency
 //!   summing to it exactly, the categories exist). Splitting clears the
 //!   transaction's own category and share first, in the same batch, so
@@ -28,6 +28,8 @@
 //! - **The display merchant**: a name the user types is theirs
 //!   (`merchant_display_source = user`) and no recompute changes it; blank
 //!   goes back to the name derived from the bank's text and the aliases.
+//!   A name is a [`DisplayName`]: at most 200 characters once trimmed, no
+//!   control character ([`Error::MerchantName`]).
 //! - **Saving the details form**: [`save_details`] sets the display
 //!   merchant, the note and the tags (a target set) in one change batch, so
 //!   one undo reverts them together; a refused field saves none of them.
@@ -57,7 +59,7 @@ use crate::change::{
 use crate::db::Database;
 use crate::id::{ChangeBatchId, LinkId, TagId, TransactionId};
 use crate::link::{self, NewLink, ShareLabel, Sharing};
-use crate::merchant::DisplayName;
+use crate::merchant::{DisplayName, DisplayNameError};
 use crate::note::{NoteError, UserNote};
 use crate::split::{self, SplitLine};
 use crate::tag::{self, TagName, TagNameError};
@@ -84,6 +86,11 @@ pub enum Error {
     #[error(transparent)]
     Link(#[from] link::Error),
 
+    /// A merchant name [`DisplayName::new`] refuses (not a blank one: that
+    /// goes back to the derived name).
+    #[error(transparent)]
+    MerchantName(DisplayNameError),
+
     #[error("database error: {0}")]
     Database(#[from] rusqlite::Error),
 }
@@ -106,12 +113,13 @@ fn record(
     db: &mut Database,
     edit: impl FnOnce(&Connection, &mut Recorder) -> Result<(), Error>,
 ) -> Result<Option<ChangeBatchId>, Error> {
+    let source = db.source();
     let tx = db
         .conn_mut()
         .transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut recorder = Recorder::new(ChangeKind::BulkEdit);
     edit(&tx, &mut recorder)?;
-    let batch = recorder.finish(&tx)?;
+    let batch = recorder.finish(&tx, source)?;
     tx.commit()?;
     Ok(batch)
 }
@@ -280,7 +288,7 @@ pub fn set_merchant(
     transaction: TransactionId,
     text: &str,
 ) -> Result<Option<ChangeBatchId>, Error> {
-    let value = merchant_value(text);
+    let value = merchant_value(text)?;
     record(db, |conn, recorder| {
         recorder.set(conn, transaction, value)?;
         Ok(())
@@ -288,19 +296,20 @@ pub fn set_merchant(
 }
 
 /// The display merchant value for what the user typed: theirs, or, when
-/// blank, the derived name.
-fn merchant_value(text: &str) -> Value {
-    // A display name is refused only when blank.
-    Value::Merchant(match DisplayName::new(text).ok() {
-        Some(name) => MerchantValue {
+/// blank, the derived name. Any other name [`DisplayName::new`] refuses
+/// is [`Error::MerchantName`].
+fn merchant_value(text: &str) -> Result<Value, Error> {
+    Ok(Value::Merchant(match DisplayName::new(text) {
+        Ok(name) => MerchantValue {
             name: Some(name.as_str().to_owned()),
             source: Some(NameSource::User),
         },
-        None => MerchantValue {
+        Err(DisplayNameError::Blank) => MerchantValue {
             name: None,
             source: None,
         },
-    })
+        Err(error) => return Err(Error::MerchantName(error)),
+    }))
 }
 
 /// What the inspector's details form saves at once ([`save_details`]).
@@ -350,15 +359,15 @@ impl fmt::Debug for DetailsEdit {
 /// Saves `edit` to `transaction`: its name, then its note, then its tags,
 /// in one DB transaction and one undoable change batch, so
 /// [`change::undo`] reverts them together. `None` when nothing changed.
-/// A refused field (a note over the limit, a tag that doesn't exist)
-/// saves nothing, and so does an edit of a row that isn't there, even an
+/// A refused field (a name over the cap or with a control character, a
+/// note over the limit, a tag that doesn't exist) saves nothing, and so does an edit of a row that isn't there, even an
 /// empty one.
 pub fn save_details(
     db: &mut Database,
     transaction: TransactionId,
     edit: &DetailsEdit,
 ) -> Result<Option<ChangeBatchId>, Error> {
-    let name = edit.name.as_deref().map(merchant_value);
+    let name = edit.name.as_deref().map(merchant_value).transpose()?;
     let note = edit.note.as_deref().map(note_value).transpose()?;
     record(db, |conn, recorder| {
         // A missing row is refused even when no field would change.
@@ -403,12 +412,13 @@ fn set_tags(
 
 /// The `links` fields a link between `inflow` and `target` can change:
 /// the inflow's, and those of every other payment with a link to the
-/// purchase (a suggestion that no longer fits is dropped).
-fn link_fields(
+/// purchase (a suggestion that no longer fits is dropped). The links paths
+/// outside this module log the same set (`inbox::approve`).
+pub(crate) fn link_fields(
     conn: &Connection,
     inflow: TransactionId,
     target: Option<TransactionId>,
-) -> Result<Vec<(TransactionId, Field)>, Error> {
+) -> rusqlite::Result<Vec<(TransactionId, Field)>> {
     let mut inflows = vec![inflow];
     if let Some(target) = target {
         let mut statement = conn.prepare(

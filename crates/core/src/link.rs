@@ -36,7 +36,8 @@
 //!   it like refunds. Balances and the transactions table stay gross.
 //! - **Shared, claimed back or just me**, one per transaction
 //!   ([`set_sharing`]), for money out only. A split purchase shares per line
-//!   ([`set_line_share`]); claiming one back covers the whole purchase.
+//!   (each line's share, set with the split: `edit::set_split`); claiming
+//!   one back covers the whole purchase.
 //! - **Owed to you** ([`owed_by_label`], [`outstanding_claims`],
 //!   [`owed_total`]): per share label and currency, the others' part of
 //!   shared costs (less what refunds of them returned) minus confirmed
@@ -643,7 +644,7 @@ pub fn owed_to(db: &Database, label: &ShareLabel, currency: Currency) -> Result<
 /// Sets how `transaction` is shared, in one DB transaction: its share and
 /// label, and whether it is claimed back, which exclude each other. Shared
 /// and claimed back are for money out outside a transfer. A split
-/// transaction is shared per line ([`set_line_share`]): `Shared` is refused,
+/// transaction is shared per line (its split's lines): `Shared` is refused,
 /// and `JustMe` and `ClaimBack` clear its lines' shares.
 pub fn set_sharing(
     db: &mut Database,
@@ -706,7 +707,15 @@ pub(crate) fn set_sharing_in(
 
 /// Sets or clears (`None`) split line `split`'s share. The transaction is
 /// money out and not claimed back as a whole.
-pub fn set_line_share(
+///
+/// Not logged, and no production code calls it: a line's share is set with
+/// the split (`edit::set_split`, logged). Kept for its tests until SLI-227
+/// settles the unlogged link writers.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no production caller: tests only (SLI-227)")
+)]
+pub(crate) fn set_line_share(
     db: &mut Database,
     split: SplitId,
     share: Option<&LineShare>,

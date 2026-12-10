@@ -543,20 +543,32 @@ fn an_edit_of_a_row_that_isnt_there_is_refused_even_when_empty() {
 }
 
 #[test]
-fn control_characters_are_saved_as_set_merchant_and_set_note_save_them() {
+fn control_characters_are_treated_as_set_merchant_and_set_note_treat_them() {
     let mut fixture = Fixture::new();
     let one_by_one = fixture.manual(-5216, None);
     let at_once = fixture.manual(-5216, None);
     let name = "\tWait\u{7}rose\u{1b}[0m\r\n";
     let note = " Card\u{0}for\r\nMum\u{1b}\t";
+    let refused = |result: Result<Option<ChangeBatchId>, Error>| {
+        matches!(
+            result,
+            Err(Error::MerchantName(DisplayNameError::ControlCharacter))
+        )
+    };
 
-    set_merchant(&mut fixture.db, one_by_one, name).unwrap();
-    set_note(&mut fixture.db, one_by_one, note).unwrap();
-    let edit = DetailsEdit {
+    // A name with a control character is refused by both (SLI-228), and
+    // the save writes nothing, its note included.
+    assert!(refused(set_merchant(&mut fixture.db, one_by_one, name)));
+    let mut edit = DetailsEdit {
         name: Some(name.into()),
         note: Some(note.into()),
         tags: None,
     };
+    assert!(refused(save_details(&mut fixture.db, at_once, &edit)));
+    assert_eq!(fixture.details(at_once), fixture.details(one_by_one));
+    // A note keeps them, the same either way.
+    set_note(&mut fixture.db, one_by_one, note).unwrap();
+    edit.name = None;
     save_details(&mut fixture.db, at_once, &edit)
         .unwrap()
         .unwrap();

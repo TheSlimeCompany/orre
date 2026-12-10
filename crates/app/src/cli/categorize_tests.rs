@@ -17,7 +17,7 @@ use orre_core::link::{self, LinkKind, LinkTarget, NewLink};
 use orre_core::manual::{self, ManualTransaction};
 use orre_core::mcp_client::ClientName;
 use orre_core::money::{Currency, Money};
-use orre_core::split::{self, SplitLine};
+use orre_core::split::SplitLine;
 use tempfile::TempDir;
 
 use super::*;
@@ -194,7 +194,7 @@ fn refuses_unknown_ids_and_keys_and_writes_nothing() {
     let scratch = Scratch::new();
     let tesco = scratch.row(1, -2000, "Tesco");
     let split_row = scratch.row(2, -1000, "Market");
-    split::set(
+    orre_core::edit::set_split(
         &mut scratch.db(),
         split_row,
         &[
@@ -203,6 +203,8 @@ fn refuses_unknown_ids_and_keys_and_writes_nothing() {
         ],
     )
     .unwrap();
+    // The split is the setup's own edit, one batch.
+    let batches = scratch.batches();
     let tesco_id = tesco.to_string();
     let split_id = split_row.to_string();
 
@@ -240,7 +242,7 @@ fn refuses_unknown_ids_and_keys_and_writes_nothing() {
     );
 
     assert_eq!(scratch.category(tesco), None);
-    assert_eq!(scratch.batches(), 0);
+    assert_eq!(scratch.batches(), batches);
 
     // Without a database, it creates none.
     let empty = tempfile::tempdir().unwrap();
@@ -391,4 +393,29 @@ fn the_third_identical_edit_files_orres_rule_suggestion() {
     // It shows in the inbox, from Orre.
     let list = scratch.ok(&["inbox"]);
     assert!(list.contains("Orre"), "{list}");
+}
+
+/// SLI-174 F6: `orre categorize` is logged as the CLI's; the same database
+/// opened without saying, as the app opens it, logs as the app's.
+#[test]
+fn categorizing_is_logged_as_the_clis() {
+    use orre_core::change::Field;
+    use orre_core::change_log::{self, LogField, Source};
+
+    let scratch = Scratch::new();
+    let tesco = scratch.row(1, -2000, "Tesco");
+    scratch.ok(&["categorize", &tesco.to_string(), "food.groceries"]);
+    orre_core::edit::set_note(&mut scratch.db(), tesco, "weekly shop").unwrap();
+
+    let entries = change_log::history(&scratch.db(), tesco).unwrap().entries;
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| (entry.field, entry.source, entry.batch.is_some()))
+            .collect::<Vec<_>>(),
+        [
+            (LogField::Tracked(Field::Category), Source::Cli, true),
+            (LogField::Tracked(Field::UserNote), Source::App, true),
+        ]
+    );
 }
