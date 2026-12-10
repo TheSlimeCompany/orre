@@ -260,7 +260,10 @@ per call through its own store and changes data only through core.
   field) opens `CategoryCombobox` 4px under it: options (`ComboOption`, the typed letters
   in 500 `ink`), "New category …", "Mark as a transfer…", the hint strip, and an optional
   top line for a selection; `ComboItem` names the active item. Shared with SLI-165's
-  review row. Not yet drawn by the Ledger.
+  review row. `OpenedRow` is the `surface` panel under an opened row: slots for the
+  user's fields and (under them) SLI-204's details, the bank's facts (`BankFact`) under
+  "From the bank · not editable" with an optional history child (SLI-174), and the foot
+  (Exclude…, Mark as a transfer…; status, Cancel, Save). Not yet drawn by the Ledger.
 - `ui::list` (U.6): the keyboard behaviour every list shares. A view declares its
   list's keys as a `list::Keys` constant (↑↓, optionally Home/End and ⇧↑⇧↓) and binds
   them in its `init`; `on_list_move` hands it one `list::Move` per key; `list::step`

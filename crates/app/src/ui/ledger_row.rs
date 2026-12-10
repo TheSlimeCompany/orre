@@ -24,10 +24,12 @@ use crate::ui::icon::Glyph;
 use crate::ui::text::TextRoleExt as _;
 
 mod combobox;
+mod opened;
 
 pub use combobox::{
     CategoryCellEditor, CategoryCombobox, ComboItem, ComboOption, HINTS, MARK_AS_TRANSFER,
 };
+pub use opened::{BankFact, FROM_THE_BANK, NOTE_WIDTH, OpenedRow, bank_width, description_inset};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
