@@ -1,5 +1,7 @@
 //! Tests for the inspector's edits: each is one undoable change batch.
 
+use std::collections::BTreeSet;
+
 use chrono::NaiveDate;
 use tempfile::TempDir;
 
@@ -320,4 +322,178 @@ fn a_typed_merchant_is_the_users_and_blank_goes_back_to_the_derived_name() {
     assert_eq!(fixture.display(id).0.as_deref(), Some("Waitrose"));
     change::undo(&mut fixture.db, batch).unwrap();
     assert_eq!(fixture.display(id), derived);
+}
+
+// Saving the inspector's details (SLI-153) ----------------------------------
+
+impl Fixture {
+    fn tag(&mut self, name: &str) -> TagId {
+        tag::create(&mut self.db, &TagName::new(name).unwrap(), false).unwrap()
+    }
+
+    fn batches(&self) -> usize {
+        change::list(&self.db).unwrap().len()
+    }
+
+    /// The row's name, note and tags, to compare before and after.
+    fn details(&self, id: TransactionId) -> (DisplayState, Option<String>, Vec<String>) {
+        (
+            self.display(id),
+            crate::note::get(&self.db, id).unwrap(),
+            self.tag_names(id),
+        )
+    }
+}
+
+type DisplayState = (Option<String>, Option<String>);
+
+fn tags(ids: &[TagId]) -> Option<BTreeSet<TagId>> {
+    Some(ids.iter().copied().collect())
+}
+
+#[test]
+fn two_fields_in_one_save_make_one_undo_step() {
+    let mut fixture = Fixture::new();
+    let id = fixture.manual(-5216, None);
+    let weekly = fixture.tag("Weekly shop");
+    let before = fixture.details(id);
+    let batches = fixture.batches();
+
+    let edit = DetailsEdit {
+        name: Some(" Waitrose ".into()),
+        note: Some(" Card for Mum ".into()),
+        tags: tags(&[weekly]),
+    };
+    let saved = save_details(&mut fixture.db, id, &edit).unwrap();
+    let batch = saved.batch.expect("a change");
+    assert_eq!(fixture.batches(), batches + 1);
+    assert_eq!(change::items(&fixture.db, batch).unwrap().len(), 3);
+    assert_eq!(
+        fixture.details(id),
+        (
+            (Some("Waitrose".into()), Some("user".into())),
+            Some("Card for Mum".into()),
+            vec!["Weekly shop".to_owned()],
+        )
+    );
+
+    change::undo(&mut fixture.db, batch).unwrap();
+    assert_eq!(fixture.details(id), before);
+}
+
+#[test]
+fn a_failure_on_a_later_field_leaves_the_row_untouched() {
+    let mut fixture = Fixture::new();
+    let id = fixture.manual(-5216, None);
+    let weekly = fixture.tag("Weekly shop");
+    add_tag(&mut fixture.db, id, weekly).unwrap();
+    let before = fixture.details(id);
+    let batches = fixture.batches();
+    let tag_count = tag::list(&fixture.db).unwrap().len();
+
+    let missing = TagId::new(9999);
+    let edit = DetailsEdit {
+        name: Some("Waitrose".into()),
+        note: Some("Card for Mum".into()),
+        tags: tags(&[weekly, missing]),
+    };
+    assert!(matches!(
+        save_details(&mut fixture.db, id, &edit),
+        Err(Error::Tag(tag::Error::NotFound(tag))) if tag == missing
+    ));
+    assert_eq!(fixture.details(id), before);
+    assert_eq!(fixture.batches(), batches);
+    assert_eq!(tag::list(&fixture.db).unwrap().len(), tag_count);
+
+    // A note over the limit is refused too, and nothing is written.
+    let edit = DetailsEdit {
+        name: Some("Waitrose".into()),
+        note: Some("x".repeat(2001)),
+        tags: None,
+    };
+    assert!(matches!(
+        save_details(&mut fixture.db, id, &edit),
+        Err(Error::Note(_))
+    ));
+    assert_eq!(fixture.details(id), before);
+    assert_eq!(fixture.batches(), batches);
+}
+
+#[test]
+fn a_no_op_writes_nothing() {
+    let mut fixture = Fixture::new();
+    let id = fixture.manual(-5216, None);
+    let a = fixture.tag("A");
+    let b = fixture.tag("B");
+    set_merchant(&mut fixture.db, id, "Waitrose").unwrap();
+    set_note(&mut fixture.db, id, "Card for Mum").unwrap();
+    add_tag(&mut fixture.db, id, b).unwrap();
+    add_tag(&mut fixture.db, id, a).unwrap();
+    let before = fixture.details(id);
+    let batches = fixture.batches();
+
+    let nothing = save_details(&mut fixture.db, id, &DetailsEdit::default()).unwrap();
+    assert_eq!(nothing, Saved { batch: None });
+
+    // The same values, as typed (padded) and with the tags in another order.
+    let same = DetailsEdit {
+        name: Some("  Waitrose ".into()),
+        note: Some(" Card for Mum  ".into()),
+        tags: tags(&[b, a]),
+    };
+    assert_eq!(
+        save_details(&mut fixture.db, id, &same).unwrap(),
+        Saved { batch: None }
+    );
+    assert_eq!(fixture.details(id), before);
+    assert_eq!(fixture.batches(), batches);
+}
+
+#[test]
+fn tags_are_added_and_removed_from_the_target_set() {
+    let mut fixture = Fixture::new();
+    let id = fixture.manual(-5216, None);
+    let a = fixture.tag("A");
+    let b = fixture.tag("B");
+    let c = fixture.tag("C");
+    add_tag(&mut fixture.db, id, a).unwrap();
+    add_tag(&mut fixture.db, id, b).unwrap();
+    let batches = fixture.batches();
+
+    let edit = DetailsEdit {
+        tags: tags(&[c, b]),
+        ..DetailsEdit::default()
+    };
+    let batch = save_details(&mut fixture.db, id, &edit)
+        .unwrap()
+        .batch
+        .unwrap();
+    assert_eq!(fixture.batches(), batches + 1);
+    assert_eq!(fixture.tag_names(id), ["B", "C"]);
+    // Neither tag itself went anywhere.
+    assert!(tag::get(&fixture.db, a).is_ok());
+
+    change::undo(&mut fixture.db, batch).unwrap();
+    assert_eq!(fixture.tag_names(id), ["A", "B"]);
+}
+
+#[test]
+fn a_saved_edit_survives_reopening_the_file() {
+    let mut fixture = Fixture::new();
+    let id = fixture.manual(-5216, None);
+    let weekly = fixture.tag("Weekly shop");
+    let edit = DetailsEdit {
+        name: Some("Waitrose".into()),
+        note: Some("Card for Mum".into()),
+        tags: tags(&[weekly]),
+    };
+    save_details(&mut fixture.db, id, &edit).unwrap();
+    let saved = fixture.details(id);
+
+    let Fixture { db, account, _dir } = fixture;
+    drop(db);
+    let db = Database::open(&_dir.path().join("orre.db")).unwrap();
+    let reopened = Fixture { db, account, _dir };
+    assert_eq!(reopened.details(id), saved);
+    assert_eq!(saved.1.as_deref(), Some("Card for Mum"));
 }

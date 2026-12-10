@@ -28,6 +28,9 @@
 //! - **The display merchant**: a name the user types is theirs
 //!   (`merchant_display_source = user`) and no recompute changes it; blank
 //!   goes back to the name derived from the bank's text and the aliases.
+//! - **Saving the details form**: [`save_details`] sets the display
+//!   merchant, the note and the tags (a target set) in one change batch, so
+//!   one undo reverts them together; a refused field saves none of them.
 //! - **Links and shares** (M3.11): [`link()`], [`confirm_links`],
 //!   [`reject_links`] (unlink, "Not a refund"), [`set_sharing`] and
 //!   [`rename_person`] run core's own `link` code, with its checks and
@@ -41,6 +44,8 @@
 mod link_tests;
 #[cfg(test)]
 mod tests;
+
+use std::collections::BTreeSet;
 
 use rusqlite::{Connection, TransactionBehavior};
 
@@ -253,15 +258,17 @@ pub fn set_note(
     transaction: TransactionId,
     text: &str,
 ) -> Result<Option<ChangeBatchId>, Error> {
-    let note = UserNote::new(text)?;
+    let note = note_value(text)?;
     record(db, |conn, recorder| {
-        recorder.set(
-            conn,
-            transaction,
-            Value::UserNote(note.map(|note| note.as_str().to_owned())),
-        )?;
+        recorder.set(conn, transaction, note)?;
         Ok(())
     })
+}
+
+/// The note value for what the user typed ([`UserNote`]: blank clears).
+fn note_value(text: &str) -> Result<Value, NoteError> {
+    let note = UserNote::new(text)?;
+    Ok(Value::UserNote(note.map(|note| note.as_str().to_owned())))
 }
 
 /// Names `transaction`'s merchant as the user typed it, or, when blank,
@@ -272,8 +279,18 @@ pub fn set_merchant(
     transaction: TransactionId,
     text: &str,
 ) -> Result<Option<ChangeBatchId>, Error> {
+    let value = merchant_value(text);
+    record(db, |conn, recorder| {
+        recorder.set(conn, transaction, value)?;
+        Ok(())
+    })
+}
+
+/// The display merchant value for what the user typed: theirs, or, when
+/// blank, the derived name.
+fn merchant_value(text: &str) -> Value {
     // A display name is refused only when blank.
-    let value = match DisplayName::new(text).ok() {
+    Value::Merchant(match DisplayName::new(text).ok() {
         Some(name) => MerchantValue {
             name: Some(name.as_str().to_owned()),
             source: Some(NameSource::User),
@@ -282,11 +299,79 @@ pub fn set_merchant(
             name: None,
             source: None,
         },
-    };
-    record(db, |conn, recorder| {
-        recorder.set(conn, transaction, Value::Merchant(value))?;
-        Ok(())
     })
+}
+
+/// What the inspector's details form saves at once ([`save_details`]).
+/// `None` leaves a field as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DetailsEdit {
+    /// The display merchant as typed, as [`set_merchant`] takes it: blank
+    /// goes back to the derived name.
+    pub name: Option<String>,
+    /// The note as typed, as [`set_note`] takes it: blank clears it.
+    pub note: Option<String>,
+    /// The tags the row should have, each an existing tag: the ones it
+    /// lacks are linked and the others unlinked. The current set is no
+    /// change.
+    pub tags: Option<BTreeSet<TagId>>,
+}
+
+/// What [`save_details`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Saved {
+    /// The undoable change batch, `None` when nothing changed.
+    pub batch: Option<ChangeBatchId>,
+}
+
+/// Saves `edit` to `transaction`: its name, then its note, then its tags,
+/// in one DB transaction and one undoable change batch, so
+/// [`change::undo`] reverts them together. A refused field (a note over
+/// the limit, a tag that doesn't exist) saves nothing.
+pub fn save_details(
+    db: &mut Database,
+    transaction: TransactionId,
+    edit: &DetailsEdit,
+) -> Result<Saved, Error> {
+    let name = edit.name.as_deref().map(merchant_value);
+    let note = edit.note.as_deref().map(note_value).transpose()?;
+    let batch = record(db, |conn, recorder| {
+        if let Some(name) = name {
+            recorder.set(conn, transaction, name)?;
+        }
+        if let Some(note) = note {
+            recorder.set(conn, transaction, note)?;
+        }
+        if let Some(target) = &edit.tags {
+            set_tags(conn, recorder, transaction, target)?;
+        }
+        Ok(())
+    })?;
+    Ok(Saved { batch })
+}
+
+/// Gives `transaction` exactly the tags in `target`, which must exist:
+/// tags it keeps stay where they are and new ones go after them, as
+/// [`add_tag`] links one. Records nothing when it has these tags already.
+fn set_tags(
+    conn: &Connection,
+    recorder: &mut Recorder,
+    transaction: TransactionId,
+    target: &BTreeSet<TagId>,
+) -> Result<(), Error> {
+    let mut tags = tags(conn, transaction)?;
+    if tags.iter().copied().collect::<BTreeSet<_>>() == *target {
+        return Ok(());
+    }
+    tags.retain(|have| target.contains(have));
+    for &tag in target {
+        if !tags.contains(&tag) {
+            tag_exists(conn, tag)?;
+            tags.push(tag);
+        }
+    }
+    recorder.set(conn, transaction, Value::Tags(tags))?;
+    Ok(())
 }
 
 // Links and shares (M3.11) ---------------------------------------------------
