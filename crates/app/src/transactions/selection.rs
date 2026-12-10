@@ -109,6 +109,13 @@ impl<Id: Copy + Ord> Selection<Id> {
         self.anchor = self.current;
     }
 
+    /// Selects nothing and puts the keyboard row down: no row in hand.
+    pub fn release(&mut self) {
+        self.selected.clear();
+        self.current = None;
+        self.anchor = None;
+    }
+
     pub fn contains(&self, id: Id) -> bool {
         self.selected.contains(&id)
     }
@@ -241,6 +248,21 @@ mod tests {
         assert_eq!(selection.current(), Some(30));
         selection.move_by(Move::DOWN, &ORDER);
         assert_eq!(selected(&selection), [40]);
+    }
+
+    #[test]
+    fn release_puts_the_keyboard_row_down_too() {
+        let mut selection = Selection::default();
+        selection.set([20, 30]);
+        selection.release();
+        assert!(selection.is_empty());
+        assert_eq!(selection.current(), None);
+        selection.move_by(Move::DOWN, &ORDER);
+        assert_eq!(
+            selected(&selection),
+            [10],
+            "the keys start again at the top"
+        );
     }
 
     #[test]

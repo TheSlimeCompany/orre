@@ -263,7 +263,11 @@ per call through its own store and changes data only through core.
   review row. `OpenedRow` is the `surface` panel under an opened row: slots for the
   user's fields and (under them) SLI-204's details, the bank's facts (`BankFact`) under
   "From the bank · not editable" with an optional history child (SLI-174), and the foot
-  (Exclude…, Mark as a transfer…; status, Cancel, Save). Not yet drawn by the Ledger.
+  (Exclude…, Mark as a transfer…; status, Cancel, Save). `LedgerHeader` is the 32px row
+  of column titles (sortable, the same lanes as the rows), and `LedgerFooter` the 40px
+  `sheet-footer` footer in two lanes that never swap: `FooterLeft` (what's said at rest,
+  what changed with Undo ⌘Z, a failed save with its action, or the selection's count and
+  total) on the left, key hints or actions on the right.
 - Shared 0.2 components A (SLI-200), opt-in beside 0.1 unless noted: `ui::checkbox`
   (0.2 only; skins `gpui-base`'s checkbox; the box on the left, the whole row clickable;
   Space and Enter each toggle once through `toggle::GuardedKeys`, the SLI-157 held-key
@@ -322,6 +326,12 @@ per call through its own store and changes data only through core.
 - `transactions.rs`, opening the database through `transactions::store::TransactionStore`
   (the register on a background thread). Filtered by the accounts panel and its chips,
   sorted within each day, categories set in place.
+- `transactions/ledger.rs` (SLI-153): the Ledger as a full-width register of
+  `ui::ledger_row` rows with no day headers, the Account column dropped below 1120px of
+  register (measured with a `canvas`), and the `LedgerFooter` as its only bar (the
+  floating bulk-action and undo bars aren't drawn on the Ledger). The old side pane
+  (`transactions/inspector.rs`) is drawn only to inspect an account or say rows went,
+  with no row in hand (`TransactionsView::draws_inspector`).
 - `transactions/write.rs`, the edit pipeline: `TransactionsView::write`/`query`, a
   policy plus one core call (e.g. `inbox::own::recategorize`, `change::undo`). Every
   change goes through it.

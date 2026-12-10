@@ -607,10 +607,7 @@ fn an_error_on_a_row_left_goes_to_the_failure_bar(cx: &mut TestAppContext) {
         description.bar,
         Some(BarDescription::Failed {
             message: "Couldn't save the change to Amazon Marketplace".to_owned(),
-            actions: vec![
-                describe::Action::button("Show", true),
-                describe::Action::button("Dismiss", true),
-            ],
+            actions: vec![describe::Action::button("Show", true),],
         }),
         "the failure bar takes the undo bar's place"
     );

@@ -210,7 +210,7 @@ fn marking_two_rows_confirms_a_pair_and_undo_unpairs_it(cx: &mut TestAppContext)
     assert!(description.row(scratch.into).unwrap().transfer);
     assert!(events.borrow().contains(&TransactionsEvent::Changed));
 
-    click("undo-change", cx);
+    click("ledger-footer-undo", cx);
 
     assert_eq!(scratch.group_of(scratch.out), None);
     assert_eq!(scratch.group_of(scratch.into), None);
@@ -316,7 +316,7 @@ fn the_bar_describes_create_rule_as_enabled(cx: &mut TestAppContext) {
     assert_eq!(
         actions,
         [
-            describe::Action::button("Categorise", true),
+            describe::Action::button("Set category for 2", true),
             describe::Action::button("Mark as transfer", false),
             describe::Action::button("Create rule", true),
             describe::Action::button("Clear selection", true),

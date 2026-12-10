@@ -1086,6 +1086,13 @@ pub mod v0_2 {
         /// The measure of the empty and error block's sentence, "about 440
         /// wide".
         pub const EMPTY_MEASURE: Pixels = px(440.);
+        /// The Ledger's footer, 40px (`DESIGN.md` → "Ledger: a register
+        /// edited in the row").
+        pub const LEDGER_FOOTER: Pixels = px(40.);
+        /// Below this width of register the Ledger drops its Account column,
+        /// 1120px (`DESIGN.md` → "Ledger row"; SLI-153 measures the
+        /// register, not the window).
+        pub const BREAKPOINT_LEDGER_ACCOUNT: Pixels = px(1120.);
     }
 
     /// 0.2 opacity.

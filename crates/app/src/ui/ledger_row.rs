@@ -24,11 +24,13 @@ use crate::ui::icon::Glyph;
 use crate::ui::text::TextRoleExt as _;
 
 mod combobox;
+mod frame;
 mod opened;
 
 pub use combobox::{
     CategoryCellEditor, CategoryCombobox, ComboItem, ComboOption, HINTS, MARK_AS_TRANSFER,
 };
+pub use frame::{FooterLeft, LedgerFooter, LedgerHeader};
 pub use opened::{BankFact, FROM_THE_BANK, NOTE_WIDTH, OpenedRow, bank_width, description_inset};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -267,13 +269,14 @@ pub(crate) fn category_marker(look: CategoryLook, opacity: f32) -> AnyElement {
     }
 }
 
-/// The `hairline-soft` line under each row, inset so it takes no room.
-fn divider() -> Shadow {
+/// A 1px line in `color` under an element, inset so it takes no room: the
+/// `hairline-soft` under each row, the `hairline` under the header.
+fn divider(color: Rgba) -> Shadow {
     Shadow {
         offset_y: px(-1.),
         blur: px(0.),
         spread: px(0.),
-        color: color::HAIRLINE_SOFT,
+        color,
         inset: true,
     }
 }
@@ -538,7 +541,7 @@ impl RenderOnce for LedgerRow {
             .w_full()
             .h(size::ROW)
             .px(spacing::S6)
-            .shadow(vec![divider().box_shadow()])
+            .shadow(vec![divider(color::HAIRLINE_SOFT).box_shadow()])
             .map(|this| match look.fill {
                 Some(fill) => this.bg(fill),
                 None => this.hover(|style| style.bg(color::SURFACE)),

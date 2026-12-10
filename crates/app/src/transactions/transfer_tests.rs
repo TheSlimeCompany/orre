@@ -171,7 +171,7 @@ fn open<'a>(
     setup(cx);
     let store = TransactionStore::new(scratch.path.clone());
     let (view, cx) = cx.add_window_view(move |window, cx| {
-        TransactionsView::new(Source::Database(store), window, cx)
+        TransactionsView::new(Source::Database(store), window, cx).pinned()
     });
     redraw(cx);
     (view, cx)
@@ -205,7 +205,7 @@ fn confirming_a_suggested_pair_settles_the_agents_suggestion_and_undoes(cx: &mut
     assert_eq!(scratch.status(), TransferStatus::Confirmed);
     assert_eq!(scratch.suggestion(), SuggestionStatus::Approved);
     assert!(shows("unpair-transfer", cx));
-    assert!(shows("undo-change", cx));
+    assert!(shows("ledger-footer-undo", cx));
     let description = describe(&view, cx);
     assert_eq!(
         description.undo_message(),
@@ -215,7 +215,7 @@ fn confirming_a_suggested_pair_settles_the_agents_suggestion_and_undoes(cx: &mut
     assert!(row.transfer);
     assert!(row.category.starts_with("Transfer"), "{}", row.category);
 
-    click("undo-change", cx);
+    click("ledger-footer-undo", cx);
     assert_eq!(scratch.status(), TransferStatus::Suggested);
     assert!(shows("confirm-transfer", cx));
 }
@@ -241,7 +241,7 @@ fn unpairing_a_confirmed_pair_and_undoing_it(cx: &mut TestAppContext) {
     click("unpair-transfer", cx);
     assert_eq!(scratch.status(), TransferStatus::Rejected);
 
-    click("undo-change", cx);
+    click("ledger-footer-undo", cx);
     assert_eq!(scratch.status(), TransferStatus::Confirmed);
     assert!(shows("unpair-transfer", cx));
 }
@@ -264,9 +264,9 @@ fn a_refused_undo_keeps_the_bar_and_says_why(cx: &mut TestAppContext) {
     transfer::undo(&mut db, &decision).unwrap();
     drop(db);
 
-    click("undo-change", cx);
+    click("ledger-footer-undo", cx);
     assert_eq!(scratch.status(), TransferStatus::Suggested);
-    assert!(shows("undo-change", cx), "the bar stays");
+    assert!(shows("ledger-footer-undo", cx), "the bar stays");
     // With the reason, in the bar and under the Transfer section.
     let description = describe(&view, cx);
     let message = description.undo_message().unwrap();
@@ -308,7 +308,7 @@ fn refund_links_the_pair_hides_it_and_undo_restores_it(cx: &mut TestAppContext) 
     let message = description.undo_message().unwrap();
     assert!(message.starts_with("Linked as refund: "), "{message}");
 
-    click("undo-change", cx);
+    click("ledger-footer-undo", cx);
 
     assert_eq!(scratch.status(), TransferStatus::Suggested);
     assert!(

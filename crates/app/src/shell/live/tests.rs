@@ -1259,12 +1259,7 @@ fn the_window_shows_what_arrived_and_keeps_what_the_user_was_doing(cx: &mut Test
         panic!("still on Transactions");
     };
     assert_eq!(transactions.toolbar.search, "SHOP");
-    let rows: Vec<_> = transactions
-        .days
-        .iter()
-        .flat_map(|day| &day.rows)
-        .chain(&transactions.flat)
-        .collect();
+    let rows: Vec<_> = transactions.rows.iter().collect();
     let new_row = rows
         .iter()
         .find(|row| row.id == added)

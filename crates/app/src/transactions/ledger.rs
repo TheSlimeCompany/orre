@@ -1,0 +1,424 @@
+//! The Ledger as a full-width register (SLI-153, `DESIGN.md` → "Ledger: a
+//! register edited in the row"): rows drawn with [`LedgerRow`] under a
+//! [`LedgerHeader`], the 40px [`LedgerFooter`] as the only bar, and the
+//! rule for when the old side pane is still drawn.
+
+use gpui_kit::component::Disableable as _;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AnyElement, App, Context, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _,
+    Window, canvas, div, list,
+};
+use orre_core::reporting::register::{RegisterRow, Sort};
+
+use super::present::{self, CellKind};
+use super::{
+    BarText, CREATE_RULE, MARK_AS_TRANSFER, Menu, RowText, SHOW, TransactionsView, linking, source,
+    table_column,
+};
+use crate::format;
+use crate::theme::tokens::color as color_v0_1;
+use crate::theme::tokens::v0_2::{color, size, spacing};
+use crate::ui::button::{Button, ButtonVariant};
+use crate::ui::ledger_row::{
+    CategoryLook, FooterLeft, LedgerCells, LedgerFooter, LedgerHeader, LedgerRow, RowState,
+    category_marker, cell_box,
+};
+use crate::ui::marker::Marker;
+use crate::ui::menu;
+use crate::ui::transaction_row::{SortedBy, TransactionColumn};
+
+/// The footer's element id.
+pub(super) const FOOTER_ID: &str = "ledger-footer";
+/// The header's element id.
+pub(super) const HEADER_ID: &str = "ledger-header";
+/// The selection bar's "Clear selection".
+pub(super) const CLEAR_SELECTION: &str = "Clear selection";
+
+/// The 0.2 swatch for a row's 0.1 marker: a palette colour by its slot
+/// (chart slot n is `cat-n`), `cat-8` (pewter, the neutral swatch) for a
+/// category outside the palette, the hollow swatch for none. A split shows
+/// its largest line's colour.
+pub(super) fn category_look(marker: &Marker) -> CategoryLook {
+    let slot = |fill: gpui_kit::Rgba| {
+        color_v0_1::CHART
+            .iter()
+            .position(|chart| *chart == fill)
+            .and_then(|index| CATEGORY_SWATCHES.get(index).copied())
+            .unwrap_or(color::CAT_8)
+    };
+    match marker {
+        Marker::Colour(fill) | Marker::Split(fill, _) => CategoryLook::Swatch(slot(*fill)),
+        Marker::Other => CategoryLook::Swatch(color::CAT_8),
+        Marker::None => CategoryLook::Uncategorised,
+    }
+}
+
+/// The 0.2 category swatches, in palette order (`DESIGN.md` → "Colour:
+/// category swatches").
+const CATEGORY_SWATCHES: [gpui_kit::Rgba; 8] = [
+    color::CAT_1,
+    color::CAT_2,
+    color::CAT_3,
+    color::CAT_4,
+    color::CAT_5,
+    color::CAT_6,
+    color::CAT_7,
+    color::CAT_8,
+];
+
+/// A row's category cell: the name, how the row counts after it
+/// ("refund", "shared"), and its swatch.
+pub(super) struct CategoryText {
+    pub(super) name: String,
+    pub(super) suffix: Option<String>,
+    pub(super) look: CategoryLook,
+}
+
+impl CategoryText {
+    /// An excluded row keeps its category in its cell, the swatch at half
+    /// opacity; the reason follows the text as a tag ([`cells`]).
+    pub(super) fn of(view: &TransactionsView, row: &RegisterRow) -> Self {
+        let cell = linking::cell(&view.register, row);
+        let (name, look) = match cell.kind {
+            CellKind::Category { name, marker } => (name, category_look(&marker)),
+            CellKind::Repays(text) => (text, CategoryLook::Swatch(color::CAT_8)),
+            CellKind::Uncategorised => ("Uncategorised".to_owned(), CategoryLook::Uncategorised),
+            CellKind::Transfer(text) => (text, CategoryLook::Transfer),
+            CellKind::Excluded(reason) => (reason.to_owned(), CategoryLook::Swatch(color::CAT_8)),
+        };
+        Self {
+            name,
+            suffix: cell.suffix,
+            look,
+        }
+    }
+
+    /// The cell's words: "Eating out · refund".
+    pub(super) fn label(&self) -> String {
+        match &self.suffix {
+            Some(suffix) => format!("{} · {suffix}", self.name),
+            None => self.name.clone(),
+        }
+    }
+}
+
+/// An excluded row's tag: "Excluded · Bank error".
+fn excluded_tag(row: &RegisterRow) -> Option<String> {
+    row.excluded
+        .map(|reason| format!("Excluded · {}", source::reason_label(reason)))
+}
+
+/// The selection bar's category action: "Set category for 3".
+pub(super) fn set_category_for(count: usize) -> String {
+    format!("Set category for {count}")
+}
+
+/// What a row's lanes say.
+pub(super) fn cells(view: &TransactionsView, row: &RegisterRow) -> LedgerCells {
+    let RowText {
+        merchant, amount, ..
+    } = RowText::of(view, row);
+    let category = CategoryText::of(view, row);
+    LedgerCells {
+        date: format::list_date(row.date, view.today).into(),
+        description: merchant.into(),
+        note: row.note.clone().map(SharedString::from),
+        category: category.label().into(),
+        category_look: category.look,
+        account: view
+            .register
+            .account(row.account)
+            .map_or(String::new(), |account| account.name.clone())
+            .into(),
+        amount: amount.into(),
+        money_in: row.amount.minor() > 0,
+        excluded: excluded_tag(row).map(SharedString::from),
+    }
+}
+
+impl TransactionsView {
+    /// Whether the old side pane is drawn on the Ledger: only to inspect an
+    /// account (Accounts → Inspect…) or to say the selected rows went, with
+    /// no row focused or selected. With a row in hand the register is full
+    /// width (SLI-153, option A).
+    pub(super) fn draws_inspector(&self, cx: &App) -> bool {
+        #[cfg(test)]
+        if self.inspector_pinned {
+            return true;
+        }
+        self.selection.is_empty()
+            && self.selection.current().is_none()
+            && (self.removed.is_some() || self.account_inspector(cx).is_some())
+    }
+
+    /// Draws the side pane whatever the Ledger's state: for tests of its
+    /// sections, which the Ledger no longer reaches with a row in hand.
+    #[cfg(test)]
+    pub(super) fn pin_inspector(&mut self, cx: &mut Context<Self>) {
+        self.inspector_pinned = true;
+        cx.notify();
+    }
+
+    /// The view with the side pane pinned ([`Self::pin_inspector`]).
+    #[cfg(test)]
+    pub(super) fn pinned(mut self) -> Self {
+        self.inspector_pinned = true;
+        self
+    }
+
+    /// Whether the register has room for its Account column: not while
+    /// filtered to one account, nor below 1120px of register.
+    pub(super) fn account_column(&self) -> bool {
+        self.filter.account.is_none()
+            && self
+                .register_width
+                .is_none_or(|width| width >= size::BREAKPOINT_LEDGER_ACCOUNT)
+    }
+
+    /// Notes the register's width as laid out, drawing again when it
+    /// crosses what [`Self::account_column`] asks.
+    fn measured(&mut self, width: Pixels, cx: &mut Context<Self>) {
+        if self.register_width != Some(width) {
+            self.register_width = Some(width);
+            cx.notify();
+        }
+    }
+
+    /// The register's width, measured where it's laid out: a `canvas` that
+    /// fills it and paints nothing.
+    fn measure(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        canvas(
+            move |bounds, _, cx| {
+                view.update(cx, |this, cx| this.measured(bounds.size.width, cx))
+                    .ok();
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+
+    pub(super) fn render_ledger_row(
+        &self,
+        index: usize,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let row = &self.register.rows()[index];
+        let id = row.id;
+        let editable = RowText::of(self, row).editable;
+        let cells = cells(self, row);
+        let state = if self.selection.current() == Some(id) {
+            RowState::Focused
+        } else {
+            RowState::Rest
+        };
+        let selected = self.selection.len() > 1 && self.selection.contains(id);
+        let menu_open = self.menu == Some(Menu::Row(id));
+        let editor = menu_open.then(|| {
+            // The category's own cell, with the category menu under it.
+            div()
+                .relative()
+                .child(
+                    cell_box()
+                        .bg(color::GROUND)
+                        .child(category_marker(cells.category_look, 1.))
+                        .child(cells.category.clone()),
+                )
+                .child(menu::below(
+                    size::CELL_EDITOR + spacing::S1,
+                    self.menu_list(Menu::Row(id), cx),
+                ))
+        });
+        LedgerRow::new(format!("txn-{id}"), cells)
+            .state(state)
+            .select_box(selected)
+            .account_column(self.account_column())
+            .when_some(editor, |this, editor| this.category_editor(editor))
+            .on_click(
+                cx.listener(move |this, event, window, cx| this.click_row(id, event, window, cx)),
+            )
+            .when(editable, |this| {
+                this.on_category_click(cx.listener(move |this, _, window, cx| {
+                    this.selection.set([id]);
+                    this.open(Menu::Row(id), window, cx);
+                }))
+            })
+            .into_any_element()
+    }
+
+    pub(super) fn render_ledger_header(&self, cx: &mut Context<Self>) -> LedgerHeader {
+        let view = cx.entity().downgrade();
+        let header = LedgerHeader::new(HEADER_ID)
+            .account_column(self.account_column())
+            .on_sort(move |column, by, window, cx| {
+                view.update(cx, |this, cx| {
+                    this.sort_by(column, cx);
+                    if by == SortedBy::Click {
+                        this.focus.clone().focus(window, cx);
+                    }
+                })
+                .ok();
+            })
+            .focus(self.column_focus.clone());
+        match self.sort {
+            // The register's own order: newest first.
+            Sort::Default => header.sorted(TransactionColumn::Date, true),
+            Sort::Ascending(column) => header.sorted(table_column(column), false),
+            Sort::Descending(column) => header.sorted(table_column(column), true),
+        }
+    }
+
+    /// The register: its header and rows, full width, with the measure
+    /// that decides the Account column.
+    pub(super) fn render_register(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let body = match self.render_empty() {
+            Some(empty) => empty,
+            None => list(self.list.clone(), cx.processor(Self::render_item))
+                .flex_1()
+                .into_any_element(),
+        };
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(self.measure(cx))
+            .child(self.render_ledger_header(cx))
+            .child(body)
+    }
+
+    /// "Newest rows: Current account 16 Nov · Credit card 14 Nov": each
+    /// account's newest row, in the register's account order.
+    pub(super) fn newest_rows(&self) -> Option<String> {
+        let newest: Vec<String> = self
+            .register
+            .accounts()
+            .iter()
+            .filter_map(|account| {
+                let date = self
+                    .register
+                    .rows()
+                    .iter()
+                    .filter(|row| row.account == account.id)
+                    .map(|row| row.date)
+                    .max()?;
+                Some(format!(
+                    "{} {}",
+                    account.name,
+                    format::list_date(date, self.today)
+                ))
+            })
+            .collect();
+        (!newest.is_empty()).then(|| format!("Newest rows: {}", newest.join(" · ")))
+    }
+
+    /// The footer's left lane: a failed edit, else what just changed with
+    /// Undo, else the selection's count and total, else the newest rows.
+    fn footer_left(&self) -> Option<FooterLeft> {
+        match self.bar_text() {
+            Some(BarText::Failed(message)) => Some(FooterLeft::Failed {
+                message,
+                action: SHOW.into(),
+            }),
+            Some(BarText::Undo(message)) => Some(FooterLeft::Undo(message)),
+            Some(BarText::Bulk(count)) => Some(self.selected_left(count)),
+            None => self.newest_rows().map(|said| FooterLeft::Said(said.into())),
+        }
+    }
+
+    fn selected_left(&self, count: String) -> FooterLeft {
+        let rows: Vec<&RegisterRow> = self
+            .selection
+            .in_order(&self.order)
+            .filter_map(|id| self.register.row(id))
+            .collect();
+        FooterLeft::Selected {
+            count: format!("{count} selected").into(),
+            total: present::net(&present::total(&rows)).into(),
+        }
+    }
+
+    pub(super) fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let count = self.selection.len();
+        let footer = LedgerFooter::new(FOOTER_ID)
+            .on_undo(cx.listener(|this, _, _, cx| this.undo_change(cx)))
+            .on_failed_action(cx.listener(|this, _, _, cx| this.show_failed_edit(cx)));
+        let footer = match self.footer_left() {
+            Some(left) => footer.left(left),
+            None => footer,
+        };
+        if count < 2 {
+            return footer;
+        }
+        let categorise = div()
+            .relative()
+            .flex()
+            .flex_none()
+            .child(
+                self.menu_trigger(
+                    Menu::Bulk,
+                    Button::new("bulk-categorise", set_category_for(count))
+                        .with_variant(ButtonVariant::V0_2Quiet)
+                        .with_surface(color::SHEET_FOOTER)
+                        .on_click(cx.listener(Self::keyboard_toggle(Menu::Bulk))),
+                    cx,
+                ),
+            )
+            .when(self.menu == Some(Menu::Bulk), |this| {
+                this.child(menu::above(spacing::S2, self.menu_list(Menu::Bulk, cx)))
+            });
+        footer
+            .action(categorise)
+            .action(
+                Button::new("bulk-transfer", MARK_AS_TRANSFER)
+                    .with_variant(ButtonVariant::V0_2Quiet)
+                    .with_surface(color::SHEET_FOOTER)
+                    .disabled(self.markable_selection().is_none())
+                    .on_click(cx.listener(|this, _, _, cx| this.mark_selected_as_transfer(cx))),
+            )
+            .action(
+                Button::new("bulk-rule", CREATE_RULE)
+                    .with_variant(ButtonVariant::V0_2Quiet)
+                    .with_surface(color::SHEET_FOOTER)
+                    .on_click(cx.listener(|this, _, _, cx| this.create_rule_from_selection(cx))),
+            )
+            .action(
+                Button::new("bulk-clear", CLEAR_SELECTION)
+                    .with_variant(ButtonVariant::V0_2Ghost)
+                    .with_surface(color::SHEET_FOOTER)
+                    .on_click(cx.listener(|this, _, _, cx| this.clear_selected(cx))),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_marker_takes_the_swatch_of_its_slot() {
+        assert_eq!(
+            category_look(&Marker::Colour(color_v0_1::CHART_1)),
+            CategoryLook::Swatch(color::CAT_1)
+        );
+        assert_eq!(
+            category_look(&Marker::Colour(color_v0_1::CHART_6)),
+            CategoryLook::Swatch(color::CAT_6)
+        );
+        assert_eq!(
+            category_look(&Marker::Split(color_v0_1::CHART_2, color_v0_1::CHART_3)),
+            CategoryLook::Swatch(color::CAT_2)
+        );
+        assert_eq!(
+            category_look(&Marker::Other),
+            CategoryLook::Swatch(color::CAT_8)
+        );
+        assert_eq!(category_look(&Marker::None), CategoryLook::Uncategorised);
+    }
+}

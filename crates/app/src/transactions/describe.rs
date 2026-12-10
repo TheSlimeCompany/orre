@@ -30,6 +30,7 @@ use orre_core::id::TransactionId;
 use orre_core::reporting::register::Sort;
 
 pub use crate::ui::describe::Action;
+use crate::ui::ledger_row::CategoryLook;
 use crate::ui::menu::SelectState;
 
 use super::editor::EditPlace;
@@ -37,11 +38,11 @@ use super::inspector::{
     CHOOSE_CATEGORY, CategoryField, HeaderText, LINE_PLACEHOLDER, NOTHING_SELECTED, Section,
     SeveralText,
 };
-use super::present::{self, CellKind};
+use super::present;
 use super::{
-    BarText, CATEGORISE, CREATE_RULE, CURSOR_MOVES, ChipText, EmptyText, MARK_AS_TRANSFER, Menu,
-    RowText, SHOW, SORT_BY_TITLE, TABLE_KEYS, TOGGLE_ROW, TableItem, ToolbarText,
-    TransactionColumn, TransactionsView,
+    BarText, CREATE_RULE, CURSOR_MOVES, ChipText, EmptyText, MARK_AS_TRANSFER, Menu, SHOW,
+    SORT_BY_TITLE, TABLE_KEYS, TOGGLE_ROW, TableItem, ToolbarText, TransactionColumn,
+    TransactionsView, ledger,
 };
 
 /// What the Transactions screen shows ([`TransactionsView::describe`]).
@@ -58,13 +59,17 @@ pub struct TransactionsDescription {
     pub focused_column: Option<TransactionColumn>,
     /// What the table area says with no rows.
     pub empty: Option<EmptyDescription>,
-    pub days: Vec<DayDescription>,
-    /// The rows when a column sort lists them as one flat list: no days.
-    pub flat: Vec<RowDescription>,
+    /// Every row, one line each with its date, in the register's order
+    /// (SLI-153: no day headers).
+    pub rows: Vec<RowDescription>,
     /// The menu that's open: a chip's, a row's, the inspector's or the bulk
     /// bar's.
     pub menu: Option<MenuDescription>,
+    /// What the old side pane holds.
     pub inspector: InspectorDescription,
+    /// Whether the side pane is drawn: only to inspect an account
+    /// (SLI-153).
+    pub side_pane: bool,
     /// The bar over the table's foot.
     pub bar: Option<BarDescription>,
     /// The table's keys, and whether each does anything now.
@@ -100,38 +105,24 @@ pub struct EmptyDescription {
     pub shortcut: Option<(&'static str, &'static str)>,
 }
 
-/// One day: its header and rows.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DayDescription {
-    /// "Mon 9 Nov".
-    pub heading: String,
-    /// The day's net: "−£37.74".
-    pub net: String,
-    pub rows: Vec<RowDescription>,
-}
-
 /// A row of the table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RowDescription {
     pub id: TransactionId,
     pub merchant: String,
     /// The category cell's words: "Eating out", "Uncategorised", "Transfer
-    /// · Rainy day pot", "Excluded · Bank error", "Repays Sam".
+    /// · Rainy day pot", "Repays Sam". An excluded row keeps its category.
     pub category: String,
     /// How it counts, after the category: "refund", "shared".
     pub counts_as: Option<String>,
-    /// A transfer: the row dims, the merchant has ⇄.
+    /// A transfer: ⇄ instead of the swatch, category and amount muted.
     pub transfer: bool,
-    /// A leg of a suggested pair: ⇄ in `warning` beside the merchant, the
-    /// row not dimmed, because it counts until the pair is confirmed.
-    pub suggested_transfer: bool,
-    /// Excluded: the row is muted and its amount struck through.
-    pub excluded: bool,
+    /// Excluded: its tag after the text ("Excluded · Bank error"); the row
+    /// is muted and its amount struck through.
+    pub excluded: Option<String>,
     /// The Account column, when it shows.
     pub account: Option<String>,
     pub amount: String,
-    /// The amount in the original currency, under it.
-    pub original: Option<String>,
     pub selected: bool,
     /// The keyboard row: ↑↓ move from it, Enter opens its category menu,
     /// ⌘↑/⌘↓ move it without changing the selection and Space adds or
@@ -283,73 +274,28 @@ fn row(
     view: &TransactionsView,
     row: &orre_core::reporting::register::RegisterRow,
 ) -> RowDescription {
-    let RowText {
-        merchant,
-        cell,
-        account,
-        amount,
-        original,
-        editable: _,
-        suggested_transfer,
-    } = RowText::of(view, row);
-    let (category, transfer, excluded) = match cell.kind {
-        CellKind::Category { name, .. } => (name, false, false),
-        CellKind::Repays(words) => (words, false, false),
-        CellKind::Uncategorised => ("Uncategorised".to_owned(), false, false),
-        CellKind::Transfer(label) => (label, true, false),
-        // As `ui::transaction_row` words it.
-        CellKind::Excluded(reason) => (format!("Excluded · {reason}"), false, true),
-    };
+    let cells = ledger::cells(view, row);
+    let category = ledger::CategoryText::of(view, row);
     RowDescription {
         id: row.id,
-        merchant,
-        category,
-        counts_as: cell.suffix,
-        transfer,
-        suggested_transfer,
-        excluded,
-        account,
-        amount,
-        original,
+        merchant: cells.description.to_string(),
+        category: category.name,
+        counts_as: category.suffix,
+        transfer: category.look == CategoryLook::Transfer,
+        excluded: cells.excluded.map(|tag| tag.to_string()),
+        account: view.account_column().then(|| cells.account.to_string()),
+        amount: cells.amount.to_string(),
         selected: view.selection.contains(row.id),
         keyboard: view.selection.current() == Some(row.id),
         marked: view.marks.contains_key(&row.id),
     }
 }
 
-fn flat(view: &TransactionsView) -> Vec<RowDescription> {
-    if !view.listing.flat {
-        return Vec::new();
-    }
+fn rows(view: &TransactionsView) -> Vec<RowDescription> {
     view.items
         .iter()
-        .filter_map(|item| match *item {
-            TableItem::Row(index) => Some(row(view, &view.register.rows()[index])),
-            TableItem::Day { .. } => None,
-        })
+        .map(|TableItem::Row(index)| row(view, &view.register.rows()[*index]))
         .collect()
-}
-
-fn days(view: &TransactionsView) -> Vec<DayDescription> {
-    let mut days: Vec<DayDescription> = Vec::new();
-    for item in &view.items {
-        match *item {
-            TableItem::Day { day, .. } => {
-                let day = &view.listing.days[day];
-                days.push(DayDescription {
-                    heading: present::day_heading(day.date, view.today),
-                    net: present::net(&day.net),
-                    rows: Vec::new(),
-                });
-            }
-            TableItem::Row(index) => {
-                if let Some(day) = days.last_mut() {
-                    day.rows.push(row(view, &view.register.rows()[index]));
-                }
-            }
-        }
-    }
-    days
 }
 
 impl TransactionsView {
@@ -566,23 +512,22 @@ impl TransactionsView {
     }
 
     fn describe_bar(&self) -> Option<BarDescription> {
-        let dismiss = || Action::button("Dismiss", true);
         Some(match self.bar_text()? {
             BarText::Failed(message) => BarDescription::Failed {
                 message: message.to_string(),
-                actions: vec![Action::button(SHOW, true), dismiss()],
+                actions: vec![Action::button(SHOW, true)],
             },
             BarText::Undo(message) => BarDescription::Undo {
                 message: message.to_string(),
-                actions: vec![Action::button(crate::ui::undo_bar::UNDO, true), dismiss()],
+                actions: vec![Action::button(crate::ui::undo_bar::UNDO, true)],
             },
             BarText::Bulk(count) => BarDescription::Bulk {
                 count,
                 actions: vec![
-                    Action::button(CATEGORISE, true),
+                    Action::button(ledger::set_category_for(self.selection.len()), true),
                     Action::button(MARK_AS_TRANSFER, self.markable_selection().is_some()),
                     Action::button(CREATE_RULE, true),
-                    Action::button("Clear selection", true),
+                    Action::button(ledger::CLEAR_SELECTION, true),
                 ],
             },
         })
@@ -640,7 +585,7 @@ impl TransactionsView {
                     .collect(),
                 button,
             },
-            account_column: self.filter.account.is_none(),
+            account_column: self.account_column(),
             sort: self.sort,
             focused_column: self.focused_column,
             empty: self.empty_text().map(
@@ -654,10 +599,10 @@ impl TransactionsView {
                     shortcut,
                 },
             ),
-            days: days(self),
-            flat: flat(self),
+            rows: rows(self),
             menu: self.describe_menu(cx),
             inspector: self.describe_inspector(cx),
+            side_pane: self.draws_inspector(cx),
             bar: self.describe_bar(),
             actions,
         }
@@ -667,7 +612,7 @@ impl TransactionsView {
 impl TransactionsDescription {
     /// Every row, in the table's order.
     pub fn rows(&self) -> impl Iterator<Item = &RowDescription> {
-        self.days.iter().flat_map(|day| &day.rows).chain(&self.flat)
+        self.rows.iter()
     }
 
     /// The rows the table lists, in its order.

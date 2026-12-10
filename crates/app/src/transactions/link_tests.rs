@@ -65,7 +65,7 @@ fn open<'a>(
     });
     let store = TransactionStore::new(scratch.path.clone());
     let (view, cx) = cx.add_window_view(move |window, cx| {
-        TransactionsView::new(Source::Database(store), window, cx)
+        TransactionsView::new(Source::Database(store), window, cx).pinned()
     });
     redraw(cx);
     (view, cx)
@@ -143,7 +143,7 @@ fn the_suggestion_card_links_and_undo_brings_it_back(cx: &mut TestAppContext) {
     let left = cx.update(|_, cx| view.read(cx).register().row(purchase).unwrap().share.left);
     assert_eq!(left, gbp(3_400));
 
-    click("undo-change", cx);
+    click("ledger-footer-undo", cx);
     assert_eq!(
         statuses(&view, refund, cx),
         [(LinkKind::Refund, LinkStatus::Suggested)]
