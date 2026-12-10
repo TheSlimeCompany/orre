@@ -56,6 +56,11 @@ const ADDED_LATER: &[&str] = &[
     "transaction_text_insert",
     "transaction_text_delete",
     "transaction_text_update",
+    // V25, SLI-174: the change log.
+    "transaction_log",
+    "transaction_log_batch",
+    "transaction_log_read_only",
+    "transaction_log_transaction",
 ];
 
 #[track_caller]

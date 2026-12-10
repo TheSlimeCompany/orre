@@ -106,7 +106,12 @@ impl Fixture {
             .iter()
             .map(|minor| SplitLine::new(Money::new(*minor, Currency::GBP), None))
             .collect();
-        split::set(&mut self.db, transaction, &lines).unwrap()
+        crate::edit::set_split(&mut self.db, transaction, &lines).unwrap();
+        split::lines(&self.db, transaction)
+            .unwrap()
+            .into_iter()
+            .map(|line| line.id)
+            .collect()
     }
 
     /// Pairs `a` and `b` as a transfer: `confirmed`, or one Orre only

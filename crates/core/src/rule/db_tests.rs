@@ -845,12 +845,7 @@ fn merchant_names_dont_change_which_rules_match() {
     let aliased = f.row(batch, "SQ *ACME COFFEE", None);
     let renamed = f.row(batch, "ACME COFFEE 12/11", None);
     crate::merchant::apply_to_batch(f.db.conn(), batch).unwrap();
-    crate::merchant::set_user_name(
-        &mut f.db,
-        renamed,
-        &crate::merchant::DisplayName::new("Not Acme").unwrap(),
-    )
-    .unwrap();
+    crate::edit::set_merchant(&mut f.db, renamed, "Not Acme").unwrap();
     let not_matched = f.row(batch, "SOMETHING ELSE", None);
 
     assert_eq!(f.apply(batch), 2);

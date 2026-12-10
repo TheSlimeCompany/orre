@@ -22,7 +22,7 @@ use orre_core::note;
 use orre_core::rule::{
     self, AmountBounds, MatchField, MatchKind, Pattern, RuleAction, RuleDefinition,
 };
-use orre_core::split::{self, SplitLine};
+use orre_core::split::SplitLine;
 use orre_core::statement::Statement;
 use orre_core::tag::{self, TagName};
 use orre_import::{AnyImporter, SourceFile};
@@ -205,12 +205,7 @@ fn aliases_rename_derived_rows_at_once_but_never_a_users_name() {
     assert_eq!(display(&scratch, bean).as_deref(), Some("Bean There"));
 
     // A name the user set survives any alias.
-    merchant::set_user_name(
-        &mut scratch.db,
-        energy,
-        &DisplayName::new("Energy supplier").unwrap(),
-    )
-    .unwrap();
+    orre_core::edit::set_merchant(&mut scratch.db, energy, "Energy supplier").unwrap();
     let (_, changed) = merchant::add(
         &mut scratch.db,
         &AliasDefinition::new(
@@ -246,10 +241,18 @@ fn undo_removes_splits_and_tag_links_with_the_batch() {
 
     let work = tag::create(&mut scratch.db, &TagName::new("Work").unwrap(), false).unwrap();
     let private = tag::create(&mut scratch.db, &TagName::new("Gift").unwrap(), true).unwrap();
-    assert!(tag::add_to_transaction(&mut scratch.db, bean, work).unwrap());
-    assert!(tag::add_to_transaction(&mut scratch.db, shop, private).unwrap());
-    note::set(&mut scratch.db, bean, "  client coffee  ").unwrap();
-    split::set(
+    assert!(
+        orre_core::edit::add_tag(&mut scratch.db, bean, work)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        orre_core::edit::add_tag(&mut scratch.db, shop, private)
+            .unwrap()
+            .is_some()
+    );
+    orre_core::edit::set_note(&mut scratch.db, bean, "  client coffee  ").unwrap();
+    orre_core::edit::set_split(
         &mut scratch.db,
         shop,
         &[
@@ -312,7 +315,7 @@ fn manual_rows_get_names_keep_splits_whole_and_delete_cleanly() {
         Err(manual::Error::HoldsValuations(_))
     ));
 
-    split::set(
+    orre_core::edit::set_split(
         &mut scratch.db,
         id,
         &[
@@ -322,7 +325,7 @@ fn manual_rows_get_names_keep_splits_whole_and_delete_cleanly() {
     )
     .unwrap();
     let cash = tag::create(&mut scratch.db, &TagName::new("Cash").unwrap(), false).unwrap();
-    tag::add_to_transaction(&mut scratch.db, id, cash).unwrap();
+    orre_core::edit::add_tag(&mut scratch.db, id, cash).unwrap();
 
     // While split: no amount change and no category of its own.
     let mut bigger = entry.clone();

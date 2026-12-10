@@ -1,4 +1,4 @@
-//! Storing merchant aliases, and setting a name on one transaction.
+//! Storing merchant aliases.
 //!
 //! Every write is one database transaction, and every alias change
 //! recomputes the derived names in it. An alias is validated as an
@@ -143,42 +143,6 @@ pub fn get(db: &Database, id: MerchantAliasId) -> Result<MerchantAlias, Error> {
 /// Every alias, by ID (the order regexes are tried in), validated.
 pub fn list(db: &Database) -> Result<Vec<MerchantAlias>, Error> {
     load_all(db.conn())
-}
-
-/// Sets the name the user typed on one transaction
-/// (`merchant_display_source = 'user'`). Recomputes leave it alone until
-/// [`clear_user_name`]. The bank's text is unchanged.
-pub fn set_user_name(
-    db: &mut Database,
-    transaction: TransactionId,
-    name: &DisplayName,
-) -> Result<(), Error> {
-    let updated = db.conn().execute(
-        "UPDATE \"transaction\" SET merchant_display = ?1, merchant_display_source = 'user' \
-         WHERE id = ?2",
-        params![name.as_str(), transaction],
-    )?;
-    if updated == 0 {
-        return Err(Error::TransactionNotFound(transaction));
-    }
-    Ok(())
-}
-
-/// Drops the name set on one transaction (by the user or a rule) and
-/// derives it again from the bank's text and the aliases, in one database
-/// transaction.
-pub fn clear_user_name(db: &mut Database, transaction: TransactionId) -> Result<(), Error> {
-    let tx = db.conn_mut().transaction()?;
-    let updated = tx.execute(
-        "UPDATE \"transaction\" SET merchant_display_source = NULL WHERE id = ?1",
-        [transaction],
-    )?;
-    if updated == 0 {
-        return Err(Error::TransactionNotFound(transaction));
-    }
-    AliasSet::load(&tx)?.apply_to_transaction(&tx, transaction)?;
-    tx.commit()?;
-    Ok(())
 }
 
 /// Every alias by ID, validated.

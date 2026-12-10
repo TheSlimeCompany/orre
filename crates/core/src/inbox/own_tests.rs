@@ -12,6 +12,7 @@ use super::super::{
 };
 use super::{RULE_SUGGESTION_THRESHOLD, RecategorizeError, recategorize};
 use crate::change::{self, CategorySource, CategoryValue, ChangeKind, Recorder, Value};
+use crate::change_log::Source;
 use crate::id::{ChangeBatchId, TransactionId};
 use crate::import::{self, Committed};
 use crate::money::{Currency, Money};
@@ -57,7 +58,7 @@ fn record(
             )
             .unwrap();
     }
-    assert!(recorder.finish(&tx).unwrap().is_some());
+    assert!(recorder.finish(&tx, Source::App).unwrap().is_some());
     tx.commit().unwrap();
 }
 
@@ -468,6 +469,8 @@ fn recategorize_refuses_a_row_that_takes_no_category_of_its_own() {
     f.refund(refund, purchase, 3400, true);
     let split = f.row(day(5), -1000, "Market", None);
     f.split(split, &[-600, -400]);
+    // The split is the fixture's own edit, one batch.
+    let batches = f.count("change_batch");
 
     for (row, why) in [
         (out, NoOwnCategory::Transfer),
@@ -499,7 +502,7 @@ fn recategorize_refuses_a_row_that_takes_no_category_of_its_own() {
         );
         assert_eq!(f.category_of(coffee), None);
         assert_eq!(f.category_of(row), None);
-        assert_eq!(f.count("change_batch"), 0);
+        assert_eq!(f.count("change_batch"), batches);
     }
 
     // Refused even when the row already has the category.
@@ -514,7 +517,7 @@ fn recategorize_refuses_a_row_that_takes_no_category_of_its_own() {
         recategorize(&mut f.db, &[(out, key("shopping"))]),
         Err(RecategorizeError::NoOwnCategory { .. })
     ));
-    assert_eq!(f.count("change_batch"), 0);
+    assert_eq!(f.count("change_batch"), batches);
 }
 
 #[test]

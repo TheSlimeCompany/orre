@@ -8,8 +8,7 @@ use super::*;
 use crate::account::{AccountKind, NewAccount};
 use crate::exclusion::{self, ExclusionReason};
 use crate::manual::{self, ManualTransaction};
-use crate::note;
-use crate::split::{self, SplitLine};
+use crate::split::SplitLine;
 
 fn day(d: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 11, d).unwrap()
@@ -71,9 +70,9 @@ impl Fixture {
         let lunch = manual::create(&mut db, &entry).unwrap();
         let holiday = tag::create(&mut db, &tag_name("Holiday"), false).unwrap();
         let private = tag::create(&mut db, &tag_name(PRIVATE_TAG), true).unwrap();
-        tag::add_to_transaction(&mut db, lunch, holiday).unwrap();
-        tag::add_to_transaction(&mut db, lunch, private).unwrap();
-        note::set(&mut db, lunch, USER_NOTE).unwrap();
+        crate::edit::add_tag(&mut db, lunch, holiday).unwrap();
+        crate::edit::add_tag(&mut db, lunch, private).unwrap();
+        crate::edit::set_note(&mut db, lunch, USER_NOTE).unwrap();
         // A manual row's note is editable; an imported one's comes from the
         // bank's file.
         db.conn()
@@ -92,7 +91,7 @@ impl Fixture {
         groceries.user_note = Some(LINE_NOTE.into());
         groceries.my_share = Some(gbp(-1_500));
         groceries.share_label = Some("Flatmate".into());
-        split::set(
+        crate::edit::set_split(
             &mut db,
             shop,
             &[
@@ -651,4 +650,55 @@ fn the_date_span_covers_the_ledger() {
     let dir = TempDir::new().unwrap();
     let empty = Database::open(&dir.path().join("orre.db")).unwrap();
     assert_eq!(date_span(&empty).unwrap(), None);
+}
+
+/// SLI-174: the change log is never exported. A marker only the log holds
+/// is in no export with every opt-in on, and emptying the log changes no
+/// byte of either format.
+#[test]
+fn the_change_log_is_never_exported() {
+    const CANARY: &str = "CANARY-LOG-5521";
+    let fixture = Fixture::new();
+    let everything = Options {
+        include_excluded: true,
+        ..with_everything()
+    };
+    for (row, field) in [
+        (fixture.lunch, "user_note"),
+        (fixture.shop, "split"),
+        (fixture.refund, "details"),
+    ] {
+        fixture
+            .db
+            .conn()
+            .execute(
+                "INSERT INTO transaction_log (transaction_id, field, old_value, new_value, \
+                 source) VALUES (?1, ?2, json_quote(?3 || '-old'), json_quote(?3 || '-new'), \
+                 'cli')",
+                params![row, field, CANARY],
+            )
+            .unwrap();
+    }
+    let logged: i64 = fixture
+        .db
+        .conn()
+        .query_row("SELECT count(*) FROM transaction_log", [], |row| row.get(0))
+        .unwrap();
+    assert!(logged > 3, "the fixture's own edits are logged too");
+
+    let exports: Vec<String> = [Format::Csv, Format::Json]
+        .into_iter()
+        .map(|format| fixture.text(format, &everything))
+        .collect();
+    for text in &exports {
+        assert!(!text.contains("CANARY"), "{text}");
+    }
+    fixture
+        .db
+        .conn()
+        .execute("DELETE FROM transaction_log", [])
+        .unwrap();
+    for (format, before) in [Format::Csv, Format::Json].into_iter().zip(&exports) {
+        assert_eq!(&fixture.text(format, &everything), before);
+    }
 }

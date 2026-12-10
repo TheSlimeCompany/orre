@@ -60,7 +60,7 @@ pub fn seed(fixture: &Fixture) -> InboxIds {
     let transfer_out = add(fixture.seeded.monzo, -TRANSFER_MINOR);
     let transfer_in = add(fixture.seeded.bank, TRANSFER_MINOR);
     let split_parent = add(fixture.seeded.monzo, -1_000);
-    let lines = split::set(
+    orre_core::edit::set_split(
         &mut db,
         split_parent,
         &[
@@ -75,6 +75,11 @@ pub fn seed(fixture: &Fixture) -> InboxIds {
         ],
     )
     .unwrap();
+    let lines: Vec<SplitId> = split::lines(&db, split_parent)
+        .unwrap()
+        .into_iter()
+        .map(|line| line.id)
+        .collect();
 
     let conn = read_only(fixture);
     let imported = |sign: &str| -> TransactionId {

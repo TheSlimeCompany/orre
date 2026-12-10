@@ -21,6 +21,7 @@ use crate::change::{
     self, CategorySource, CategoryValue, ChangeKind, ExclusionValue, Field, MerchantValue,
     NameSource, Recorder, ShareValue, SplitLineValue, Value,
 };
+use crate::change_log::Source;
 use crate::db::Database;
 use crate::exclusion::ExclusionReason;
 use crate::id::{AccountId, BatchId, ChangeBatchId, RuleId, TagId, TransactionId};
@@ -842,10 +843,11 @@ pub fn commit_apply(
     preview: &ApplyPreview,
     included: &BTreeSet<TransactionId>,
 ) -> Result<Applied, ApplyError> {
+    let source = db.source();
     let tx = db
         .conn_mut()
         .transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let applied = commit_apply_in(&tx, preview, included)?;
+    let applied = commit_apply_in(&tx, source, preview, included)?;
     tx.commit()?;
     tracing::info!(
         rule = %preview.rule,
@@ -873,9 +875,11 @@ fn check_includable(
     }
 }
 
-/// [`commit_apply`] inside the caller's DB transaction.
+/// [`commit_apply`] inside the caller's DB transaction, its changes logged
+/// as recorded by `source`.
 pub(crate) fn commit_apply_in(
     tx: &Connection,
+    source: Source,
     preview: &ApplyPreview,
     included: &BTreeSet<TransactionId>,
 ) -> Result<Applied, ApplyError> {
@@ -883,7 +887,7 @@ pub(crate) fn commit_apply_in(
     if plan_history(tx, preview.rule)? != *preview {
         return Err(ApplyError::Stale);
     }
-    commit_planned_in(tx, preview, included)
+    commit_planned_in(tx, source, preview, included)
 }
 
 /// [`commit_apply_in`] for a `preview` that [`preview_apply_in`] just made
@@ -892,6 +896,7 @@ pub(crate) fn commit_apply_in(
 /// and its impact do this inside one DB transaction.
 pub(crate) fn commit_planned_in(
     tx: &Connection,
+    source: Source,
     preview: &ApplyPreview,
     included: &BTreeSet<TransactionId>,
 ) -> Result<Applied, ApplyError> {
@@ -914,7 +919,7 @@ pub(crate) fn commit_planned_in(
     }
     let transactions = recorder.transactions();
     let items = recorder.changes().count();
-    let batch = recorder.finish(tx).map_err(StoreError::from)?;
+    let batch = recorder.finish(tx, source).map_err(StoreError::from)?;
     Ok(Applied {
         batch,
         transactions,

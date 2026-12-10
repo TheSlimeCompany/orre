@@ -53,6 +53,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use serde::{Deserialize, Serialize};
 
 use crate::account;
+use crate::change_log::{self, LogChange, LogField, Source};
 use crate::db::Database;
 use crate::duplicate;
 use crate::exclusion::{self, ExclusionReason};
@@ -243,8 +244,9 @@ pub struct MerchantValue {
     pub source: Option<NameSource>,
 }
 
-/// An exclusion.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// An exclusion. Its `Debug` leaves the note out (user text): only its
+/// length shows.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExclusionValue {
     #[serde(with = "reason_key")]
@@ -253,6 +255,16 @@ pub struct ExclusionValue {
     /// When it was excluded (UTC, `YYYY-MM-DDTHH:MM:SS.SSSZ`). `None` in a
     /// value passed to [`Recorder::set`] means now.
     pub at: Option<String>,
+}
+
+impl fmt::Debug for ExclusionValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ExclusionValue")
+            .field("reason", &self.reason)
+            .field("note_len", &self.note.as_ref().map(String::len))
+            .field("at", &self.at)
+            .finish()
+    }
 }
 
 impl ExclusionValue {
@@ -417,7 +429,7 @@ impl Value {
     /// source (deleting a rule clears `rule_id` but leaves the category, rules
     /// decision point 7), and that the name is derived (an alias edit since
     /// renames it without anyone choosing a name).
-    fn still_holds(&self, recorded: &Value) -> bool {
+    pub(crate) fn still_holds(&self, recorded: &Value) -> bool {
         match (self, recorded) {
             (Value::Category(now), Value::Category(then)) => {
                 now.category_id == then.category_id && now.source == then.source
@@ -568,10 +580,17 @@ pub fn locked(
 /// The current value of `field` on `transaction`.
 pub fn read(conn: &Connection, transaction: TransactionId, field: Field) -> Result<Value, Error> {
     load_row(conn, transaction)?;
-    read_field(conn, transaction, field)
+    Ok(read_field(conn, transaction, field)?)
 }
 
-fn read_field(conn: &Connection, id: TransactionId, field: Field) -> Result<Value, Error> {
+/// The current value of `field` on `id`, without checking the row exists
+/// first (a missing row is `QueryReturnedNoRows`). For core's own writers,
+/// which have checked it.
+pub(crate) fn read_field(
+    conn: &Connection,
+    id: TransactionId,
+    field: Field,
+) -> rusqlite::Result<Value> {
     let one = |sql: &str| -> rusqlite::Result<rusqlite::types::Value> {
         conn.query_row(sql, [id], |row| row.get(0))
     };
@@ -941,7 +960,7 @@ fn write_field(conn: &Connection, id: TransactionId, value: &Value) -> Result<()
 }
 
 /// The links whose money in is `id`, sorted by pair.
-fn read_links(conn: &Connection, id: TransactionId) -> Result<Vec<LinkValue>, Error> {
+fn read_links(conn: &Connection, id: TransactionId) -> rusqlite::Result<Vec<LinkValue>> {
     let mut statement = conn.prepare_cached(
         "SELECT target_id, share_label, kind, amount_minor, status FROM transaction_link \
          WHERE inflow_id = ?1 ORDER BY target_id IS NULL, target_id, share_label",
@@ -1221,11 +1240,14 @@ impl Recorder {
         let mut before = Vec::with_capacity(fields.len());
         for &(transaction, field) in fields {
             let row = load_row(conn, transaction)?;
-            before.push((row, read_field(conn, transaction, field)?));
+            before.push((
+                row,
+                read_field(conn, transaction, field).map_err(Error::from)?,
+            ));
         }
         let result = change()?;
         for (&(transaction, field), (row, old)) in fields.iter().zip(before) {
-            let new = read_field(conn, transaction, field)?;
+            let new = read_field(conn, transaction, field).map_err(Error::from)?;
             if new == old {
                 continue;
             }
@@ -1266,9 +1288,10 @@ impl Recorder {
         self.changes().next().is_none()
     }
 
-    /// Writes the batch and its items. `None`, writing nothing, when nothing
-    /// changed.
-    pub fn finish(self, conn: &Connection) -> Result<Option<ChangeBatchId>, Error> {
+    /// Writes the batch and its items, and an entry for each item in the
+    /// change log as recorded by `source` ([`change_log`]). `None`, writing
+    /// nothing, when nothing changed.
+    pub fn finish(self, conn: &Connection, source: Source) -> Result<Option<ChangeBatchId>, Error> {
         if self.is_empty() {
             return Ok(None);
         }
@@ -1282,13 +1305,23 @@ impl Recorder {
              VALUES (?1, ?2, ?3, ?4, ?5)",
         )?;
         for change in self.changes() {
+            let (old, new) = (change.old.to_json(), change.new.to_json());
             insert.execute(params![
                 batch,
                 change.transaction,
                 change.field().as_str(),
-                change.old.to_json(),
-                change.new.to_json(),
+                old,
+                new,
             ])?;
+            change_log::insert(
+                conn,
+                source,
+                Some(batch),
+                change.transaction,
+                LogField::Tracked(change.field()),
+                &old,
+                &new,
+            )?;
         }
         if self.kind == ChangeKind::BulkEdit {
             crate::inbox::own::after_user_recategorization(conn, self.changes())?;
@@ -1455,19 +1488,20 @@ pub struct UndoSummary {
 /// What [`undo`] would do. Runs the undo in a DB transaction that is rolled
 /// back ([`dry_run`]), so it fails as `undo` would.
 pub fn undo_preview(db: &Database, batch: ChangeBatchId) -> Result<UndoSummary, Error> {
-    dry_run(db, |conn| undo_in(conn, batch))
+    dry_run(db, |conn| undo_in(conn, db.source(), batch))
 }
 
 /// Undoes `batch` in one DB transaction: restores each item whose field
 /// still holds the batch's new value, newest item first, and marks the
 /// batch `undone`. Refuses restoring a change that moves a row into or out
 /// of its balance in a locked period ([`Error::Locked`]; module docs,
-/// "Locks").
+/// "Locks"). Each field it restores is a change log entry with no batch.
 pub fn undo(db: &mut Database, batch: ChangeBatchId) -> Result<UndoSummary, Error> {
+    let source = db.source();
     let tx = db
         .conn_mut()
         .transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let summary = undo_in(&tx, batch)?;
+    let summary = undo_in(&tx, source, batch)?;
     tx.commit()?;
     tracing::info!(
         batch = %batch,
@@ -1478,8 +1512,13 @@ pub fn undo(db: &mut Database, batch: ChangeBatchId) -> Result<UndoSummary, Erro
     Ok(summary)
 }
 
-/// [`undo`] inside the caller's DB transaction.
-pub fn undo_in(conn: &Connection, batch: ChangeBatchId) -> Result<UndoSummary, Error> {
+/// [`undo`] inside the caller's DB transaction, its restores logged as
+/// recorded by `source`.
+pub fn undo_in(
+    conn: &Connection,
+    source: Source,
+    batch: ChangeBatchId,
+) -> Result<UndoSummary, Error> {
     let info = load_batch(conn, batch)?;
     if info.status == BatchStatus::Undone {
         return Err(Error::AlreadyUndone(batch));
@@ -1504,6 +1543,14 @@ pub fn undo_in(conn: &Connection, batch: ChangeBatchId) -> Result<UndoSummary, E
             continue;
         }
         write_field(conn, item.transaction, &item.old)?;
+        // What the row holds now: a derived name recomputed, tags sorted.
+        let now = read_field(conn, item.transaction, item.field())?;
+        change_log::append(
+            conn,
+            source,
+            None,
+            [LogChange::tracked(item.transaction, current, now)],
+        )?;
         restored += 1;
         transactions.insert(item.transaction);
     }

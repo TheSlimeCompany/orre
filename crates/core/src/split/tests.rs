@@ -6,6 +6,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::account::{self, AccountKind, NewAccount};
+use crate::edit;
 use crate::id::{AccountId, BatchId};
 use crate::transfer::{self, TransferWindow};
 
@@ -19,6 +20,20 @@ fn key(key: &str) -> CategoryKey {
 
 fn line(minor: i64, category: &str) -> SplitLine {
     SplitLine::new(gbp(minor), Some(key(category)))
+}
+
+/// Splits `transaction` with the user's edit (`edit::set_split`) and reads
+/// back the new lines' IDs, in order.
+fn split_by_edit(
+    db: &mut Database,
+    transaction: TransactionId,
+    parts: &[SplitLine],
+) -> Result<Vec<SplitId>, edit::Error> {
+    edit::set_split(db, transaction, parts)?;
+    Ok(lines(db, transaction)?
+        .into_iter()
+        .map(|line| line.id)
+        .collect())
 }
 
 // Validation ------------------------------------------------------------------
@@ -296,7 +311,7 @@ fn set_stores_the_lines_and_clears_the_transactions_own_category() {
     shared.my_share = Some(gbp(-500));
     shared.share_label = Some("Sam".to_owned());
     shared.user_note = Some("Split with Sam".to_owned());
-    let ids = set(
+    let ids = split_by_edit(
         &mut fixture.db,
         id,
         &[shared, SplitLine::new(gbp(-234), None)],
@@ -344,13 +359,13 @@ fn set_stores_the_lines_and_clears_the_transactions_own_category() {
 fn set_replaces_an_earlier_split() {
     let mut fixture = Fixture::new();
     let id = fixture.manual(-500);
-    let first = set(
+    let first = split_by_edit(
         &mut fixture.db,
         id,
         &[line(-300, "food"), line(-200, "home")],
     )
     .unwrap();
-    let second = set(
+    let second = split_by_edit(
         &mut fixture.db,
         id,
         &[line(-100, "travel"), line(-100, "food"), line(-300, "home")],
@@ -377,31 +392,31 @@ fn an_invalid_split_changes_nothing() {
 
     let missing = SplitLine::new(gbp(-200), Some(key("no_such.category")));
     assert!(matches!(
-        set(&mut fixture.db, id, &[line(-300, "home"), missing]),
-        Err(Error::UnknownCategory(2))
+        split_by_edit(&mut fixture.db, id, &[line(-300, "home"), missing]),
+        Err(edit::Error::Split(Error::UnknownCategory(2)))
     ));
     assert!(matches!(
-        set(
+        split_by_edit(
             &mut fixture.db,
             id,
             &[line(-300, "home"), line(-100, "food")]
         ),
-        Err(Error::SumMismatch { .. })
+        Err(edit::Error::Split(Error::SumMismatch { .. }))
     ));
     assert_eq!(fixture.own_fields(id), before);
     assert!(lines(&fixture.db, id).unwrap().is_empty());
     assert_eq!(fixture.ledger(id), [(None, -500, Some("food".to_owned()))]);
 
     // An invalid replacement keeps the split there.
-    set(
+    split_by_edit(
         &mut fixture.db,
         id,
         &[line(-300, "food"), line(-200, "home")],
     )
     .unwrap();
     assert!(matches!(
-        set(&mut fixture.db, id, &[line(-500, "food")]),
-        Err(Error::TooFewLines(1))
+        split_by_edit(&mut fixture.db, id, &[line(-500, "food")]),
+        Err(edit::Error::Split(Error::TooFewLines(1)))
     ));
     assert_eq!(lines(&fixture.db, id).unwrap().len(), 2);
 }
@@ -411,20 +426,20 @@ fn a_missing_transaction_is_an_error() {
     let mut fixture = Fixture::new();
     let missing = TransactionId::new(999);
     assert!(matches!(
-        set(
+        split_by_edit(
             &mut fixture.db,
             missing,
             &[line(-300, "food"), line(-200, "home")]
         ),
-        Err(Error::TransactionNotFound(id)) if id == missing
+        Err(edit::Error::Split(Error::TransactionNotFound(id))) if id == missing
     ));
     assert!(matches!(
         lines(&fixture.db, missing),
         Err(Error::TransactionNotFound(_))
     ));
     assert!(matches!(
-        remove(&mut fixture.db, missing),
-        Err(Error::TransactionNotFound(_))
+        edit::remove_split(&mut fixture.db, missing),
+        Err(edit::Error::Split(Error::TransactionNotFound(_)))
     ));
 }
 
@@ -433,21 +448,19 @@ fn removing_a_split_leaves_the_transaction_uncategorised() {
     let mut fixture = Fixture::new();
     let id = fixture.manual(-500);
     fixture.categorise(id, "food");
-    set(
+    split_by_edit(
         &mut fixture.db,
         id,
         &[line(-300, "food"), line(-200, "home")],
     )
     .unwrap();
 
-    assert_eq!(remove(&mut fixture.db, id).unwrap(), 2);
+    assert!(edit::remove_split(&mut fixture.db, id).unwrap().is_some());
     assert!(lines(&fixture.db, id).unwrap().is_empty());
     assert_eq!(fixture.own_fields(id), (None, None, None, None, None));
     assert_eq!(fixture.ledger(id), [(None, -500, None)]);
-    assert!(matches!(
-        remove(&mut fixture.db, id),
-        Err(Error::NotSplit(_))
-    ));
+    // Removing it again changes nothing.
+    assert_eq!(edit::remove_split(&mut fixture.db, id).unwrap(), None);
 }
 
 /// Exclusion is about whether the row counts; its lines carry the reason.
@@ -464,7 +477,7 @@ fn an_excluded_transaction_can_be_split() {
         )
         .unwrap();
 
-    set(
+    split_by_edit(
         &mut fixture.db,
         id,
         &[line(-300, "food"), line(-200, "home")],
@@ -498,8 +511,8 @@ fn a_transfer_cant_be_split() {
     let split = [line(-300, "food"), line(-200, "home")];
 
     assert!(matches!(
-        set(&mut fixture.db, out, &split),
-        Err(Error::InTransfer(id)) if id == out
+        split_by_edit(&mut fixture.db, out, &split),
+        Err(edit::Error::Split(Error::InTransfer(id))) if id == out
     ));
     fixture
         .conn()
@@ -509,8 +522,8 @@ fn a_transfer_cant_be_split() {
         )
         .unwrap();
     assert!(matches!(
-        set(&mut fixture.db, out, &split),
-        Err(Error::InTransfer(_))
+        split_by_edit(&mut fixture.db, out, &split),
+        Err(edit::Error::Split(Error::InTransfer(_)))
     ));
 
     // A rejected pair is two ordinary transactions.
@@ -521,7 +534,7 @@ fn a_transfer_cant_be_split() {
             [group],
         )
         .unwrap();
-    set(&mut fixture.db, out, &split).unwrap();
+    split_by_edit(&mut fixture.db, out, &split).unwrap();
 
     // Detection doesn't suggest a split row: the schema would refuse it.
     fixture
@@ -541,7 +554,7 @@ fn a_transfer_cant_be_split() {
 fn a_split_transactions_amount_cant_change() {
     let mut fixture = Fixture::new();
     let id = fixture.manual(-500);
-    set(
+    split_by_edit(
         &mut fixture.db,
         id,
         &[line(-300, "food"), line(-200, "home")],
@@ -559,7 +572,7 @@ fn a_split_transactions_amount_cant_change() {
         refused.sqlite_error_code(),
         Some(rusqlite::ErrorCode::ConstraintViolation)
     );
-    remove(&mut fixture.db, id).unwrap();
+    edit::remove_split(&mut fixture.db, id).unwrap();
     edit(&fixture.db).unwrap();
 }
 
@@ -569,13 +582,13 @@ fn the_ledger_sums_to_the_transactions() {
     let plain = fixture.manual(-250);
     let split = fixture.manual(-1000);
     let refund = fixture.manual(400);
-    set(
+    split_by_edit(
         &mut fixture.db,
         split,
         &[line(-600, "food"), line(-399, "home"), line(-1, "other")],
     )
     .unwrap();
-    set(
+    split_by_edit(
         &mut fixture.db,
         refund,
         &[line(100, "food"), line(300, "home")],
@@ -640,8 +653,8 @@ fn removing_an_import_takes_its_split_lines() {
     let imported = TransactionId::new(fixture.conn().last_insert_rowid());
     let manual = fixture.manual(-500);
     let split = [line(-300, "food"), line(-200, "home")];
-    set(&mut fixture.db, imported, &split).unwrap();
-    set(&mut fixture.db, manual, &split).unwrap();
+    split_by_edit(&mut fixture.db, imported, &split).unwrap();
+    split_by_edit(&mut fixture.db, manual, &split).unwrap();
 
     let delete = "DELETE FROM \"transaction\" WHERE batch_id = ?1";
     assert!(fixture.conn().execute(delete, [batch]).is_err());

@@ -164,6 +164,12 @@ CREATE UNIQUE INDEX transaction_link_pair
 CREATE UNIQUE INDEX transaction_link_settlement
     ON transaction_link (inflow_id, share_label) WHERE kind = 'settlement'
 
+#### index transaction_log_batch on transaction_log
+CREATE INDEX transaction_log_batch ON transaction_log (batch_id)
+
+#### index transaction_log_transaction on transaction_log
+CREATE INDEX transaction_log_transaction ON transaction_log (transaction_id, id)
+
 #### index transaction_reimbursable on transaction
 CREATE INDEX transaction_reimbursable ON "transaction" (date) WHERE reimbursable = 1
 
@@ -755,6 +761,28 @@ CREATE TABLE transaction_link (
     CHECK ((kind = 'settlement') = (target_id IS NULL)),
     CHECK ((kind = 'settlement') = (share_label IS NOT NULL)),
     CHECK (inflow_id IS NOT target_id)
+) STRICT
+
+#### table transaction_log on transaction_log
+CREATE TABLE transaction_log (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    -- Cascades: the log belongs to its transaction and goes with it; deleting a transaction is already the user's explicit act, recorded by removal.
+    transaction_id INTEGER NOT NULL REFERENCES "transaction" (id) ON DELETE CASCADE,
+    field          TEXT    NOT NULL CHECK (field IN (
+                       'category', 'merchant', 'user_note', 'tags', 'exclusion',
+                       'split', 'share', 'reimbursable', 'links', 'details')),
+    old_value      TEXT    NOT NULL CHECK (json_valid(old_value)),
+    new_value      TEXT    NOT NULL CHECK (json_valid(new_value)),
+    at             TEXT    NOT NULL
+                           DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                           CHECK (at IS strftime('%Y-%m-%dT%H:%M:%fZ', at)),
+    source         TEXT    NOT NULL CHECK (source IN ('app', 'cli')),
+    -- The change batch that made it, when one did (an edit, a rule apply, a
+    -- merge, an approval); NULL for the direct paths and undo's restores.
+    -- No ON DELETE: nothing deletes a batch, and one named here can't go.
+    batch_id       INTEGER REFERENCES change_batch (id),
+
+    CHECK (old_value IS NOT new_value)
 ) STRICT
 
 #### table transaction_split on transaction_split
@@ -1360,6 +1388,13 @@ BEGIN
                               WHERE target_id = NEW.target_id AND status = 'confirmed'
                                 AND id IS NOT OLD.id)
           > -p.amount_minor;
+END
+
+#### trigger transaction_log_read_only on transaction_log
+CREATE TRIGGER transaction_log_read_only
+BEFORE UPDATE ON transaction_log
+BEGIN
+    SELECT RAISE(ABORT, 'a transaction log entry is read-only');
 END
 
 #### trigger transaction_source_fields_read_only on transaction

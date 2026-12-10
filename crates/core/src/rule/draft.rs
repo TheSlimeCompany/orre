@@ -132,12 +132,18 @@ pub fn save_draft(
     draft: &Draft,
     apply: Option<(&ApplyPreview, &BTreeSet<TransactionId>)>,
 ) -> Result<Saved, ApplyError> {
+    let source = db.source();
     let tx = db
         .conn_mut()
         .transaction_with_behavior(TransactionBehavior::Immediate)?;
     let rule = stage(&tx, draft)?;
     let applied = match apply {
-        Some((preview, included)) => Some(commit_apply_in(&tx, &renamed(preview, rule), included)?),
+        Some((preview, included)) => Some(commit_apply_in(
+            &tx,
+            source,
+            &renamed(preview, rule),
+            included,
+        )?),
         None => None,
     };
     tx.commit()?;

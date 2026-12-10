@@ -508,7 +508,7 @@ fn alias_changes_apply_at_once_to_derived_rows_only() {
     let by_user = f.row(batch, Some("ACME COFFEE"), "x");
     assert_eq!(recompute_all(f.db.conn()).unwrap(), 4);
     f.set_rule_name(by_rule, "From a rule");
-    set_user_name(&mut f.db, by_user, &name("Mine")).unwrap();
+    crate::edit::set_merchant(&mut f.db, by_user, "Mine").unwrap();
     let before = [derived, other, by_rule, by_user].map(|id| f.source_fields(id));
 
     let (id, changed) = add(
@@ -562,25 +562,25 @@ fn a_user_name_holds_until_cleared() {
     let mut f = Fixture::new();
     let batch = f.batch();
     let id = f.row(batch, None, "CONTACTLESS ACME COFFEE");
-    set_user_name(&mut f.db, id, &name(" Coffee ")).unwrap();
+    crate::edit::set_merchant(&mut f.db, id, " Coffee ").unwrap();
     assert_eq!(f.shown(id), (Some("Coffee".into()), Some("user".into())));
     assert_eq!(recompute_all(f.db.conn()).unwrap(), 0);
     assert_eq!(apply_to_batch(f.db.conn(), batch).unwrap(), 0);
     assert!(!apply_to_transaction(f.db.conn(), id).unwrap());
     assert_eq!(f.name(id).as_deref(), Some("Coffee"));
 
-    clear_user_name(&mut f.db, id).unwrap();
+    crate::edit::set_merchant(&mut f.db, id, "").unwrap();
     assert_eq!(f.shown(id), (Some("ACME COFFEE".into()), None));
 
     let missing = TransactionId::new(999);
-    assert!(matches!(
-        set_user_name(&mut f.db, missing, &name("x")),
-        Err(Error::TransactionNotFound(_))
-    ));
-    assert!(matches!(
-        clear_user_name(&mut f.db, missing),
-        Err(Error::TransactionNotFound(_))
-    ));
+    for text in ["x", ""] {
+        assert!(matches!(
+            crate::edit::set_merchant(&mut f.db, missing, text),
+            Err(crate::edit::Error::Split(
+                crate::split::Error::TransactionNotFound(_)
+            ))
+        ));
+    }
     assert!(matches!(
         apply_to_transaction(f.db.conn(), missing),
         Err(Error::TransactionNotFound(_))

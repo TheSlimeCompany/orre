@@ -98,6 +98,10 @@ row_id!(
     LinkId
 );
 row_id!(
+    /// A `transaction_log` row: one change to one field of a transaction.
+    LogEntryId
+);
+row_id!(
     /// A `duplicate_candidate` row: a possible duplicate pair.
     DuplicateCandidateId
 );

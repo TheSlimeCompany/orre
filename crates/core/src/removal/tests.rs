@@ -134,6 +134,12 @@ fn populated() -> Populated {
     )
     .unwrap();
     conn.execute(
+        "INSERT INTO transaction_log (transaction_id, field, old_value, new_value, source, \
+         batch_id) VALUES (?1, 'user_note', '\"a\"', '\"b\"', 'app', 1)",
+        [purchase],
+    )
+    .unwrap();
+    conn.execute(
         "INSERT INTO schedule_match (schedule_id, occurrence_date, transaction_id, matched_by) \
          VALUES (1, '2026-11-02', ?1, 'auto')",
         [other],

@@ -19,7 +19,6 @@ use orre_core::import::{
     self, CheckedBalance, Committed, Confirmations, Error, ReconciliationStatus, RowOutcome,
 };
 use orre_core::money::{Currency, Money};
-use orre_core::note;
 
 const FIRST: &str = "corrections-first.ofx";
 const NEXT: &str = "corrections-next.ofx";
@@ -57,7 +56,7 @@ fn the_next_export_corrects_a_tip_a_fuel_hold_and_a_posting_date() {
     let first = scratch.import_batch(account, FIRST, read_ofx(FIRST));
     assert_eq!(first.transactions, 4);
     let bistro = live(&scratch, account, "CORR-0001");
-    note::set(&mut scratch.db, bistro, "Team lunch").unwrap();
+    orre_core::edit::set_note(&mut scratch.db, bistro, "Team lunch").unwrap();
 
     let preview = scratch.preview(account, NEXT, read_ofx(NEXT));
     assert_eq!(

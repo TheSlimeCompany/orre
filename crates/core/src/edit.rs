@@ -14,7 +14,7 @@
 //! Splits, tags, notes and names are user text or the user's choices:
 //! nothing here logs them, and errors never quote them.
 //!
-//! - **Splits** go through the same checks as [`split::set`] (not a
+//! - **Splits** go through the same checks as [`split::validate`] (not a
 //!   transfer, not linked money in, lines in the amount's sign and currency
 //!   summing to it exactly, the categories exist). Splitting clears the
 //!   transaction's own category and share first, in the same batch, so
@@ -28,6 +28,7 @@
 //! - **The display merchant**: a name the user types is theirs
 //!   (`merchant_display_source = user`) and no recompute changes it; blank
 //!   goes back to the name derived from the bank's text and the aliases.
+//!   A name is at most [`MAX_DISPLAY_NAME_LEN`] characters once trimmed.
 //! - **Links and shares** (M3.11): [`link()`], [`confirm_links`],
 //!   [`reject_links`] (unlink, "Not a refund"), [`set_sharing`] and
 //!   [`rename_person`] run core's own `link` code, with its checks and
@@ -51,7 +52,7 @@ use crate::change::{
 use crate::db::Database;
 use crate::id::{ChangeBatchId, LinkId, TagId, TransactionId};
 use crate::link::{self, NewLink, ShareLabel, Sharing};
-use crate::merchant::DisplayName;
+use crate::merchant::{DisplayName, MAX_DISPLAY_NAME_LEN};
 use crate::note::{NoteError, UserNote};
 use crate::split::{self, SplitLine};
 use crate::tag::{self, TagName, TagNameError};
@@ -78,6 +79,11 @@ pub enum Error {
     #[error(transparent)]
     Link(#[from] link::Error),
 
+    /// A merchant name longer than [`MAX_DISPLAY_NAME_LEN`] characters,
+    /// once trimmed.
+    #[error("a merchant name is at most {max} characters")]
+    MerchantTooLong { max: usize },
+
     #[error("database error: {0}")]
     Database(#[from] rusqlite::Error),
 }
@@ -100,12 +106,13 @@ fn record(
     db: &mut Database,
     edit: impl FnOnce(&Connection, &mut Recorder) -> Result<(), Error>,
 ) -> Result<Option<ChangeBatchId>, Error> {
+    let source = db.source();
     let tx = db
         .conn_mut()
         .transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut recorder = Recorder::new(ChangeKind::BulkEdit);
     edit(&tx, &mut recorder)?;
-    let batch = recorder.finish(&tx)?;
+    let batch = recorder.finish(&tx, source)?;
     tx.commit()?;
     Ok(batch)
 }
@@ -272,8 +279,13 @@ pub fn set_merchant(
     transaction: TransactionId,
     text: &str,
 ) -> Result<Option<ChangeBatchId>, Error> {
-    // A display name is refused only when blank.
+    // Blank goes back to the derived name; too long is refused.
     let value = match DisplayName::new(text).ok() {
+        Some(name) if name.as_str().chars().count() > MAX_DISPLAY_NAME_LEN => {
+            return Err(Error::MerchantTooLong {
+                max: MAX_DISPLAY_NAME_LEN,
+            });
+        }
         Some(name) => MerchantValue {
             name: Some(name.as_str().to_owned()),
             source: Some(NameSource::User),
@@ -293,12 +305,13 @@ pub fn set_merchant(
 
 /// The `links` fields a link between `inflow` and `target` can change:
 /// the inflow's, and those of every other payment with a link to the
-/// purchase (a suggestion that no longer fits is dropped).
-fn link_fields(
+/// purchase (a suggestion that no longer fits is dropped). The links paths
+/// outside this module log the same set (`inbox::approve`).
+pub(crate) fn link_fields(
     conn: &Connection,
     inflow: TransactionId,
     target: Option<TransactionId>,
-) -> Result<Vec<(TransactionId, Field)>, Error> {
+) -> rusqlite::Result<Vec<(TransactionId, Field)>> {
     let mut inflows = vec![inflow];
     if let Some(target) = target {
         let mut statement = conn.prepare(

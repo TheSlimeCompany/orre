@@ -12,7 +12,7 @@ use orre_core::db::Database;
 use orre_core::id::TransactionId;
 use orre_core::import::Confirmations;
 use orre_core::money::{Currency, Money};
-use orre_core::split::{self, SplitLine};
+use orre_core::split::SplitLine;
 use orre_import::preset::Presets;
 use tempfile::TempDir;
 
@@ -178,7 +178,7 @@ fn what_a_stored_row_keeps_back_is_said_before_and_after() {
         share_label: None,
         user_note: None,
     };
-    split::set(
+    orre_core::edit::set_split(
         &mut scratch.db,
         TransactionId::new(1),
         &[line(-2_500), line(-1_500)],

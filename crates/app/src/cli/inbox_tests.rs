@@ -1105,3 +1105,25 @@ fn reports_says_which_client_is_at_the_cap() {
     scratch.ok(&["inbox", "delete-report", "--client", "codex", "--yes"]);
     assert!(!scratch.ok(&["inbox", "reports"]).contains("has saved"));
 }
+
+/// SLI-174 F6: an approval made with `orre inbox approve` is logged as the
+/// CLI's, under the approval's change batch.
+#[test]
+fn an_approval_is_logged_as_the_clis() {
+    use orre_core::change::Field;
+    use orre_core::change_log::{self, LogField, Source};
+
+    let scratch = Scratch::new();
+    let tesco = scratch.row(-2000, "Tesco");
+    let id = scratch.categorize(tesco, "food.groceries");
+    scratch.ok(&["inbox", "approve", &id.to_string()]);
+
+    let entries = change_log::history(&scratch.db(), tesco).unwrap().entries;
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| (entry.field, entry.source, entry.batch.is_some()))
+            .collect::<Vec<_>>(),
+        [(LogField::Tracked(Field::Category), Source::Cli, true)]
+    );
+}

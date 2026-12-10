@@ -43,6 +43,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::account::{self, Account, AccountKind, date_key};
 use crate::category::CategoryKey;
 use crate::change::{self, Field};
+use crate::change_log::Source;
 use crate::db::Database;
 use crate::duplicate::{
     self, Candidate, CandidateReason, DuplicateWindow, LockedRow, MergeRequest,
@@ -248,10 +249,14 @@ pub struct MergeEffect {
 /// [`duplicate::merge_preview`] would, except for a lock, which is
 /// reported in [`MergeEffect::locked`].
 pub fn merge_effect(db: &Database, request: MergeRequest) -> Result<MergeEffect, Error> {
-    change::dry_run(db, |conn| effect_in(conn, request))
+    change::dry_run(db, |conn| effect_in(conn, db.source(), request))
 }
 
-fn effect_in(conn: &Connection, request: MergeRequest) -> Result<MergeEffect, Error> {
+fn effect_in(
+    conn: &Connection,
+    source: Source,
+    request: MergeRequest,
+) -> Result<MergeEffect, Error> {
     let candidate = duplicate::load_candidate(conn, request.candidate)?;
     let account_id: AccountId = conn.query_row(
         "SELECT account_id FROM \"transaction\" WHERE id = ?1",
@@ -298,7 +303,7 @@ fn effect_in(conn: &Connection, request: MergeRequest) -> Result<MergeEffect, Er
             [account_id],
         )?;
     }
-    let (plan, _) = duplicate::plan(conn, &[MergeRequest::keeping(candidate.id, keep)])?;
+    let (plan, _) = duplicate::plan(conn, source, &[MergeRequest::keeping(candidate.id, keep)])?;
     let merge = plan
         .merges
         .first()

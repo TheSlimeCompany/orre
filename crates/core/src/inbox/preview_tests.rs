@@ -8,7 +8,6 @@ use serde_json::json;
 use super::super::testing::{Fixture, day, key};
 use super::super::{ApproveOptions, SuggestionKind, approve, counts, reject, reject_all};
 use super::*;
-use crate::merchant::DisplayName;
 use crate::money::Currency;
 use crate::reporting::MonthStart;
 
@@ -243,8 +242,7 @@ fn a_merchant_name_lists_renames_and_keeps_names_you_set() {
     let a = f.row(day(1), -345, "LIME*RIDE 3HX9QP", None);
     let b = f.row(day(2), -510, "LIME*RIDE 7KD2LM", None);
     let pass = f.row(day(3), -1499, "LIME*RIDE PASS", None);
-    crate::merchant::set_user_name(&mut f.db, pass, &DisplayName::new("Lime pass").unwrap())
-        .unwrap();
+    crate::edit::set_merchant(&mut f.db, pass, "Lime pass").unwrap();
     f.row(day(4), -900, "Tesco", None);
     let id = f.file(
         SuggestionKind::MerchantAlias,

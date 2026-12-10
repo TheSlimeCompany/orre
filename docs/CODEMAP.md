@@ -92,6 +92,9 @@ The Cargo workspace (M1.1) is `crates/core`, `crates/import`, `crates/mcp` and
 - `manual`, `exclusion`: manual rows and exclusions (M1.22, no migration).
 - `change`: recorded, undoable changes to user-facing fields, `dry_run` previews
   (`V8__change_batch.sql`); `change::history`, `change::undo`.
+- `change_log`: each transaction's change log (SLI-174, `V25__transaction_log.sql`):
+  one entry per field an edit, approval, apply, merge or undo changed, written in the
+  same DB transaction; `change_log::history` and `change_log::revert_plan` read it.
 - `edit`: the inspector's edits, one change batch each: split, tag, note and merchant
   name (M3.9); `link`, `confirm_links`, `reject_links`, `set_sharing`, `rename_person`
   with `Recorder::track` (M3.11), recorded on the money in's `links` field

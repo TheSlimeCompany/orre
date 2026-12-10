@@ -119,6 +119,59 @@ const TRANSACTION_CONTENT: &[&str] = &[
     "account_number",
 ];
 
+/// Field names and variables that carry a field's value before or after a
+/// change (the change log, `orre_core::change_log`; change batches). They
+/// are common English too, so these are looked for in the call's code and
+/// the `{name}`s its messages capture, not in a message's words.
+const VALUE_CONTENT: &[&str] = &[
+    "old",
+    "new",
+    "old_value",
+    "new_value",
+    "value",
+    "json",
+    "user_note",
+    "share_label",
+    "label",
+    "details",
+    "entry",
+    "change",
+    "changes",
+];
+
+/// `code` with each string literal's text replaced by the names it captures
+/// (`"{entry:?}"` keeps `entry`), so a message's words don't count.
+fn without_message_words(code: &str) -> String {
+    let mut out = String::with_capacity(code.len());
+    let mut chars = code.chars();
+    while let Some(c) = chars.next() {
+        if c != '"' {
+            out.push(c);
+            continue;
+        }
+        let mut literal = String::new();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' => {
+                    chars.next();
+                }
+                '"' => break,
+                c => literal.push(c),
+            }
+        }
+        for capture in literal.split('{').skip(1) {
+            let name: String = capture
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            out.push(' ');
+            out.push_str(&name);
+        }
+        out.push(' ');
+    }
+    out
+}
+
 /// The source text of each `info!`, `warn!` and `error!` call: from the macro
 /// name to its closing parenthesis, which may be several lines on.
 fn loud_log_calls(text: &str) -> Vec<(usize, String)> {
@@ -161,8 +214,13 @@ fn loud_logs_carry_no_transaction_content() {
     for (path, text) in sources(&["core", "import", "mcp", "app"]) {
         for (line, call) in loud_log_calls(&text) {
             let code: String = call.lines().map(code).collect::<Vec<_>>().join(" ");
-            for word in TRANSACTION_CONTENT {
-                if has_word(&code, word) {
+            let captured = without_message_words(&code);
+            let words = TRANSACTION_CONTENT
+                .iter()
+                .map(|word| (word, &code))
+                .chain(VALUE_CONTENT.iter().map(|word| (word, &captured)));
+            for (word, text) in words {
+                if has_word(text, word) {
                     found.push(format!("{}:{line}: `{word}` in {}", path.display(), {
                         let first = call.lines().next().unwrap_or_default();
                         first.trim()
@@ -176,6 +234,21 @@ fn loud_logs_carry_no_transaction_content() {
          or move the detail to `debug!`/`trace!`.",
         found,
     );
+}
+
+/// The value words count in a log call's code and in what its messages
+/// capture, never in a message's own words.
+#[test]
+fn value_words_count_in_code_and_captures_only() {
+    let flags = |call: &str| {
+        let captured = without_message_words(call);
+        VALUE_CONTENT.iter().any(|word| has_word(&captured, word))
+    };
+    assert!(flags(r#"info!(new = %json, "edited")"#));
+    assert!(flags(r#"warn!(transaction = %id, "dropped {entry:?}")"#));
+    assert!(flags(r#"error!("\"quoted\" {old}")"#));
+    assert!(!flags(r#"info!(batch = %id, "recorded a change batch")"#));
+    assert!(!flags(r#"info!("the old value is gone")"#));
 }
 
 /// The cfg that may gate a `describe` module or the dev driver: tests, or
@@ -411,4 +484,383 @@ fn the_scans_see_what_they_look_for() {
     assert!(has_word(&calls[0].1, "amount"));
     assert!(loud_log_calls("log_info!(amount)").is_empty());
     assert!(!sources(&["core", "import", "mcp", "app"]).is_empty());
+}
+
+/// Columns of `"transaction"` that hold a logged field's value
+/// (`orre_core::change_log`, SLI-174).
+const LOGGED_COLUMNS: &[&str] = &[
+    "category_id",
+    "category_source",
+    "rule_id",
+    "merchant_display",
+    "merchant_display_source",
+    "user_note",
+    "excluded_reason",
+    "excluded_note",
+    "excluded_at",
+    "my_share_minor",
+    "share_label",
+    "reimbursable",
+];
+
+/// Tables whose rows are a logged field's value (split, tags, links).
+const LOGGED_TABLES: &[&str] = &["transaction_split", "transaction_tag", "transaction_link"];
+
+/// Every production function that writes a logged field, and why that is
+/// logged or isn't an edit. `(file under crates/, fn, why)`.
+const LOG_WRITERS: &[(&str, &str, &str)] = &[
+    (
+        "core/src/change.rs",
+        "write_field",
+        "Recorder::finish logs each item; undo logs each restore",
+    ),
+    ("core/src/change.rs", "write_links", "as write_field"),
+    (
+        "core/src/split.rs",
+        "clear",
+        "only change::write_field calls it",
+    ),
+    ("core/src/exclusion.rs", "exclude", "change_log::track"),
+    (
+        "core/src/exclusion.rs",
+        "include_again",
+        "change_log::track",
+    ),
+    (
+        "core/src/manual.rs",
+        "update",
+        "change_log::append: details and category",
+    ),
+    (
+        "core/src/manual.rs",
+        "create_with_note",
+        "an insert: a new row, not an edit",
+    ),
+    (
+        "core/src/inbox/approve.rs",
+        "undo_refund_linked",
+        "change_log::track",
+    ),
+    (
+        "core/src/inbox/approve.rs",
+        "restore",
+        "only undo_refund_linked calls it",
+    ),
+    (
+        "core/src/link.rs",
+        "create_in",
+        "edit::link (recorder); approve and link_as_refund (track)",
+    ),
+    (
+        "core/src/link.rs",
+        "confirm_in",
+        "edit::confirm_links (recorder)",
+    ),
+    (
+        "core/src/link.rs",
+        "reject_in",
+        "edit::reject_links (recorder)",
+    ),
+    (
+        "core/src/link.rs",
+        "set_sharing_in",
+        "edit::set_sharing (recorder)",
+    ),
+    (
+        "core/src/link.rs",
+        "set_line_share",
+        "a split line's share: edit::set_split (recorder)",
+    ),
+    (
+        "core/src/link.rs",
+        "rename_label_in",
+        "edit::rename_person (recorder)",
+    ),
+    (
+        "core/src/link.rs",
+        "insert_suggestion",
+        "link suggestions coming and going: not an edit",
+    ),
+    (
+        "core/src/link.rs",
+        "clear_suggestions",
+        "link suggestions coming and going: not an edit",
+    ),
+    (
+        "core/src/link.rs",
+        "prune_suggestions",
+        "link suggestions coming and going: not an edit",
+    ),
+    (
+        "core/src/link.rs",
+        "release_inflow",
+        "link suggestions coming and going: not an edit",
+    ),
+    (
+        "core/src/merchant.rs",
+        "recompute",
+        "derived: an alias renaming rows",
+    ),
+    (
+        "core/src/rule/store.rs",
+        "delete",
+        "a deleted rule's ID cleared: not a field value",
+    ),
+    (
+        "core/src/tag.rs",
+        "delete",
+        "a deleted tag unlinked from every row",
+    ),
+    (
+        "core/src/import/supersede.rs",
+        "mark_superseded",
+        "a row a correction replaced",
+    ),
+];
+
+// Unlogged public link writers with no production caller: follow-up from
+// Aris, SLI-174.
+/// Public functions that change a logged field without logging it: `(file
+/// under crates/, fn, writes directly)`. Only `delete` has SQL of its own
+/// the scan sees; the others write through a `*_in` function
+/// [`LOG_WRITERS`] lists (logged there by their other callers). A direct
+/// write that appears in one not marked as writing directly fails, as does
+/// one that is no longer declared.
+const KNOWN_UNLOGGED: &[(&str, &str, bool)] = &[
+    ("core/src/link.rs", "create", false),
+    ("core/src/link.rs", "confirm", false),
+    ("core/src/link.rs", "reject", false),
+    ("core/src/link.rs", "set_sharing", false),
+    ("core/src/link.rs", "rename_label", false),
+    ("core/src/link.rs", "delete", true),
+];
+
+/// Whether a source file holds only tests (by the workspace's naming).
+fn is_test_file(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    name == "tests.rs"
+        || name == "testing.rs"
+        || name == "test_ledger.rs"
+        || name.ends_with("_tests.rs")
+        || path.components().any(|part| part.as_os_str() == "tests")
+}
+
+/// `text` up to its inline test module, if it has one.
+fn without_test_module(text: &str) -> &str {
+    let mut search = 0;
+    while let Some(at) = text[search..].find("#[cfg(test)]") {
+        let at = search + at;
+        let rest = text[at + "#[cfg(test)]".len()..].trim_start();
+        if rest.starts_with("mod ") && rest.lines().next().is_some_and(|line| line.ends_with('{')) {
+            return &text[..at];
+        }
+        search = at + 1;
+    }
+    text
+}
+
+/// The name of the last `fn` declared before `at`.
+fn enclosing_fn(text: &str, at: usize) -> String {
+    let before = &text[..at];
+    let mut name = String::new();
+    for (index, _) in before.match_indices("fn ") {
+        let prior = before[..index].chars().next_back();
+        if prior.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+            continue;
+        }
+        name = before[index + 3..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+    }
+    name
+}
+
+/// Each statement in `text` that writes a logged field: its offset.
+fn logged_writes(text: &str) -> Vec<usize> {
+    let mut found = Vec::new();
+    for update in ["UPDATE \\\"transaction\\\"", "UPDATE \"transaction\""] {
+        for (at, _) in text.match_indices(update) {
+            let statement = &text[at..(at + 400).min(text.len())];
+            let set = statement.split("WHERE").next().unwrap_or(statement);
+            if LOGGED_COLUMNS.iter().any(|column| has_word(set, column)) {
+                found.push(at);
+            }
+        }
+    }
+    for table in LOGGED_TABLES {
+        for verb in [
+            "INSERT INTO ",
+            "INSERT OR IGNORE INTO ",
+            "INSERT OR REPLACE INTO ",
+            "DELETE FROM ",
+            "UPDATE ",
+        ] {
+            for (at, _) in text.match_indices(&format!("{verb}{table}")) {
+                let end = at + verb.len() + table.len();
+                if !text[end..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') {
+                    found.push(at);
+                }
+            }
+        }
+    }
+    found.sort_unstable();
+    found
+}
+
+/// Checks the logged writes in `files` (path under `crates/`, text)
+/// against `writers` and `known` (as [`LOG_WRITERS`] and
+/// [`KNOWN_UNLOGGED`]). Returns the writes neither allows, and the entries
+/// that are stale: a writer that no longer writes, a known function that is
+/// no longer declared or no longer writes when marked as writing directly.
+fn check_log_writers(
+    files: &[(String, String)],
+    writers: &[(&str, &str, &str)],
+    known: &[(&str, &str, bool)],
+) -> (Vec<String>, Vec<String>) {
+    let mut unknown = Vec::new();
+    let mut seen = Vec::new();
+    for (file, text) in files {
+        let text = without_test_module(text);
+        for at in logged_writes(text) {
+            let function = enclosing_fn(text, at);
+            let line = text[..at].lines().count();
+            let listed = writers
+                .iter()
+                .any(|(f, name, _)| f == file && *name == function)
+                || known
+                    .iter()
+                    .any(|(f, name, direct)| f == file && *name == function && *direct);
+            if listed {
+                seen.push((file.as_str(), function));
+            } else {
+                unknown.push(format!("crates/{file}:{line}: in `{function}`"));
+            }
+        }
+    }
+    let wrote = |file: &str, name: &str| seen.iter().any(|(f, n)| *f == file && n == name);
+    let declared = |file: &str, name: &str| {
+        files
+            .iter()
+            .any(|(f, text)| f == file && text.contains(&format!("pub fn {name}(")))
+    };
+    let mut stale: Vec<String> = writers
+        .iter()
+        .filter(|(file, name, _)| !wrote(file, name))
+        .map(|(file, name, _)| format!("crates/{file}: `{name}` no longer writes"))
+        .collect();
+    stale.extend(
+        known
+            .iter()
+            .filter(|(file, name, direct)| !declared(file, name) || (*direct && !wrote(file, name)))
+            .map(|(file, name, _)| format!("crates/{file}: `{name}` is gone or no longer writes")),
+    );
+    (unknown, stale)
+}
+
+/// SLI-174 F2: a new production write to a logged field fails here until
+/// it is logged (`change_log`) and listed in [`LOG_WRITERS`], or listed with
+/// why it isn't an edit. The unlogged public link writers are listed by
+/// name in [`KNOWN_UNLOGGED`]. A listed entry that is stale fails too, so
+/// the lists stay true.
+#[test]
+fn every_write_to_a_logged_field_is_a_known_writer() {
+    let files: Vec<(String, String)> = sources(&["core", "app", "import"])
+        .into_iter()
+        .filter(|(path, _)| !is_test_file(path))
+        .map(|(path, text)| {
+            let file = path
+                .strip_prefix("crates")
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            (file, text)
+        })
+        .collect();
+    let (unknown, stale) = check_log_writers(&files, LOG_WRITERS, KNOWN_UNLOGGED);
+    fail_if_any(
+        "A write to a field the change log covers (SLI-174). Log it in the same DB \
+         transaction (`Recorder::finish`, `change_log::track` or `append`) and add the \
+         function to LOG_WRITERS, or add it there with why it is not an edit.",
+        unknown,
+    );
+    fail_if_any(
+        "LOG_WRITERS or KNOWN_UNLOGGED names a function that is gone or no longer \
+         writes a logged field.",
+        stale,
+    );
+}
+
+/// The lists' rules: a known function may write only when marked as
+/// writing directly, any other writer fails, and a stale entry fails.
+#[test]
+fn the_known_writer_lists_allow_only_what_they_name() {
+    let link = |create_body: &str| {
+        vec![(
+            "core/src/link.rs".to_owned(),
+            format!(
+                "pub fn create(db: &mut Database) {{ {create_body} }}\n\
+                 pub fn delete(db: &mut Database) {{ \"DELETE FROM transaction_link WHERE id = ?1\" }}\n\
+                 pub(crate) fn create_in(conn: &Connection) {{ \"INSERT INTO transaction_link\" }}\n"
+            ),
+        )]
+    };
+    let writers = [("core/src/link.rs", "create_in", "logged by its callers")];
+    let known = [
+        ("core/src/link.rs", "create", false),
+        ("core/src/link.rs", "delete", true),
+    ];
+    let names = |found: Vec<String>| -> Vec<String> {
+        found
+            .iter()
+            .map(|line| line.rsplit('`').nth(1).unwrap_or_default().to_owned())
+            .collect()
+    };
+
+    // As listed: nothing to report.
+    let (unknown, stale) = check_log_writers(&link("create_in(db)"), &writers, &known);
+    assert_eq!((unknown, stale), (vec![], vec![]));
+    // A known function that gains a write of its own fails.
+    let (unknown, _) = check_log_writers(
+        &link("\"UPDATE transaction_link SET status = 'confirmed'\""),
+        &writers,
+        &known,
+    );
+    assert_eq!(names(unknown), ["create"]);
+    // So does a writer on neither list.
+    let mut files = link("create_in(db)");
+    files[0]
+        .1
+        .push_str("pub fn rogue() { \"DELETE FROM transaction_link\" }\n");
+    let (unknown, _) = check_log_writers(&files, &writers, &known);
+    assert_eq!(names(unknown), ["rogue"]);
+    // A listed function that is gone, or stopped writing, is stale.
+    let gone = [("core/src/link.rs", "rename_label", false)];
+    let (_, stale) = check_log_writers(&link("create_in(db)"), &writers, &gone);
+    assert_eq!(stale.len(), 1, "{stale:?}");
+    let (_, stale) = check_log_writers(
+        &link("create_in(db)"),
+        &[("core/src/link.rs", "confirm_in", "gone")],
+        &known,
+    );
+    assert_eq!(stale.len(), 1, "{stale:?}");
+}
+
+#[test]
+fn the_logged_write_scan_sees_what_it_looks_for() {
+    let code = "fn edit() {\n conn.execute(\"UPDATE \\\"transaction\\\" SET user_note = ?1 \
+                WHERE id = ?2\");\n}\nfn other() {\n conn.execute(\"DELETE FROM \
+                transaction_tag WHERE tag_id = ?1\");\n conn.execute(\"UPDATE \
+                \\\"transaction\\\" SET batch_id = NULL WHERE user_note IS NULL\");\n \
+                conn.execute(\"DELETE FROM transaction_tags\");\n}\n\
+                #[cfg(test)]\nmod tests {\n fn t() { \"DELETE FROM transaction_split\" }\n}\n";
+    let code = without_test_module(code);
+    let found: Vec<String> = logged_writes(code)
+        .into_iter()
+        .map(|at| enclosing_fn(code, at))
+        .collect();
+    assert_eq!(found, ["edit", "other"]);
 }

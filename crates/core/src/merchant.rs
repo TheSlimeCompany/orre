@@ -32,8 +32,8 @@
 //!   database transaction and return how many rows changed.
 //! - [`Database::open`](crate::db::Database::open) names every existing row
 //!   when it applies the migration that introduced names.
-//! - [`set_user_name`] and [`clear_user_name`] set a name on one
-//!   transaction, or hand it back to the derived name.
+//! - The user names one transaction, or hands it back to the derived name,
+//!   with `edit::set_merchant` (one undoable change, in the change log).
 //!
 //! # Rules
 //!
@@ -62,9 +62,7 @@ use rusqlite::{Connection, OptionalExtension};
 pub use clean::clean;
 pub use overview::{AliasSummary, Caught, overview};
 pub(crate) use store::add_in;
-pub use store::{
-    Error, InvalidAlias, add, clear_user_name, delete, edit, get, list, set_user_name,
-};
+pub use store::{Error, InvalidAlias, add, delete, edit, get, list};
 
 use crate::id::{BatchId, MerchantAliasId, TransactionId};
 use crate::rule::{
@@ -119,6 +117,11 @@ pub enum AliasError {
     #[error("the name is blank")]
     BlankName,
 }
+
+/// The longest merchant name the user types, in characters (Unicode scalar
+/// values): on one transaction (`edit::set_merchant`, once trimmed) or as a
+/// manual row's merchant (`manual`, as given).
+pub const MAX_DISPLAY_NAME_LEN: usize = 200;
 
 /// A merchant name a transaction shows: not blank, and without whitespace
 /// at either end (it is trimmed).

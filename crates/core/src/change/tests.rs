@@ -76,7 +76,7 @@ impl Fixture {
         for (id, value) in changes {
             recorder.set(&tx, id, value).unwrap();
         }
-        let batch = recorder.finish(&tx).unwrap();
+        let batch = recorder.finish(&tx, Source::App).unwrap();
         tx.commit().unwrap();
         batch
     }
@@ -331,7 +331,7 @@ fn tags_are_restored_as_a_set() {
     let a = f.manual(3, -1200);
     let work = tag::create(&mut f.db, &TagName::new("work").unwrap(), false).unwrap();
     let trip = tag::create(&mut f.db, &TagName::new("trip").unwrap(), false).unwrap();
-    tag::add_to_transaction(&mut f.db, a, work).unwrap();
+    crate::edit::add_tag(&mut f.db, a, work).unwrap();
 
     let batch = f
         .apply(
@@ -574,7 +574,7 @@ fn a_dry_run_writes_nothing() {
     let count = dry_run(&f.db, |conn| -> Result<usize, Error> {
         let mut recorder = Recorder::new(ChangeKind::BulkEdit);
         recorder.set(conn, a, note("x"))?;
-        recorder.finish(conn)?;
+        recorder.finish(conn, Source::App)?;
         Ok(recorder_count(conn))
     })
     .unwrap();

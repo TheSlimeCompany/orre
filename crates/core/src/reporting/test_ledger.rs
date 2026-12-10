@@ -200,7 +200,12 @@ impl TestLedger {
                 )
             })
             .collect();
-        split::set(&mut self.db, transaction, &lines).unwrap()
+        crate::edit::set_split(&mut self.db, transaction, &lines).unwrap();
+        split::lines(&self.db, transaction)
+            .unwrap()
+            .into_iter()
+            .map(|line| line.id)
+            .collect()
     }
 
     /// A confirmed refund of `minor` from `inflow` to `purchase`.
@@ -335,7 +340,7 @@ impl TestLedger {
             Some(tag) => tag.id,
             None => tag::create(&mut self.db, &name, private).unwrap(),
         };
-        tag::add_to_transaction(&mut self.db, transaction, id).unwrap();
+        crate::edit::add_tag(&mut self.db, transaction, id).unwrap();
     }
 
     fn transaction_currency(&self, transaction: TransactionId) -> Currency {

@@ -9,10 +9,12 @@
 //! transactions, so each caller keeps only its own checks and steps.
 //!
 //! What a clear means for each table: split lines and tag links go (the tags
-//! stay); change items go (the batches stay, with what is left); a link goes
-//! whichever side the row is on, so money in from another import is unlinked
-//! again; a duplicate candidate naming the row goes, whatever its status; a
-//! schedule match goes, which reopens its occurrence. A row that one of the
+//! stay); change items and change log entries go (the batches stay, with
+//! what is left; the log's `ON DELETE CASCADE` would take its entries
+//! anyway, V25); a link goes whichever side the row is on, so money in from
+//! another import is unlinked again; a duplicate candidate naming the row
+//! goes, whatever its status; a schedule match goes, which reopens its
+//! occurrence. A row that one of the
 //! removed rows superseded (`superseded_by`, the bank's correction of it)
 //! isn't deleted: its `superseded` exclusion is cleared, which restores it
 //! exactly as it was before the correction came in, and the correction's
@@ -31,10 +33,11 @@ use crate::schedule;
 
 /// Every column that references `"transaction"`, as `(table, column)`; each
 /// is cleared by [`remove`] before the transactions go.
-const REFERENCES: [(&str, &str); 8] = [
+const REFERENCES: [(&str, &str); 9] = [
     ("transaction_split", "transaction_id"),
     ("transaction_tag", "transaction_id"),
     ("change_item", "transaction_id"),
+    ("transaction_log", "transaction_id"),
     ("transaction_link", "inflow_id"),
     ("transaction_link", "target_id"),
     ("duplicate_candidate", "transaction_a"),

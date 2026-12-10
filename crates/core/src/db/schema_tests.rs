@@ -46,6 +46,7 @@ const TABLES: &[&str] = &[
     "tag",
     "transaction",
     "transaction_link",
+    "transaction_log",
     "transaction_split",
     "transaction_tag",
     "transfer_group",
