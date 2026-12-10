@@ -606,6 +606,59 @@ fn approving_a_categorization_sets_the_category() {
 }
 
 #[test]
+fn showing_an_approved_refund_link_lists_what_it_replaced_without_the_record() {
+    let scratch = Scratch::new();
+    let shoes = scratch.row(-6000, "Shoes");
+    let back = scratch.row(6000, "Shoes");
+    let other = scratch.row(3000, "Shoes");
+    // Suggestions the link drops: another refund of the purchase, and a
+    // settlement of the money in, with a person's label.
+    let conn = rusqlite::Connection::open(&scratch.path).unwrap();
+    conn.execute(
+        "INSERT INTO transaction_link (kind, inflow_id, target_id, amount_minor, status) \
+         VALUES ('refund', ?1, ?2, 3000, 'suggested')",
+        rusqlite::params![other, shoes],
+    )
+    .unwrap();
+    let refund_row = conn.last_insert_rowid();
+    conn.execute(
+        "INSERT INTO transaction_link (kind, inflow_id, share_label, amount_minor, status) \
+         VALUES ('settlement', ?1, 'Sam Jones', 1000, 'suggested')",
+        [back],
+    )
+    .unwrap();
+    let settlement_row = conn.last_insert_rowid();
+    drop(conn);
+    let id = scratch.file(
+        SuggestionKind::RefundLink,
+        json!({"refund_id": back.get(), "purchase_id": shoes.get(), "link_kind": "refund"}),
+    );
+    inbox::approve(&mut scratch.db(), id, inbox::ApproveOptions::default()).unwrap();
+
+    let out = scratch.ok(&["inbox", "show", &id.to_string()]);
+
+    assert!(
+        out.contains("\nMade: {\"amount_minor\":6000,\"link_id\":"),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "\nReplaced link {refund_row}: suggested refund, amount_minor 3000\n"
+        )),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!(
+            "\nReplaced link {settlement_row}: suggested settlement, amount_minor 1000\n"
+        )),
+        "{out}"
+    );
+    for hidden in ["replaced", "created_at", "inflow", "Sam"] {
+        assert!(!out.contains(hidden), "{hidden} in {out}");
+    }
+}
+
+#[test]
 fn approving_a_rule_stores_it_and_applies_it_to_history_when_asked() {
     let scratch = Scratch::new();
     let first = scratch.row(-2000, "Tesco");

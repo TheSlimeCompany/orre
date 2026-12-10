@@ -504,7 +504,7 @@ fn approving_a_free_pair_records_a_confirmed_transfer() {
     assert_eq!(decided.change_batch, None);
     assert_eq!(
         decided.applied,
-        Some(json!({"transfer_group_id": group.get(), "created_group": true}))
+        Some(json!({"transfer_group_id": group.get(), "created_group": "created"}))
     );
 }
 
@@ -538,7 +538,7 @@ fn approving_detections_suggested_pair_confirms_its_group() {
     assert_eq!(f.count("transfer_group"), 1);
     assert_eq!(
         get(&f.db, id).unwrap().applied,
-        Some(json!({"transfer_group_id": group.get(), "created_group": false}))
+        Some(json!({"transfer_group_id": group.get(), "created_group": "confirmed"}))
     );
     assert_eq!(
         crate::transfer::group(&f.db, group).unwrap().status,

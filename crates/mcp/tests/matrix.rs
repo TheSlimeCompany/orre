@@ -435,6 +435,8 @@ const NEVER_NAMED: &[&str] = &[
     "recategorize",
     "link_as_refund",
     "undo_refund_linked",
+    "undo_approval",
+    "unlink_and_restore",
     "link::create",
     "link::confirm",
     "link::reject",

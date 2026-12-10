@@ -52,6 +52,7 @@
 //! reads to take it back. Nothing here logs transaction text or the payload.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt;
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -62,6 +63,7 @@ use super::{
     Error, Invalid, MAX_REASON_CHARS, Payload, SuggestionId, SuggestionKind, SuggestionStatus,
     get_in,
 };
+use crate::account::invalid;
 use crate::category::assign::{self, NoOwnCategory};
 use crate::change::{self, CategorySource, CategoryValue, ChangeKind, Field, Recorder, Value};
 use crate::change_log::{self, Source};
@@ -432,9 +434,13 @@ pub(crate) fn approve_in_with(
             (Applied::Rule { rule, history }, history, record)
         }
         Payload::TransferPair(pair) => {
-            let (group, created_group) = confirm_transfer(conn, pair)?;
+            let (group, created) = confirm_transfer(conn, pair)?;
             let record = Record::TransferPair(TransferRecord {
-                created_group: Some(created_group),
+                created_group: if created {
+                    GroupOrigin::Created
+                } else {
+                    GroupOrigin::Confirmed
+                },
                 transfer_group_id: group,
             });
             (Applied::TransferPair { group }, None, record)
@@ -510,12 +516,49 @@ pub(super) struct RuleRecord {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TransferRecord {
-    /// Whether the approval made the group ([`transfer::record_confirmed_pair`])
-    /// rather than confirming detection's suggestion. `None` for an approval
-    /// recorded before SLI-224, which doesn't say.
+    /// How the group came about. Missing, for an approval recorded before
+    /// SLI-224, reads as [`GroupOrigin::Unknown`].
     #[serde(default)]
-    pub created_group: Option<bool>,
+    pub created_group: GroupOrigin,
     pub transfer_group_id: TransferGroupId,
+}
+
+/// How an approved pair's group came about (`created_group`), stored as
+/// `"created"` or `"confirmed"`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum GroupOrigin {
+    /// The approval made it ([`transfer::record_confirmed_pair`]).
+    Created,
+    /// The approval confirmed detection's suggested group.
+    Confirmed,
+    /// Not recorded (an approval from before SLI-224).
+    #[default]
+    Unknown,
+}
+
+impl<'de> Deserialize<'de> for GroupOrigin {
+    /// Also reads the `true` / `false` an earlier build of SLI-224 wrote.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Stored {
+            Flag(bool),
+            Named(Named),
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum Named {
+            Created,
+            Confirmed,
+            Unknown,
+        }
+        Ok(match Stored::deserialize(deserializer)? {
+            Stored::Flag(true) | Stored::Named(Named::Created) => GroupOrigin::Created,
+            Stored::Flag(false) | Stored::Named(Named::Confirmed) => GroupOrigin::Confirmed,
+            Stored::Named(Named::Unknown) => GroupOrigin::Unknown,
+        })
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -530,10 +573,10 @@ pub(super) struct AliasRecord {
 pub(super) struct LinkRecord {
     pub amount_minor: i64,
     pub link_id: LinkId,
-    /// The link rows the approval changed or dropped, as they were: a
-    /// suggestion for the pair confirmed in place, one of another kind
-    /// deleted, suggestions pruned. `None` for an approval recorded before
-    /// SLI-224.
+    /// The link rows the approval changed or dropped, as they were (without
+    /// a share label): a suggestion for the pair confirmed in place, one of
+    /// another kind deleted, suggestions pruned. `None` for an approval
+    /// recorded before SLI-224.
     #[serde(default)]
     pub replaced: Option<Vec<LinkRow>>,
 }
@@ -978,18 +1021,41 @@ pub struct RefundLinked {
 }
 
 /// A `transaction_link` row, every column, as [`link_as_refund`] or an
-/// approval found it. Serialised into a refund link's approval record.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// approval found it. Serialised into a refund link's approval record
+/// without its share label, a person's name that stays out of the record:
+/// a settlement row read back from it can't be put back (the schema wants
+/// its label), so it stays dropped, and `link::suggest` derives settlement
+/// suggestions again. `Debug` doesn't show the label either.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct LinkRow {
     pub(super) id: LinkId,
-    pub(super) kind: String,
+    pub(super) kind: LinkKind,
     pub(super) inflow: TransactionId,
     pub(super) target: Option<TransactionId>,
+    #[serde(skip)]
     share_label: Option<String>,
     pub(super) amount_minor: i64,
-    pub(super) status: String,
+    pub(super) status: LinkStatus,
     created_at: String,
+}
+
+impl fmt::Debug for LinkRow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LinkRow")
+            .field("id", &self.id)
+            .field("kind", &self.kind)
+            .field("inflow", &self.inflow)
+            .field("target", &self.target)
+            .field(
+                "share_label",
+                &self.share_label.as_ref().map(|_| "<redacted>"),
+            )
+            .field("amount_minor", &self.amount_minor)
+            .field("status", &self.status)
+            .field("created_at", &self.created_at)
+            .finish()
+    }
 }
 
 const LINK_ROW_COLUMNS: &str =
@@ -997,14 +1063,16 @@ const LINK_ROW_COLUMNS: &str =
 
 impl LinkRow {
     fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        let kind: String = row.get(1)?;
+        let status: String = row.get(6)?;
         Ok(Self {
             id: row.get(0)?,
-            kind: row.get(1)?,
+            kind: LinkKind::from_key(&kind).ok_or_else(|| invalid(row, "kind"))?,
             inflow: row.get(2)?,
             target: row.get(3)?,
             share_label: row.get(4)?,
             amount_minor: row.get(5)?,
-            status: row.get(6)?,
+            status: LinkStatus::from_key(&status).ok_or_else(|| invalid(row, "status"))?,
             created_at: row.get(7)?,
         })
     }
@@ -1060,12 +1128,12 @@ impl LinkRow {
             ),
             params![
                 self.id,
-                self.kind,
+                self.kind.as_str(),
                 self.inflow,
                 self.target,
                 self.share_label,
                 self.amount_minor,
-                self.status,
+                self.status.as_str(),
                 self.created_at
             ],
         );

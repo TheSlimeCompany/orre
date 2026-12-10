@@ -285,13 +285,22 @@ Undo bar. No migration.
    categorisation `change::undo_in`; a rule's history `change::undo_in` first, then the
    rule deleted; alias deleted and names recomputed; link deleted, the rows it replaced
    put back, suggestions pruned, the `links` change logged.
-3. **Transfer pairs.** Approval records `created_group`. A group the approval made is
-   dissolved (both legs in no group, the pre-approval state); detection's pair it
-   confirmed goes back to suggested. An older record without the flag goes back to
+3. **Transfer pairs.** Approval records `created_group`: `"created"` or `"confirmed"`
+   (`true` / `false` from an earlier build of SLI-224 read the same). A group the approval
+   made is dissolved (both legs in no group, the pre-approval state); detection's pair it
+   confirmed goes back to suggested. An older record without the field goes back to
    suggested.
 4. **Refund links.** Approval records `replaced`: the link rows `link::create_in`
-   confirmed in place, deleted or pruned, as `link_as_refund` keeps them. Undo puts them
-   back under their own IDs where they still fit. An older record only deletes the link.
+   confirmed in place, deleted or pruned, as `link_as_refund` keeps them, by ID, kind,
+   sides, amount, status and date, without the share label (a person's name stays out of
+   the record). Undo puts them back under their own IDs where they still fit. A replaced
+   settlement suggestion can't be put back without its label (the schema wants one), so
+   it stays dropped and is reported `Kept { why: ChangedSince }`; `link::suggest` derives
+   settlement suggestions again. A replaced row that touches neither the link's money in
+   nor its purchase (what `LinkRow::touching` reads) makes the record corrupt
+   (`inbox::Error::Corrupt`), as does a record that doesn't read as its kind's. An older
+   record only deletes the link. `orre inbox show` lists replaced rows by ID, status,
+   kind and amount, never the stored record.
 5. **Reverse what still belongs to the approval; report the rest as kept.** Each part is
    reversed, or reported `Outcome::Kept` with why, told from what is stored now (no new
    column): `ChangedSince` (a category set again, a pair unpaired or re-legged, a link
@@ -308,4 +317,5 @@ Undo bar. No migration.
    (AUTOINCREMENT), so a gone row stays gone. A categorisation that changed nothing has
    no batch and no parts: its undo succeeds as a no-op every time. A pair or link
    confirmed again by hand after an undo reads as approved again; the Undo bar offers
-   undo once (SLI-165).
+   undo once (SLI-165). Every part reported counts at least one row: a part of none (no
+   row restored, every one changed since) is left out.

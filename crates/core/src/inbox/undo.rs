@@ -26,7 +26,10 @@
 //! - `refund_link`: the link is deleted, the link rows the approval
 //!   replaced are put back, and suggestions that no longer fit are dropped,
 //!   the `links` change logged; an approval recorded before SLI-224 only
-//!   deletes the link.
+//!   deletes the link. A replaced settlement suggestion stays dropped (the
+//!   record keeps no share label; `link::suggest` derives it again). A
+//!   replaced row that touches neither side of the link makes the record
+//!   corrupt.
 //!
 //! Whatever still belongs to the approval is reversed; every other part is
 //! reported kept ([`Outcome::Kept`]) with why: changed since (a category
@@ -40,8 +43,8 @@
 use rusqlite::{Connection, TransactionBehavior};
 
 use super::approve::{
-    AliasRecord, CategorizedRecord, LinkRecord, LinkRow, Record, RuleRecord, TransferRecord,
-    unlink_and_restore,
+    AliasRecord, CategorizedRecord, GroupOrigin, LinkRecord, LinkRow, Record, RuleRecord,
+    TransferRecord, unlink_and_restore,
 };
 use super::payload::{RefundLink, TransferPair};
 use super::{ApproveError, Error, Payload, SuggestionId, SuggestionKind, SuggestionStatus, get_in};
@@ -62,8 +65,9 @@ mod tests;
 pub struct UndoneApproval {
     pub id: SuggestionId,
     pub kind: SuggestionKind,
-    /// Empty when the approval changed nothing (a categorisation whose
-    /// rows already had those categories).
+    /// Each with a count of at least one: a part of no rows is left out.
+    /// Empty when the approval changed nothing (a categorisation whose rows
+    /// already had those categories) or every row is already as it was.
     pub parts: Vec<UndonePart>,
 }
 
@@ -134,6 +138,12 @@ impl UndonePart {
         }
     }
 
+    const fn count(&self) -> usize {
+        match self.outcome {
+            Outcome::Reversed { count } | Outcome::Kept { count, .. } => count,
+        }
+    }
+
     /// Whether the part has nothing left to reverse: already reversed, or
     /// gone.
     const fn nothing_left(&self) -> bool {
@@ -200,6 +210,13 @@ fn undo_approval_in(
             merchant_alias(conn, alias, &record)?
         }
         (Payload::RefundLink(refund), Record::RefundLink(record)) => {
+            // Only rows a link between these two can replace
+            // (`LinkRow::touching`).
+            let touches =
+                |row: &LinkRow| row.inflow == refund.refund || row.target == Some(refund.purchase);
+            if !record.replaced.iter().flatten().all(touches) {
+                return Err(Error::Corrupt(id).into());
+            }
             refund_link(conn, source, refund, &record)?
         }
         _ => return Err(Error::Corrupt(id).into()),
@@ -210,6 +227,9 @@ fn undo_approval_in(
     if !parts.is_empty() && parts.iter().all(UndonePart::nothing_left) {
         return Err(ApproveError::AlreadyUndone(id));
     }
+    // A part of no rows says nothing (every row already as it was).
+    let mut parts = parts;
+    parts.retain(|part| part.count() > 0);
     Ok(UndoneApproval {
         id,
         kind: suggestion.kind,
@@ -322,7 +342,7 @@ fn transfer_pair(
         return kept(Kept::Gone);
     };
     let same_legs = stored.transactions == legs;
-    if record.created_group == Some(true) {
+    if record.created_group == GroupOrigin::Created {
         if stored.status != TransferStatus::Confirmed || !same_legs {
             return kept(Kept::ChangedSince);
         }
@@ -398,8 +418,8 @@ fn refund_link(
             return Ok(parts);
         }
     };
-    let as_approved = stored.status == LinkStatus::Confirmed.as_str()
-        && stored.kind == refund.kind.as_str()
+    let as_approved = stored.status == LinkStatus::Confirmed
+        && stored.kind == refund.kind
         && stored.inflow == refund.refund
         && stored.target == Some(refund.purchase)
         && stored.amount_minor == record.amount_minor;

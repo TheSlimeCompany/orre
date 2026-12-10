@@ -228,6 +228,33 @@ fn a_category_changed_since_the_approval_is_kept() {
 }
 
 #[test]
+fn a_part_of_no_rows_is_left_out() {
+    let mut f = Fixture::new();
+    let coffee = f.row(day(1), -350, "Coffee", None);
+    let id = f.file(
+        SuggestionKind::Categorization,
+        json!({"items": [{"transaction_id": coffee.get(), "category": "food.eating_out"}]}),
+    );
+    approve_it(&mut f, id, ApproveOptions::default());
+    f.conn()
+        .execute(
+            "UPDATE \"transaction\" SET category_id = (SELECT id FROM category WHERE key = \
+             'shopping'), category_source = 'user' WHERE id = ?1",
+            [coffee],
+        )
+        .unwrap();
+
+    let undone = undo_approval(&mut f.db, id).unwrap();
+
+    // No `Reversed { count: 0 }`: the only row changed since.
+    assert_eq!(
+        undone.parts,
+        [kept(Part::Categories, 1, Kept::ChangedSince)]
+    );
+    assert_second_undo_refused(&mut f, id);
+}
+
+#[test]
 fn a_categorization_that_changed_nothing_undoes_as_nothing() {
     let mut f = Fixture::new();
     let coffee = f.row(day(1), -350, "Coffee", Some("food.eating_out"));
@@ -485,7 +512,7 @@ fn undoing_a_pair_the_approval_made_dissolves_it() {
     approve_it(&mut f, id, ApproveOptions::default());
     assert_eq!(
         get(&f.db, id).unwrap().applied.unwrap()["created_group"],
-        json!(true)
+        json!("created")
     );
 
     let undone = undo_approval(&mut f.db, id).unwrap();
@@ -507,7 +534,7 @@ fn undoing_detections_pair_suggests_it_again() {
     approve_it(&mut f, id, ApproveOptions::default());
     assert_eq!(
         get(&f.db, id).unwrap().applied.unwrap()["created_group"],
-        json!(false)
+        json!("confirmed")
     );
 
     let undone = undo_approval(&mut f.db, id).unwrap();
@@ -562,6 +589,25 @@ fn an_old_pair_record_without_created_group_suggests_the_pair_again() {
         crate::transfer::TransferStatus::Suggested
     );
     assert_second_undo_refused(&mut f, id);
+}
+
+#[test]
+fn an_earlier_record_with_a_true_flag_dissolves_the_group() {
+    let mut f = Fixture::new();
+    let (out, inn) = free_pair(&f);
+    let id = pair_suggestion(&mut f, out, inn);
+    // As an earlier build of SLI-224 wrote it: `created_group` a bool.
+    let group = crate::transfer::record_confirmed_pair(f.conn(), out, inn).unwrap();
+    approve_as_before(
+        &f,
+        id,
+        json!({"transfer_group_id": group.get(), "created_group": true}),
+    );
+
+    let undone = undo_approval(&mut f.db, id).unwrap();
+
+    assert_eq!(undone.parts, [reversed(Part::TransferPair, 1)]);
+    assert_eq!(f.count("transfer_group"), 0);
 }
 
 // Merchant names ------------------------------------------------------------------
@@ -801,6 +847,71 @@ fn an_old_link_record_without_replaced_only_deletes_the_link() {
 }
 
 #[test]
+fn a_replaced_settlement_suggestion_stays_dropped() {
+    let mut f = Fixture::new();
+    let shoes = f.row(day(3), -6000, "Shoes", None);
+    let back = f.row(day(9), 6000, "Shoes", None);
+    f.conn()
+        .execute(
+            "INSERT INTO transaction_link (kind, inflow_id, share_label, amount_minor, status) \
+             VALUES ('settlement', ?1, 'Sam Jones', 1000, 'suggested')",
+            [back],
+        )
+        .unwrap();
+    let id = refund_suggestion(&mut f, back, shoes, None);
+    approve_it(&mut f, id, ApproveOptions::default());
+    // The record keeps the dropped settlement, but not whose it was.
+    let record = get(&f.db, id).unwrap().applied.unwrap();
+    assert_eq!(record["replaced"][0]["kind"], json!("settlement"));
+    assert!(!record.to_string().contains("Sam"), "{record}");
+
+    let undone = undo_approval(&mut f.db, id).unwrap();
+
+    // Without its label the schema refuses it, so it stays dropped
+    // (`link::suggest` derives it again).
+    assert_eq!(
+        undone.parts,
+        [
+            reversed(Part::Link, 1),
+            kept(Part::ReplacedLinks, 1, Kept::ChangedSince)
+        ]
+    );
+    assert!(links_on(&f, back).is_empty());
+    assert_second_undo_refused(&mut f, id);
+}
+
+#[test]
+fn a_replaced_row_touching_neither_side_is_corrupt() {
+    let mut f = Fixture::new();
+    let (shoes, back, _) = shoes(&f);
+    let elsewhere = f.row(day(4), -900, "Hat", None);
+    let elsewhere_in = f.row(day(6), 900, "Hat", None);
+    let id = refund_suggestion(&mut f, back, shoes, None);
+    let link = link::create(
+        &mut f.db,
+        &NewLink {
+            kind: LinkKind::Refund,
+            inflow: back,
+            target: LinkTarget::Purchase(shoes),
+            amount: Money::new(6000, Currency::GBP),
+        },
+    )
+    .unwrap();
+    approve_as_before(
+        &f,
+        id,
+        json!({"link_id": link.get(), "amount_minor": 6000, "replaced": [{
+            "id": 999, "kind": "refund", "inflow": elsewhere_in.get(),
+            "target": elsewhere.get(), "amount_minor": 900, "status": "suggested",
+            "created_at": "2026-10-06T00:00:00.000Z"}]}),
+    );
+    let before = dump(&f);
+
+    assert_corrupt(&mut f, id);
+    assert_eq!(dump(&f), before);
+}
+
+#[test]
 fn a_failure_late_in_a_links_undo_changes_nothing() {
     let mut f = Fixture::new();
     let (shoes, back, _) = shoes(&f);
@@ -822,6 +933,90 @@ fn a_failure_late_in_a_links_undo_changes_nothing() {
 }
 
 // Refusals ------------------------------------------------------------------------
+
+/// Undoing `id` is refused as corrupt, and the suggestion stays approved.
+fn assert_corrupt(f: &mut Fixture, id: SuggestionId) {
+    let error = undo_approval(&mut f.db, id).unwrap_err();
+    assert!(
+        matches!(error, ApproveError::Inbox(Error::Corrupt(corrupt)) if corrupt == id),
+        "{error:?}"
+    );
+    let status: String = f
+        .conn()
+        .query_row("SELECT status FROM suggestion WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(status, "approved");
+}
+
+#[test]
+fn an_approval_record_that_does_not_read_is_corrupt() {
+    let mut f = Fixture::new();
+    let (out, inn) = free_pair(&f);
+    let (shoes, back, _) = shoes(&f);
+
+    // Not JSON at all (the schema's check is switched off to store it).
+    let garbled = pair_suggestion(&mut f, out, inn);
+    f.conn()
+        .execute_batch("PRAGMA ignore_check_constraints = ON")
+        .unwrap();
+    f.conn()
+        .execute(
+            "UPDATE suggestion SET status = 'approved', \
+             decided_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), applied_json = '{not json' \
+             WHERE id = ?1",
+            [garbled],
+        )
+        .unwrap();
+    f.conn()
+        .execute_batch("PRAGMA ignore_check_constraints = OFF")
+        .unwrap();
+    // JSON, but not a record's shape.
+    let malformed = refund_suggestion(&mut f, back, shoes, None);
+    approve_as_before(
+        &f,
+        malformed,
+        json!({"link_id": "seven", "amount_minor": 6000}),
+    );
+    let before = dump(&f);
+
+    for id in [garbled, malformed] {
+        assert_corrupt(&mut f, id);
+    }
+    assert_eq!(dump(&f), before);
+}
+
+#[test]
+fn a_record_of_another_kind_is_corrupt() {
+    let mut f = Fixture::new();
+    let (out, inn) = free_pair(&f);
+    let id = pair_suggestion(&mut f, out, inn);
+    // A merchant name's record on a transfer pair.
+    approve_as_before(&f, id, json!({"merchant_alias_id": 1, "renamed": 0}));
+    let before = dump(&f);
+
+    assert_corrupt(&mut f, id);
+    assert_eq!(dump(&f), before);
+}
+
+#[test]
+fn an_approval_without_a_record_is_corrupt() {
+    let mut f = Fixture::new();
+    let (out, inn) = free_pair(&f);
+    let id = pair_suggestion(&mut f, out, inn);
+    f.conn()
+        .execute(
+            "UPDATE suggestion SET status = 'approved', \
+             decided_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?1",
+            [id],
+        )
+        .unwrap();
+    let before = dump(&f);
+
+    assert_corrupt(&mut f, id);
+    assert_eq!(dump(&f), before);
+}
 
 #[test]
 fn only_an_approval_is_undone() {
