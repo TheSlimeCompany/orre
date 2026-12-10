@@ -445,7 +445,10 @@ pub fn group_of(db: &Database, transaction: TransactionId) -> Result<Option<Tran
     }
 }
 
-fn load_group(conn: &Connection, id: TransferGroupId) -> Result<Option<TransferGroup>, Error> {
+pub(crate) fn load_group(
+    conn: &Connection,
+    id: TransferGroupId,
+) -> Result<Option<TransferGroup>, Error> {
     let status: Option<String> = conn
         .query_row(
             "SELECT status FROM transfer_group WHERE id = ?1",

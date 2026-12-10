@@ -119,17 +119,26 @@ pub fn edit(
 /// cleaned text, or to another alias).
 pub fn delete(db: &mut Database, id: MerchantAliasId) -> Result<usize, Error> {
     let tx = db.conn_mut().transaction()?;
-    if tx.execute("DELETE FROM merchant_alias WHERE id = ?1", [id])? == 0 {
-        return Err(Error::NotFound(id));
-    }
-    let changed = AliasSet::load(&tx)?.recompute_all(&tx)?;
+    let changed = delete_in(&tx, id)?;
     tx.commit()?;
     Ok(changed)
 }
 
+/// [`delete`] inside the caller's DB transaction.
+pub(crate) fn delete_in(conn: &Connection, id: MerchantAliasId) -> Result<usize, Error> {
+    if conn.execute("DELETE FROM merchant_alias WHERE id = ?1", [id])? == 0 {
+        return Err(Error::NotFound(id));
+    }
+    Ok(AliasSet::load(conn)?.recompute_all(conn)?)
+}
+
 /// The alias with this ID, validated.
 pub fn get(db: &Database, id: MerchantAliasId) -> Result<MerchantAlias, Error> {
-    let conn = db.conn();
+    get_in(db.conn(), id)
+}
+
+/// [`get`] on any connection (inside a DB transaction).
+pub(crate) fn get_in(conn: &Connection, id: MerchantAliasId) -> Result<MerchantAlias, Error> {
     conn.query_row(
         &format!("SELECT {COLUMNS} FROM merchant_alias WHERE id = ?1"),
         [id],

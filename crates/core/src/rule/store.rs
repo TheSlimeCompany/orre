@@ -300,7 +300,11 @@ fn update_in(conn: &Connection, id: RuleId, rule: &RuleDefinition) -> Result<(),
 
 /// The rule with this ID, validated.
 pub fn get(db: &Database, id: RuleId) -> Result<StoredRule, StoreError> {
-    let conn = db.conn();
+    get_in(db.conn(), id)
+}
+
+/// [`get`] on any connection (inside a DB transaction).
+pub(crate) fn get_in(conn: &Connection, id: RuleId) -> Result<StoredRule, StoreError> {
     let raw = conn
         .query_row(
             &format!("SELECT {COLUMNS} FROM rule WHERE id = ?1"),
@@ -347,15 +351,21 @@ pub fn move_to(db: &mut Database, id: RuleId, position: usize) -> Result<(), Sto
 /// record "rules", point 7), so a later rule or Apply may change them.
 pub fn delete(db: &mut Database, id: RuleId) -> Result<(), StoreError> {
     let tx = db.conn_mut().transaction()?;
-    tx.execute(
+    delete_in(&tx, id)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// [`delete`] inside the caller's DB transaction.
+pub(crate) fn delete_in(conn: &Connection, id: RuleId) -> Result<(), StoreError> {
+    conn.execute(
         "UPDATE \"transaction\" SET rule_id = NULL WHERE rule_id = ?1",
         [id],
     )?;
-    tx.execute("DELETE FROM rule_action WHERE rule_id = ?1", [id])?;
-    if tx.execute("DELETE FROM rule WHERE id = ?1", [id])? == 0 {
+    conn.execute("DELETE FROM rule_action WHERE rule_id = ?1", [id])?;
+    if conn.execute("DELETE FROM rule WHERE id = ?1", [id])? == 0 {
         return Err(StoreError::NotFound(id));
     }
-    tx.commit()?;
     Ok(())
 }
 

@@ -37,6 +37,7 @@
 //! marks it `approved` in the same DB transaction; rejecting marks it
 //! `rejected` with an optional reason ([`approve`], [`reject`]).
 //! [`impact`] reports what approving would change, against today's data.
+//! [`undo_approval`] takes an approval back; the suggestion stays approved.
 //!
 //! # Deleting reports
 //!
@@ -51,6 +52,7 @@ pub mod preview;
 mod reports;
 mod shared;
 pub(crate) mod similar;
+mod undo;
 
 use std::fmt;
 use std::str::FromStr;
@@ -76,6 +78,7 @@ pub use payload::{Invalid, Payload};
 pub use reports::{
     ReportHeading, ReportSelection, delete_reports, report_counts, reports_to_delete,
 };
+pub use undo::{Kept, Outcome, Part, UndoneApproval, UndonePart, undo_approval};
 
 /// The longest rationale, in characters.
 pub const MAX_RATIONALE_CHARS: usize = 1_000;

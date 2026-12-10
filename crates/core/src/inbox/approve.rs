@@ -48,11 +48,13 @@
 //!
 //! The suggestion's `change_batch_id` is the batch the approval recorded (a
 //! categorisation's, or a rule's apply to history), and `applied_json` what
-//! else it made, by ID. Nothing here logs transaction text or the payload.
+//! else it made, by ID ([`Record`]): what [`undo_approval`](super::undo_approval)
+//! reads to take it back. Nothing here logs transaction text or the payload.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::payload::{CategorizationItem, RefundLink, Target, TransferPair};
@@ -127,8 +129,9 @@ pub struct Approved {
     pub settled: Vec<SuggestionId>,
 }
 
-/// Why approving or rejecting failed. The suggestion stays pending, and
-/// nothing was written. Messages name IDs, keys and amounts, never text.
+/// Why approving, rejecting or undoing an approval failed. Nothing was
+/// written: the suggestion stays pending, or for an undo, approved.
+/// Messages name IDs, keys and amounts, never text.
 #[derive(Debug, thiserror::Error)]
 pub enum ApproveError {
     #[error(transparent)]
@@ -154,6 +157,25 @@ pub enum ApproveError {
 
     #[error("a rejection reason is at most {max} characters and not blank", max = MAX_REASON_CHARS)]
     Reason,
+
+    /// [`undo_approval`](super::undo_approval) of a pending or rejected
+    /// suggestion: only an approval can be undone.
+    #[error("suggestion {id} is {status}, not approved: only an approval can be undone")]
+    NotApproved {
+        id: SuggestionId,
+        status: SuggestionStatus,
+    },
+
+    /// [`undo_approval`](super::undo_approval): the approval is undone
+    /// already (or what it made is gone).
+    #[error("suggestion {0}'s approval is already undone")]
+    AlreadyUndone(SuggestionId),
+
+    /// [`undo_approval`](super::undo_approval) of a suggestion another
+    /// decision approved: a rule's apply to history, or the pair decided in
+    /// Transactions. That decision is the one to undo.
+    #[error("suggestion {0} was approved by another decision; undo that one instead")]
+    Settled(SuggestionId),
 
     /// What the suggestion names no longer fits today's data: a target
     /// deleted or undone since, a split line whose transaction was split
@@ -378,14 +400,14 @@ pub(crate) fn approve_in_with(
     let (applied, batch, record) = match &suggestion.payload {
         Payload::Categorization(items) => {
             let (batch, transactions) = categorize(conn, source, items)?;
-            let record = json!({
-                "change_batch_id": batch.map(ChangeBatchId::get),
-                "transactions": transactions.iter().map(|t| t.get()).collect::<Vec<_>>(),
-            });
             let applied = Applied::Categorized {
                 batch,
                 transactions: transactions.len(),
             };
+            let record = Record::Categorized(CategorizedRecord {
+                change_batch_id: batch,
+                transactions,
+            });
             (applied, batch, record)
         }
         Payload::Rule(definition) => {
@@ -402,41 +424,151 @@ pub(crate) fn approve_in_with(
             if let Some(batch) = history {
                 settled = settle(conn, id, batch)?;
             }
-            let record = json!({
-                "rule_id": rule.get(),
-                "history_batch_id": history.map(ChangeBatchId::get),
-                "settled": settled.iter().map(|s| s.get()).collect::<Vec<_>>(),
+            let record = Record::Rule(RuleRecord {
+                history_batch_id: history,
+                rule_id: rule,
+                settled: settled.clone(),
             });
             (Applied::Rule { rule, history }, history, record)
         }
         Payload::TransferPair(pair) => {
-            let group = confirm_transfer(conn, pair)?;
-            let record = json!({ "transfer_group_id": group.get() });
+            let (group, created_group) = confirm_transfer(conn, pair)?;
+            let record = Record::TransferPair(TransferRecord {
+                created_group: Some(created_group),
+                transfer_group_id: group,
+            });
             (Applied::TransferPair { group }, None, record)
         }
         Payload::MerchantAlias(alias) => {
             let (alias, renamed) = merchant::add_in(conn, alias)?;
-            let record = json!({ "merchant_alias_id": alias.get(), "renamed": renamed });
+            let record = Record::MerchantAlias(AliasRecord {
+                merchant_alias_id: alias,
+                renamed,
+            });
             (Applied::MerchantAlias { alias, renamed }, None, record)
         }
         Payload::RefundLink(refund) => {
             let amount = link_amount(conn, refund)?;
             let new = new_link(refund, amount);
+            let before = LinkRow::touching(conn, refund.refund, refund.purchase)?;
             let fields = edit::link_fields(conn, new.inflow, new.target.purchase())?;
             let link = change_log::track(conn, source, &fields, || {
                 link::create_in(conn, &new).map_err(ApproveError::from)
             })?;
-            let record = json!({ "link_id": link.get(), "amount_minor": amount.minor() });
+            let record = Record::RefundLink(LinkRecord {
+                amount_minor: amount.minor(),
+                link_id: link,
+                replaced: Some(LinkRow::changed_since(conn, before)?),
+            });
             (Applied::RefundLink { link }, None, record)
         }
     };
-    decide(conn, id, batch, &record)?;
+    decide(conn, id, batch, &record.to_json())?;
     Ok(Approved {
         id,
         kind: suggestion.kind,
         applied,
         settled,
     })
+}
+
+// The approval record ------------------------------------------------------------
+
+/// What an approval recorded in `suggestion.applied_json`, one shape per
+/// kind: written by [`approve`] and read back by
+/// [`undo_approval`](super::undo_approval). A field added later is
+/// optional, so a record written before it still reads. Holds IDs, counts
+/// and, for a refund link, the link rows it replaced; no `Debug`, since a
+/// link row can carry a share label.
+pub(super) enum Record {
+    Categorized(CategorizedRecord),
+    Rule(RuleRecord),
+    TransferPair(TransferRecord),
+    MerchantAlias(AliasRecord),
+    RefundLink(LinkRecord),
+}
+
+/// Fields in key order, so the stored JSON reads as it always has.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CategorizedRecord {
+    /// `None` when nothing needed changing.
+    pub change_batch_id: Option<ChangeBatchId>,
+    pub transactions: Vec<TransactionId>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RuleRecord {
+    /// The apply to history, when asked for.
+    pub history_batch_id: Option<ChangeBatchId>,
+    pub rule_id: RuleId,
+    /// The categorisations it settled.
+    pub settled: Vec<SuggestionId>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TransferRecord {
+    /// Whether the approval made the group ([`transfer::record_confirmed_pair`])
+    /// rather than confirming detection's suggestion. `None` for an approval
+    /// recorded before SLI-224, which doesn't say.
+    #[serde(default)]
+    pub created_group: Option<bool>,
+    pub transfer_group_id: TransferGroupId,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AliasRecord {
+    pub merchant_alias_id: MerchantAliasId,
+    pub renamed: usize,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LinkRecord {
+    pub amount_minor: i64,
+    pub link_id: LinkId,
+    /// The link rows the approval changed or dropped, as they were: a
+    /// suggestion for the pair confirmed in place, one of another kind
+    /// deleted, suggestions pruned. `None` for an approval recorded before
+    /// SLI-224.
+    #[serde(default)]
+    pub replaced: Option<Vec<LinkRow>>,
+}
+
+impl Record {
+    fn to_json(&self) -> serde_json::Value {
+        match self {
+            Record::Categorized(record) => serde_json::to_value(record),
+            Record::Rule(record) => serde_json::to_value(record),
+            Record::TransferPair(record) => serde_json::to_value(record),
+            Record::MerchantAlias(record) => serde_json::to_value(record),
+            Record::RefundLink(record) => serde_json::to_value(record),
+        }
+        .expect("a record of IDs, numbers and text serialises")
+    }
+
+    /// `json` read as the record of an approval of `kind`; `None` when it
+    /// isn't one (a suggestion settled by another decision records
+    /// `settled_by` instead).
+    pub(super) fn parse(kind: SuggestionKind, json: &serde_json::Value) -> Option<Record> {
+        let json = json.clone();
+        match kind {
+            SuggestionKind::Categorization => {
+                serde_json::from_value(json).ok().map(Record::Categorized)
+            }
+            SuggestionKind::Rule => serde_json::from_value(json).ok().map(Record::Rule),
+            SuggestionKind::TransferPair => {
+                serde_json::from_value(json).ok().map(Record::TransferPair)
+            }
+            SuggestionKind::MerchantAlias => {
+                serde_json::from_value(json).ok().map(Record::MerchantAlias)
+            }
+            SuggestionKind::RefundLink => serde_json::from_value(json).ok().map(Record::RefundLink),
+        }
+    }
 }
 
 /// Marks pending suggestion `id` approved, with what it recorded.
@@ -711,11 +843,11 @@ fn settle(
 // Transfers and links -------------------------------------------------------------
 
 /// Confirms detection's suggested group for exactly this pair, or records a
-/// new confirmed one.
+/// new confirmed one. Says whether it made the group.
 fn confirm_transfer(
     conn: &Connection,
     pair: &TransferPair,
-) -> Result<TransferGroupId, ApproveError> {
+) -> Result<(TransferGroupId, bool), ApproveError> {
     for side in [pair.outflow, pair.inflow] {
         if link::is_linked(conn, side)? {
             return Err(ApproveError::Linked(side));
@@ -740,13 +872,12 @@ fn confirm_transfer(
                     TransferStatus::Suggested.as_str()
                 ],
             )?;
-            Ok(a)
+            Ok((a, false))
         }
-        _ => Ok(transfer::record_confirmed_pair(
-            conn,
-            pair.outflow,
-            pair.inflow,
-        )?),
+        _ => Ok((
+            transfer::record_confirmed_pair(conn, pair.outflow, pair.inflow)?,
+            true,
+        )),
     }
 }
 
@@ -846,16 +977,18 @@ pub struct RefundLinked {
     replaced: Vec<LinkRow>,
 }
 
-/// A `transaction_link` row, every column, as [`link_as_refund`] found it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct LinkRow {
-    id: LinkId,
-    kind: String,
-    inflow: TransactionId,
-    target: Option<TransactionId>,
+/// A `transaction_link` row, every column, as [`link_as_refund`] or an
+/// approval found it. Serialised into a refund link's approval record.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LinkRow {
+    pub(super) id: LinkId,
+    pub(super) kind: String,
+    pub(super) inflow: TransactionId,
+    pub(super) target: Option<TransactionId>,
     share_label: Option<String>,
-    amount_minor: i64,
-    status: String,
+    pub(super) amount_minor: i64,
+    pub(super) status: String,
     created_at: String,
 }
 
@@ -892,7 +1025,19 @@ impl LinkRow {
         .collect()
     }
 
-    fn load(conn: &Connection, id: LinkId) -> rusqlite::Result<Option<Self>> {
+    /// Of `before` (read by [`LinkRow::touching`] before a link was made),
+    /// the rows the link changed or dropped, as they were.
+    fn changed_since(conn: &Connection, before: Vec<Self>) -> rusqlite::Result<Vec<Self>> {
+        let mut replaced = Vec::new();
+        for row in before {
+            if Self::load(conn, row.id)?.as_ref() != Some(&row) {
+                replaced.push(row);
+            }
+        }
+        Ok(replaced)
+    }
+
+    pub(super) fn load(conn: &Connection, id: LinkId) -> rusqlite::Result<Option<Self>> {
         conn.query_row(
             &format!("SELECT {LINK_ROW_COLUMNS} FROM transaction_link WHERE id = ?1"),
             [id],
@@ -998,12 +1143,7 @@ pub fn link_as_refund(
         )
         .map_err(ApproveError::from)
     })?;
-    let mut replaced = Vec::new();
-    for row in before {
-        if LinkRow::load(&tx, row.id)?.as_ref() != Some(&row) {
-            replaced.push(row);
-        }
-    }
+    let replaced = LinkRow::changed_since(&tx, before)?;
     let settled = settle_transfer_pair(&tx, &decision)?;
     tx.commit()?;
     Ok(RefundDecided {
@@ -1038,28 +1178,55 @@ pub fn undo_refund_linked(db: &mut Database, linked: &RefundLinked) -> Result<()
     {
         return Err(changed());
     }
-    // The `links` of every money in it touches: the refund's, those linked
-    // to the purchase, and those of the rows it puts back.
-    let mut fields = edit::link_fields(&tx, linked.inflow, Some(linked.purchase))?;
-    for row in &linked.replaced {
+    unlink_and_restore(
+        &tx,
+        source,
+        linked.link,
+        linked.inflow,
+        linked.purchase,
+        &linked.replaced,
+    )?;
+    transfer::undo_in(&tx, &linked.decision)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Deletes link `link` (from `inflow` to `purchase`), puts back the
+/// `replaced` rows, then drops suggestions that no longer fit, as linking
+/// does, logging the `links` of every money in it touches as recorded by
+/// `source`, inside the caller's DB transaction. Returns how many of
+/// `replaced` are back as they were: a row that no longer fits stays
+/// dropped ([`LinkRow::restore`]).
+pub(super) fn unlink_and_restore(
+    conn: &Connection,
+    source: Source,
+    link: LinkId,
+    inflow: TransactionId,
+    purchase: TransactionId,
+    replaced: &[LinkRow],
+) -> Result<usize, ApproveError> {
+    // The refund's, those linked to the purchase, and those of the rows it
+    // puts back.
+    let mut fields = edit::link_fields(conn, inflow, Some(purchase))?;
+    for row in replaced {
         if !fields.contains(&(row.inflow, Field::Links)) {
             fields.push((row.inflow, Field::Links));
         }
     }
-    change_log::track(&tx, source, &fields, || -> Result<(), ApproveError> {
-        tx.execute("DELETE FROM transaction_link WHERE id = ?1", [linked.link])?;
-        for row in &linked.replaced {
-            row.restore(&tx)?;
+    change_log::track(conn, source, &fields, || -> Result<(), ApproveError> {
+        conn.execute("DELETE FROM transaction_link WHERE id = ?1", [link])?;
+        for row in replaced {
+            row.restore(conn)?;
         }
-        Ok(link::prune_suggestions(
-            &tx,
-            linked.inflow,
-            Some(linked.purchase),
-        )?)
+        Ok(link::prune_suggestions(conn, inflow, Some(purchase))?)
     })?;
-    transfer::undo_in(&tx, &linked.decision)?;
-    tx.commit()?;
-    Ok(())
+    let mut back = 0;
+    for row in replaced {
+        if LinkRow::load(conn, row.id)?.as_ref() == Some(row) {
+            back += 1;
+        }
+    }
+    Ok(back)
 }
 
 /// Settles the pending `transfer_pair` suggestions naming `decision`'s two

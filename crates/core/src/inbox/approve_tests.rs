@@ -504,7 +504,7 @@ fn approving_a_free_pair_records_a_confirmed_transfer() {
     assert_eq!(decided.change_batch, None);
     assert_eq!(
         decided.applied,
-        Some(json!({"transfer_group_id": group.get()}))
+        Some(json!({"transfer_group_id": group.get(), "created_group": true}))
     );
 }
 
@@ -536,6 +536,10 @@ fn approving_detections_suggested_pair_confirms_its_group() {
     };
     assert_eq!(group.get(), suggested);
     assert_eq!(f.count("transfer_group"), 1);
+    assert_eq!(
+        get(&f.db, id).unwrap().applied,
+        Some(json!({"transfer_group_id": group.get(), "created_group": false}))
+    );
     assert_eq!(
         crate::transfer::group(&f.db, group).unwrap().status,
         crate::transfer::TransferStatus::Confirmed
@@ -799,7 +803,7 @@ fn approving_a_refund_link_with_an_amount() {
     assert_eq!(stored.inflow, back);
     assert_eq!(
         get(&f.db, id).unwrap().applied,
-        Some(json!({"link_id": link.get(), "amount_minor": 2500}))
+        Some(json!({"link_id": link.get(), "amount_minor": 2500, "replaced": []}))
     );
 }
 

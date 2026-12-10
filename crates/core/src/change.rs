@@ -1414,7 +1414,7 @@ fn batch_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BatchInfo> {
     })
 }
 
-fn load_batch(conn: &Connection, batch: ChangeBatchId) -> Result<BatchInfo, Error> {
+pub(crate) fn load_batch(conn: &Connection, batch: ChangeBatchId) -> Result<BatchInfo, Error> {
     conn.query_row(
         &format!("SELECT {BATCH_COLUMNS} FROM change_batch b WHERE b.id = ?1"),
         [batch],
