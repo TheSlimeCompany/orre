@@ -1290,4 +1290,11 @@ fn the_sample_month_start_cannot_change(cx: &mut TestAppContext) {
 
 /// The Restore dialog's refusals (SLI-71).
 mod dialog;
+#[path = "tests/export_checkbox.rs"]
+mod export_checkbox;
+/// SLI-199: the export dialog's files, tab order, focus and problem. Not
+/// `mod export`, which would hide `super::export` (the dialog) from the
+/// tests above.
+#[path = "tests/export.rs"]
+mod export_dialog;
 mod refusal;

@@ -1099,8 +1099,8 @@ pub mod v0_2 {
     /// states" and "Fields" are their source. Borders are inset shadows, so
     /// they never change a box's size.
     pub mod shadow {
-        use super::super::px;
         use super::super::shadow::Shadow;
+        use super::super::{px, translucent};
         use super::color;
 
         /// An inset ring `width` wide in `color`.
@@ -1157,6 +1157,22 @@ pub mod v0_2 {
             blur: px(48.),
             spread: px(0.),
             color: super::super::translucent(0x0000008C),
+            inset: false,
+        };
+        /// `0 24px 64px #0000008C`: a dialog's elevation.
+        pub const DIALOG: Shadow = Shadow {
+            offset_y: px(24.),
+            blur: px(64.),
+            spread: px(0.),
+            color: translucent(0x0000008C),
+            inset: false,
+        };
+        /// `0 16px 48px #0000008C`: a popover's or menu's elevation.
+        pub const POPOVER: Shadow = Shadow {
+            offset_y: px(16.),
+            blur: px(48.),
+            spread: px(0.),
+            color: translucent(0x0000008C),
             inset: false,
         };
     }
@@ -1583,6 +1599,23 @@ pub(crate) mod tests {
         assert_eq!(ring.blur_radius, px(0.));
         assert_eq!(ring.spread_radius, px(1.));
         assert!(ring.inset);
+    }
+
+    /// SLI-200: the 0.2 dialog and popover shadows, `DESIGN.md` →
+    /// "Elevation".
+    #[test]
+    fn the_0_2_dialog_and_popover_shadows_follow_the_elevation_table() {
+        for (layer, offset, sigma) in [
+            (v0_2::shadow::DIALOG, 24., 32.),
+            (v0_2::shadow::POPOVER, 16., 24.),
+        ] {
+            assert_eq!(layer.color, translucent(0x0000008C));
+            assert_eq!(layer.spread, px(0.));
+            let gpui = layer.box_shadow();
+            assert_eq!(gpui.offset, point(px(0.), px(offset)));
+            assert_eq!(gpui.blur_radius, px(sigma));
+            assert!(!gpui.inset);
+        }
     }
 
     const V0_2_JSON: &str = include_str!("../../../../design/0.2/tokens.json");
