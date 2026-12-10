@@ -115,6 +115,64 @@ fn each_inspector_edit_logs_the_fields_its_batch_changed() {
 }
 
 #[test]
+fn saving_the_details_logs_each_field_it_changed_under_its_batch() {
+    let mut f = Fixture::new();
+    let row = f.row(day(2), -1000, "Pret", None);
+    let tag = tag::create(&mut f.db, &TagName::new("Work").unwrap(), false).unwrap();
+    let mut details = edit::DetailsEdit {
+        name: Some("Mine".into()),
+        note: Some("lunch".into()),
+        tags: Some([tag].into()),
+    };
+
+    // Name, note and tags: one entry each, in that order, under the batch.
+    let (batch, log) = logged(&mut f, |db| edit::save_details(db, row, &details).unwrap());
+    assert_eq!(
+        log,
+        entries(
+            &[(row, "merchant"), (row, "user_note"), (row, "tags")],
+            batch
+        )
+    );
+    assert_mirrors_items(&f, batch.unwrap());
+    // Only the note changes: only the note is logged.
+    details.note = Some("dinner".into());
+    let (batch, log) = logged(&mut f, |db| edit::save_details(db, row, &details).unwrap());
+    assert_eq!(log, entries(&[(row, "user_note")], batch));
+    // Nothing changes, or nothing is sent: no batch, no entry.
+    let (batch, log) = logged(&mut f, |db| edit::save_details(db, row, &details).unwrap());
+    assert_eq!((batch, log), (None, vec![]));
+    let (batch, log) = logged(&mut f, |db| {
+        edit::save_details(db, row, &edit::DetailsEdit::default()).unwrap()
+    });
+    assert_eq!((batch, log), (None, vec![]));
+}
+
+#[test]
+fn saving_the_details_with_a_name_over_the_cap_saves_nothing() {
+    let mut f = Fixture::new();
+    let row = f.row(day(2), -1000, "Pret", None);
+    let tag = tag::create(&mut f.db, &TagName::new("Work").unwrap(), false).unwrap();
+    let batches = change::list(&f.db).unwrap().len();
+    let over = "q".repeat(crate::merchant::MAX_DISPLAY_NAME_LEN + 1);
+    for name in [over, "qq\nqq".to_owned()] {
+        let details = edit::DetailsEdit {
+            name: Some(name),
+            note: Some("lunch".into()),
+            tags: Some([tag].into()),
+        };
+        let (result, log) = logged(&mut f, |db| edit::save_details(db, row, &details));
+        let err = result.unwrap_err();
+        assert!(matches!(err, edit::Error::MerchantName(_)), "{err:?}");
+        assert!(!err.to_string().contains("qq"), "{err}");
+        assert_eq!(log, vec![]);
+    }
+    assert_eq!(change::list(&f.db).unwrap().len(), batches);
+    assert_eq!(crate::note::get(&f.db, row).unwrap(), None);
+    assert!(tag::tags_of(&f.db, row).unwrap().is_empty());
+}
+
+#[test]
 fn each_share_and_link_edit_logs_the_fields_its_batch_changed() {
     let mut f = Fixture::new();
     let purchase = f.row(day(2), -6800, "ASOS", None);
