@@ -924,12 +924,23 @@ fn a_failed_category_save_keeps_the_typing_and_says_so_in_the_footer(cx: &mut Te
         footer_says(cx).as_deref(),
         Some("Couldn't save the category · nothing changed")
     );
-    assert!(shows(format!("{FOOTER_ID}-failed-action"), cx), "Try again");
+    assert!(
+        !shows(format!("{FOOTER_ID}-failed-action"), cx),
+        "no Try again: ↵ is the retry"
+    );
     assert_eq!(
         cx.update(|_, cx| view.read(cx).menu),
         Some(Menu::Row(focused)),
         "the editor stays open"
     );
+    assert!(shows(COMBOBOX, cx), "the combobox stays open");
+    // ↵ again tries the same save again (the sample data refuses it again).
+    press("enter", cx);
+    assert_eq!(
+        footer_says(cx).as_deref(),
+        Some("Couldn't save the category · nothing changed")
+    );
+    assert!(shows(COMBOBOX, cx), "still open to try again");
     let typed = cx.update(|_, cx| view.read(cx).menu_filter.read(cx).value().to_string());
     assert_eq!(typed, "groc", "the typing is kept");
     let after = cx.update(|_, cx| {
@@ -1135,9 +1146,13 @@ fn a_deleted_tag_fails_the_save_and_keeps_the_drafts(cx: &mut TestAppContext) {
     ledger.click(format!("txn-{first}-opened-save"));
     assert_eq!(
         footer_says(&mut ledger.cx).as_deref(),
-        Some("Couldn't save the row · nothing changed")
+        Some("Couldn't save the tags · nothing changed")
     );
-    assert!(shows(format!("{FOOTER_ID}-failed-action"), &mut ledger.cx));
+    assert!(!shows(format!("{FOOTER_ID}-failed-action"), &mut ledger.cx));
+    assert!(
+        shows(format!("txn-{first}-opened-tags-error"), &mut ledger.cx),
+        "the refused field says why"
+    );
     assert_eq!(ledger.opened(), Some(first), "the row stays open");
     assert_eq!(ledger.draft("name"), "Corner shop", "the typing is kept");
     let row = stored_row(&ledger.path, first);
@@ -1592,9 +1607,17 @@ fn a_refused_name_keeps_the_drafts_and_says_so(cx: &mut TestAppContext) {
     ledger.press("enter");
     assert_eq!(
         footer_says(&mut ledger.cx).as_deref(),
-        Some("Couldn't save the row · nothing changed")
+        Some("Couldn't save the name · nothing changed")
     );
-    assert!(shows(format!("{FOOTER_ID}-failed-action"), &mut ledger.cx));
+    assert!(!shows(format!("{FOOTER_ID}-failed-action"), &mut ledger.cx));
+    assert!(
+        shows(format!("txn-{first}-opened-name-error"), &mut ledger.cx),
+        "the refused field says why"
+    );
+    assert!(!shows(
+        format!("txn-{first}-opened-note-error"),
+        &mut ledger.cx
+    ));
     assert_eq!(ledger.opened(), Some(first), "the row stays open");
     assert_eq!(ledger.draft("name"), long, "the name as typed");
     assert_eq!(ledger.draft("note"), "Kept too", "and the note");

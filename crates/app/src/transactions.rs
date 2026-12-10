@@ -653,8 +653,8 @@ pub struct TransactionsView {
     /// An edit typed on a row the user then left, which didn't save: the
     /// failure bar says so until it's dismissed or the selection moves.
     edit_failure: Option<EditFailure>,
-    /// An edit the Ledger couldn't save: the footer says so and offers to
-    /// try again, while the editor keeps the typing.
+    /// An edit the Ledger couldn't save: the footer says so while the
+    /// editor keeps the typing, its own confirm the retry.
     unsaved: Option<ledger::Unsaved>,
     /// The opened row and its drafts (SLI-153).
     opened: Option<opened::Opened>,
@@ -1713,7 +1713,7 @@ impl TransactionsView {
             return;
         };
         // The cell editor's typing goes with it, and so does its failure.
-        if matches!(self.unsaved, Some(ledger::Unsaved::Category { .. })) {
+        if self.unsaved == Some(ledger::Unsaved::Category) {
             self.unsaved = None;
         }
         if menu.is_field_select() {

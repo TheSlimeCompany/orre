@@ -41,19 +41,15 @@ pub(super) const COMBOBOX_ID: &str = "category-combobox";
 /// What the footer says when the cell editor couldn't save.
 pub(super) const CELL_FAILED: &str = "Couldn't save the category · nothing changed";
 
-/// The failed-save footer's action: the same save again.
-pub(super) const TRY_AGAIN: &str = "Try again";
-
-/// An edit the Ledger couldn't save, kept to try again.
-#[derive(Clone, Debug)]
+/// An edit the Ledger couldn't save. The footer says so with no action:
+/// the edit is still open, and its own confirm is the retry (Pablo, point
+/// 5).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Unsaved {
-    /// The cell editor's category, on these rows.
-    Category {
-        rows: Vec<TransactionId>,
-        category: i64,
-    },
-    /// The opened row's drafts, which it still holds.
-    Opened,
+    /// The cell editor's category: the combobox stays open, ↵ tries again.
+    Category,
+    /// The opened row's drafts, which it still holds; Save tries again.
+    Opened(super::opened::Refused),
 }
 
 /// What the footer's left lane says until the focus moves.
@@ -453,20 +449,9 @@ impl TransactionsView {
             self.close(window, cx);
             true
         } else {
-            self.unsaved = Some(Unsaved::Category { rows, category });
+            self.unsaved = Some(Unsaved::Category);
             cx.notify();
             false
-        }
-    }
-
-    /// The failed-save footer's Try again.
-    fn retry_unsaved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.unsaved.take() {
-            Some(Unsaved::Category { rows, category }) => {
-                self.save_category(rows, category, window, cx);
-            }
-            Some(Unsaved::Opened) => self.save_opened(window, cx),
-            None => {}
         }
     }
 
@@ -623,12 +608,12 @@ impl TransactionsView {
     fn footer_left(&self) -> Option<FooterLeft> {
         if let Some(unsaved) = &self.unsaved {
             let message = match unsaved {
-                Unsaved::Category { .. } => CELL_FAILED,
-                Unsaved::Opened => super::opened::OPENED_FAILED,
+                Unsaved::Category => CELL_FAILED,
+                Unsaved::Opened(refused) => refused.message(),
             };
             return Some(FooterLeft::Failed {
                 message: message.into(),
-                action: Some(TRY_AGAIN.into()),
+                action: None,
             });
         }
         match &self.footer_note {
@@ -668,13 +653,7 @@ impl TransactionsView {
         let count = self.selection.len();
         let footer = LedgerFooter::new(FOOTER_ID)
             .on_undo(cx.listener(|this, _, _, cx| this.undo_change(cx)))
-            .on_failed_action(cx.listener(|this, _, window, cx| {
-                if this.unsaved.is_some() {
-                    this.retry_unsaved(window, cx);
-                } else {
-                    this.show_failed_edit(cx);
-                }
-            }));
+            .on_failed_action(cx.listener(|this, _, _, cx| this.show_failed_edit(cx)));
         let footer = match self.footer_left() {
             Some(left) => footer.left(left),
             None => footer,

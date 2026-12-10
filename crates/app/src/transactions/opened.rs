@@ -16,7 +16,7 @@ use gpui_kit::component::input::{self, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
+    IntoElement, ParentElement as _, SharedString, Styled as _, TestSupportExt as _, Window, div,
 };
 use orre_core::edit::{self, DetailsEdit};
 use orre_core::id::{ChangeBatchId, TagId, TransactionId};
@@ -25,10 +25,11 @@ use orre_core::tag;
 
 use super::write::{Offer, Policy, Said};
 use super::{Menu, TransactionsView, UndoAction};
+use crate::accounts::new_account::sentence;
 use crate::format;
 use crate::theme::tokens::size as size_v0_1;
 use crate::theme::tokens::v0_2::{color, size, spacing, typography};
-use crate::ui::field::{FieldWell, text_input_v0_2};
+use crate::ui::field::{FieldWell, error_caption_v0_2, text_input_v0_2};
 use crate::ui::ledger_row::{BankFact, NOTE_WIDTH, OpenedRow};
 use crate::ui::menu;
 use crate::ui::tag::{AddTagPill, TagPill};
@@ -37,8 +38,72 @@ use crate::ui::text::TextRoleExt as _;
 /// The "+ Tag" pill's element id.
 pub(super) const ADD_TAG: &str = "opened-add-tag";
 
-/// What the footer says when Save was refused.
-pub(super) const OPENED_FAILED: &str = "Couldn't save the row · nothing changed";
+/// Which field of the opened row core refused, from its error: the
+/// footer names it and the field says why under itself (Pablo, point 5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Refused {
+    /// The name, with core's reason as a sentence.
+    Name(SharedString),
+    /// The note, with core's reason as a sentence.
+    Note(SharedString),
+    /// A tag (one deleted while the row was open).
+    Tags,
+    /// No one field: the database refused the save.
+    Row,
+}
+
+/// What the Tags field says when a tag was refused.
+const TAGS_REFUSED: &str = "A tag here no longer exists. Take it off, then save again.";
+
+impl Refused {
+    fn of(error: &edit::Error) -> Self {
+        match error {
+            edit::Error::MerchantName(reason) => Self::Name(sentence(&reason.to_string())),
+            edit::Error::Note(reason) => Self::Note(sentence(&reason.to_string())),
+            edit::Error::Tag(_) | edit::Error::TagName(_) => Self::Tags,
+            _ => Self::Row,
+        }
+    }
+
+    /// What the footer says.
+    pub(super) fn message(&self) -> &'static str {
+        match self {
+            Self::Name(_) => "Couldn't save the name · nothing changed",
+            Self::Note(_) => "Couldn't save the note · nothing changed",
+            Self::Tags => "Couldn't save the tags · nothing changed",
+            Self::Row => "Couldn't save the row · nothing changed",
+        }
+    }
+
+    /// What the refused field says under itself, if one was.
+    fn caption(&self, field: Field) -> Option<SharedString> {
+        match (self, field) {
+            (Self::Name(reason), Field::Name) | (Self::Note(reason), Field::Note) => {
+                Some(reason.clone())
+            }
+            (Self::Tags, Field::Tags) => Some(TAGS_REFUSED.into()),
+            _ => None,
+        }
+    }
+}
+
+/// The opened row's fields, as their errors name them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Field {
+    Name,
+    Tags,
+    Note,
+}
+
+impl Field {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Tags => "tags",
+            Self::Note => "note",
+        }
+    }
+}
 
 /// The Note field's placeholder (`DESIGN.md`, the opened row).
 const NOTE_PLACEHOLDER: &str = "AI clients never see notes, at any access level.";
@@ -229,7 +294,7 @@ impl TransactionsView {
             self.menu = None;
             self.menu_state.dismiss();
         }
-        if matches!(self.unsaved, Some(super::ledger::Unsaved::Opened)) {
+        if matches!(self.unsaved, Some(super::ledger::Unsaved::Opened(_))) {
             self.unsaved = None;
         }
         self.list.remeasure();
@@ -270,18 +335,26 @@ impl TransactionsView {
                 Some(batch) => Offer::Show(UndoAction::Batch(*batch), message),
                 None => Offer::Keep,
             });
+        let mut refused = Refused::Row;
+        let which = &mut refused;
         let saved = self.write(policy, cx, move |db| {
-            let tags = if tags {
-                Some(Opened::tags_now(db, row, &added, &removed)?)
-            } else {
-                None
-            };
-            edit::save_details(db, row, &DetailsEdit { name, note, tags })
+            let saved = (|| {
+                let tags = if tags {
+                    Some(Opened::tags_now(db, row, &added, &removed)?)
+                } else {
+                    None
+                };
+                edit::save_details(db, row, &DetailsEdit { name, note, tags })
+            })();
+            if let Err(error) = &saved {
+                *which = Refused::of(error);
+            }
+            saved
         });
         if saved.is_ok() {
             self.close_opened(window, cx);
         } else {
-            self.unsaved = Some(super::ledger::Unsaved::Opened);
+            self.unsaved = Some(super::ledger::Unsaved::Opened(refused));
             cx.notify();
         }
     }
@@ -298,6 +371,31 @@ impl TransactionsView {
         };
         let id = row.id;
         let changed = opened.changed(cx);
+        let refused = match &self.unsaved {
+            Some(super::ledger::Unsaved::Opened(refused)) => Some(refused),
+            _ => None,
+        };
+        let caption = |field: Field| refused.and_then(|refused| refused.caption(field));
+        let with_caption = |field: Field, element: AnyElement| {
+            let caption = caption(field).map(|text| {
+                error_caption_v0_2(text)
+                    .id(SharedString::from(format!(
+                        "txn-{id}-opened-{}-error",
+                        field.key()
+                    )))
+                    .test_support()
+            });
+            div()
+                .flex()
+                .flex_col()
+                .gap(spacing::S1_5)
+                .child(element)
+                .children(caption)
+        };
+        let well = |field: Field| FieldWell {
+            error: caption(field).is_some(),
+            ..FieldWell::default()
+        };
         let fields = div()
             .flex()
             .flex_col()
@@ -330,22 +428,27 @@ impl TransactionsView {
             }))
             .child(labelled(
                 "Name",
-                div().w(size::FIELD_SHORT).child(text_input_v0_2(
-                    &opened.name,
-                    FieldWell::default(),
-                    window,
-                    cx,
-                )),
+                with_caption(
+                    Field::Name,
+                    div()
+                        .w(size::FIELD_SHORT)
+                        .child(text_input_v0_2(&opened.name, well(Field::Name), window, cx))
+                        .into_any_element(),
+                ),
             ))
-            .child(labelled("Tags", self.render_tags(opened, cx)))
+            .child(labelled(
+                "Tags",
+                with_caption(Field::Tags, self.render_tags(opened, cx)),
+            ))
             .child(labelled(
                 "Note",
-                div().w(NOTE_WIDTH).child(text_input_v0_2(
-                    &opened.note,
-                    FieldWell::default(),
-                    window,
-                    cx,
-                )),
+                with_caption(
+                    Field::Note,
+                    div()
+                        .w(NOTE_WIDTH)
+                        .child(text_input_v0_2(&opened.note, well(Field::Note), window, cx))
+                        .into_any_element(),
+                ),
             ));
         let text = row.description.clone();
         OpenedRow::new(format!("txn-{id}-opened"))
