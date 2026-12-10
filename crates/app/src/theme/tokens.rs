@@ -1051,7 +1051,9 @@ pub mod v0_2 {
         /// width.
         pub const COLUMN_CATEGORY: Pixels = px(200.);
         /// `--container-sidebar`: the sidebar.
-        pub const SIDEBAR: Pixels = px(224.);
+        pub const SIDEBAR: Pixels = px(SIDEBAR_WIDTH);
+        /// [`SIDEBAR`] as a number, for the widths worked out from it.
+        const SIDEBAR_WIDTH: f32 = 224.;
         /// `--container-popover`: combobox and menus.
         pub const POPOVER: Pixels = px(272.);
         /// `--container-field`: search field in a toolbar.
@@ -1089,10 +1091,16 @@ pub mod v0_2 {
         /// The Ledger's footer, 40px (`DESIGN.md` → "Ledger: a register
         /// edited in the row").
         pub const LEDGER_FOOTER: Pixels = px(40.);
-        /// Below this width of register the Ledger drops its Account column,
-        /// 1120px (`DESIGN.md` → "Ledger row"; SLI-153 measures the
-        /// register, not the window).
-        pub const BREAKPOINT_LEDGER_ACCOUNT: Pixels = px(1120.);
+        /// Below this window width the Ledger drops its Account column,
+        /// 1120px (`DESIGN.md` → "Ledger row").
+        pub const ACCOUNT_COL_WINDOW_BREAKPOINT: Pixels = px(ACCOUNT_COL_WINDOW_WIDTH);
+        /// [`ACCOUNT_COL_WINDOW_BREAKPOINT`] as a number.
+        const ACCOUNT_COL_WINDOW_WIDTH: f32 = 1120.;
+        /// Below this width of register the Ledger drops its Account column:
+        /// the window breakpoint less the sidebar, 896px. SLI-153 measures
+        /// the register, not the window, so a side pane that narrows it
+        /// counts too.
+        pub const BREAKPOINT_LEDGER_ACCOUNT: Pixels = px(ACCOUNT_COL_WINDOW_WIDTH - SIDEBAR_WIDTH);
     }
 
     /// 0.2 opacity.

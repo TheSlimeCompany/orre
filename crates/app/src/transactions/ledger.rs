@@ -202,7 +202,7 @@ impl TransactionsView {
     }
 
     /// Whether the register has room for its Account column: not while
-    /// filtered to one account, nor below 1120px of register.
+    /// filtered to one account, nor below 896px of register.
     pub(super) fn account_column(&self) -> bool {
         self.filter.account.is_none()
             && self

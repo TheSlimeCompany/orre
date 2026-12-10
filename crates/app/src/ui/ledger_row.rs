@@ -347,7 +347,7 @@ impl LedgerRow {
         self
     }
 
-    /// Draws the Account lane, or leaves it out (below 1120px of register
+    /// Draws the Account lane, or leaves it out (below 896px of register
     /// the view drops it; the description takes its room).
     pub fn account_column(mut self, shown: bool) -> Self {
         self.account_column = shown;

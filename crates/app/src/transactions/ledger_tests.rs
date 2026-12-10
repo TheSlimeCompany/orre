@@ -1,6 +1,6 @@
 //! The Ledger as a full-width register (SLI-153): the side pane only to
-//! inspect an account, every row listed once, the 1120px breakpoint on the
-//! register's own width, and the minimum windows.
+//! inspect an account, every row listed once, the Account column's
+//! breakpoint (896px) on the register's own width, and the minimum windows.
 
 use std::collections::BTreeSet;
 
@@ -326,9 +326,24 @@ fn assert_fits(cx: &mut TestAppContext, width: f32, height: f32) {
     assert!(shows(format!("{HEADER_ID}-account"), cx));
 }
 
+/// The breakpoint as a window width for the view alone, which fills it.
+fn breakpoint() -> f32 {
+    f32::from(crate::theme::tokens::v0_2::size::BREAKPOINT_LEDGER_ACCOUNT)
+}
+
+#[test]
+fn the_breakpoint_is_the_window_breakpoint_less_the_sidebar() {
+    use crate::theme::tokens::v0_2::size;
+    assert_eq!(
+        size::BREAKPOINT_LEDGER_ACCOUNT,
+        size::ACCOUNT_COL_WINDOW_BREAKPOINT - size::SIDEBAR
+    );
+    assert_eq!(size::BREAKPOINT_LEDGER_ACCOUNT, px(896.));
+}
+
 #[gpui_kit::test]
-fn below_1120_of_register_the_account_column_drops(cx: &mut TestAppContext) {
-    let (view, mut cx) = fixture_sized(cx, 1119., 800.);
+fn below_the_breakpoint_of_register_the_account_column_drops(cx: &mut TestAppContext) {
+    let (view, mut cx) = fixture_sized(cx, breakpoint() - 1., 800.);
     let cx = &mut cx;
     assert!(!shows(format!("{HEADER_ID}-account"), cx));
     assert!(!cx.update(|_, cx| view.read(cx).describe(cx).account_column));
@@ -337,17 +352,20 @@ fn below_1120_of_register_the_account_column_drops(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn at_1120_of_register_the_account_column_stays(cx: &mut TestAppContext) {
-    let (view, mut cx) = fixture_sized(cx, 1120., 800.);
+fn at_the_breakpoint_of_register_the_account_column_stays(cx: &mut TestAppContext) {
+    let (view, mut cx) = fixture_sized(cx, breakpoint(), 800.);
     let cx = &mut cx;
     assert!(shows(format!("{HEADER_ID}-account"), cx));
     assert!(cx.update(|_, cx| view.read(cx).describe(cx).account_column));
+    let first = listed(&view, cx)[0];
+    assert!(shows(format!("txn-{first}-account"), cx));
 }
 
 #[gpui_kit::test]
 fn the_breakpoint_is_the_registers_width_not_the_windows(cx: &mut TestAppContext) {
-    // A 1400 window, whose register the side pane narrows below 1120.
-    let (view, mut cx) = fixture_sized(cx, 1400., 900.);
+    // A 1000 window, above the breakpoint, whose register the side pane
+    // narrows below it.
+    let (view, mut cx) = fixture_sized(cx, 1000., 900.);
     let cx = &mut cx;
     assert!(shows(format!("{HEADER_ID}-account"), cx));
     update(&view, cx, |view, cx| {
@@ -356,7 +374,7 @@ fn the_breakpoint_is_the_registers_width_not_the_windows(cx: &mut TestAppContext
     });
     let register = bounds(HEADER_ID, cx).size.width;
     assert!(
-        register < px(1120.),
+        register < px(breakpoint()),
         "the pane narrows the register: {register:?}"
     );
     assert!(!shows(format!("{HEADER_ID}-account"), cx));

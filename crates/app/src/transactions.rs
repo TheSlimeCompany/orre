@@ -682,7 +682,7 @@ pub struct TransactionsView {
     mark_phase: MarkPhase,
     /// Counts the marks set, so a fade is a new animation.
     marks_set: u64,
-    /// The register's width as last laid out: below 1120px it drops the
+    /// The register's width as last laid out: below 896px it drops the
     /// Account column.
     register_width: Option<Pixels>,
     /// Draws the old side pane whatever the Ledger's state, so tests of its
