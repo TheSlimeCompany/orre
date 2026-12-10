@@ -252,6 +252,11 @@ per call through its own store and changes data only through core.
   (SLI-175). Opt-in 0.2 looks, not yet wired into any screen: `ButtonVariant::V0_2*` and `IconButtonSize::V0_2`, `field::text_input_v0_2`
   with `FieldWell`, and `EmptyState::v0_2`. JetBrains Mono is bundled for 0.2 code and
   the wordmark; the theme's mono stays Geist Mono.
+- `ui::ledger_row` (SLI-153): the 0.2 Ledger register's parts, presentation only.
+  `LedgerRow::new(id, LedgerCells)` draws one 32px row in fixed lanes, its look from
+  `RowState` (Rest, Hover, Focused, Selected, Editing, Opened) and `.select_box(..)`;
+  `.account_column(false)` drops the Account lane; `.category_editor(..)` replaces the
+  category cell. Not yet drawn by the Ledger.
 - `ui::list` (U.6): the keyboard behaviour every list shares. A view declares its
   list's keys as a `list::Keys` constant (↑↓, optionally Home/End and ⇧↑⇧↓) and binds
   them in its `init`; `on_list_move` hands it one `list::Move` per key; `list::step`
