@@ -145,7 +145,8 @@ M1.20–M1.27 have no CLI commands yet.
 ### Inbox, AI clients and settings
 
 - `inbox` (M2.3, M2.14, `V13__inbox.sql`): typed payloads, filing with dedupe and caps,
-  `approve`/`approve_all`/`reject`, `impact`, `counts`, `reject_all`,
+  `approve`/`approve_all`/`reject`, `undo_approval` (`inbox::undo`), `impact`, `counts`,
+  `reject_all`,
   `decide_transfer` (settles an agent's pending suggestion for a pair), and `own`,
   Orre's own rule suggestions (`inbox::own::recategorize`) and category suggestions after
   an import (`inbox::similar`, FT.4). The Inbox view's read model

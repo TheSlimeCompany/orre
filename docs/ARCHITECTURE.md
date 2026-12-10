@@ -121,6 +121,7 @@ Suggestions waiting for the user: the Inbox and its impact preview.
 - Decision record: Inbox impact preview (2026-11-10)
 - Decision record: Inbox (2026-11-14)
 - Decision record: the preview says why a rule skips a row's category (2026-11-19)
+- Decision record: every approval can be undone (2026-12-10)
 
 ### [MCP](architecture/mcp.md)
 

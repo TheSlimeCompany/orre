@@ -73,6 +73,9 @@ The Inbox applies a rule to history (decision record "Inbox", point 2); the CLI 
 with `--apply-to-history`. `orre inbox approve` needs an interactive terminal, and
 `reject` doesn't ("approval needs the user's terminal", points 3 and 4).
 
+**Undo.** `inbox::undo_approval` takes an approval back and leaves the suggestion
+approved (decision record "every approval can be undone").
+
 ### The impact preview
 
 - **Counts and lists.** `inbox::impact` counts (`Impact`, `Detail`: IDs, counts and
@@ -266,3 +269,53 @@ take no category of their own", `rules.md`); point 2 confirmed by the user. Draw
    which kind it is. Merchants are still counted over every match. A `split_template`
    rule's skips (`ApplyPreview::skipped_splits`: also suggested pairs and other links)
    are neither shown nor discounted yet.
+
+### Decision record: every approval can be undone (2026-12-10)
+
+SLI-224, rulings by Aris. One core call, `inbox::undo_approval(db, id)`, for SLI-165's
+Undo bar. No migration.
+
+1. **One transaction, the suggestion untouched.** `BEGIN IMMEDIATE`: everything is
+   reversed or nothing is. The suggestion row is never written, so it stays approved and
+   out of "to review" (the V13 trigger). Only an approval is undone (no Undo for Reject);
+   one settled by another decision (`settled_by`: a rule's apply to history, a pair
+   decided in Transactions) is refused, since that decision is the one to undo.
+2. **Each kind through its existing path**, read from `applied_json` (one typed shape per
+   kind; a field added later is optional, so older records still read):
+   categorisation `change::undo_in`; a rule's history `change::undo_in` first, then the
+   rule deleted; alias deleted and names recomputed; link deleted, the rows it replaced
+   put back, suggestions pruned, the `links` change logged.
+3. **Transfer pairs.** Approval records `created_group`: `"created"` or `"confirmed"`
+   (`true` / `false` from an earlier build of SLI-224 read the same). A group the approval
+   made is dissolved (both legs in no group, the pre-approval state); detection's pair it
+   confirmed goes back to suggested. An older record without the field goes back to
+   suggested.
+4. **Refund links.** Approval records `replaced`: the link rows `link::create_in`
+   confirmed in place, deleted or pruned, as `link_as_refund` keeps them, by ID, kind,
+   sides, amount, status and date, without the share label (a person's name stays out of
+   the record). Undo puts them back under their own IDs where they still fit. A replaced
+   settlement suggestion can't be put back without its label (the schema wants one), so
+   it stays dropped and is reported `Kept { why: ChangedSince }`; `link::suggest` derives
+   settlement suggestions again. A replaced row that touches neither the link's money in
+   nor its purchase (what `LinkRow::touching` reads) makes the record corrupt
+   (`inbox::Error::Corrupt`), as does a record that doesn't read as its kind's. An older
+   record only deletes the link. `orre inbox show` lists replaced rows by ID, status,
+   kind and amount, never the stored record.
+5. **Reverse what still belongs to the approval; report the rest as kept.** Each part is
+   reversed, or reported `Outcome::Kept` with why, told from what is stored now (no new
+   column): `ChangedSince` (a category set again, a pair unpaired or re-legged, a link
+   whose status, kind, sides or amount differ), `EditedByUser` (a rule or alias whose
+   definition differs from the suggestion's: it stays with what it set, so an edited
+   rule's history batch isn't reversed), `AlreadyReversed` (a batch undone on its own, a
+   detected pair back in `suggested`, a suggestion confirmed in place back as it was) and
+   `Gone` (a rule, alias, link or made group deleted). A rule whose history batch was
+   undone on its own is still deleted. A rule the user deleted is `Gone`, and its history
+   batch is still reversed: deleting a rule keeps what it set, so those categories still
+   belong to the approval, and `change::undo_in` keeps any row changed since.
+6. **`ApproveError::AlreadyUndone` only when nothing is left**: every part already
+   reversed or gone, as after an undo (a second undo is refused). IDs are never reused
+   (AUTOINCREMENT), so a gone row stays gone. A categorisation that changed nothing has
+   no batch and no parts: its undo succeeds as a no-op every time. A pair or link
+   confirmed again by hand after an undo reads as approved again; the Undo bar offers
+   undo once (SLI-165). Every part reported counts at least one row: a part of none (no
+   row restored, every one changed since) is left out.

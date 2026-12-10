@@ -216,3 +216,24 @@ fn a_dropped_suggestion_that_no_longer_fits_stays_dropped_and_undo_still_works()
     assert!(link::links_of(&f.db, refund).unwrap().is_empty());
     assert_eq!(status(&f, group), TransferStatus::Suggested);
 }
+
+#[test]
+fn a_link_rows_debug_hides_its_share_label() {
+    let f = Fixture::new();
+    let back = f.row(day(9), 6000, "Shoes", None);
+    f.conn()
+        .execute(
+            "INSERT INTO transaction_link (kind, inflow_id, share_label, amount_minor, status) \
+             VALUES ('settlement', ?1, 'Sam Jones', 1000, 'suggested')",
+            [back],
+        )
+        .unwrap();
+    let id = LinkId::new(f.conn().last_insert_rowid());
+    let row = LinkRow::load(f.conn(), id).unwrap().unwrap();
+    assert_eq!(row.share_label.as_deref(), Some("Sam Jones"));
+
+    let shown = format!("{row:?}");
+
+    assert!(!shown.contains("Sam"), "{shown}");
+    assert!(shown.contains("<redacted>"), "{shown}");
+}
