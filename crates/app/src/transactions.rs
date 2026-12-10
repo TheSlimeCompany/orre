@@ -152,9 +152,13 @@ const CURSOR_MOVES: [(&str, Move, &str); 2] = [
     ("secondary-down", Move::DOWN, "Move the keyboard row down"),
 ];
 
-/// Space: what it does to the keyboard row.
+/// X: what it does to the focused row.
 #[cfg(any(test, feature = "dev-driver"))]
-const TOGGLE_ROW: &str = "Add or remove the keyboard row";
+const TOGGLE_ROW: &str = "Select or deselect the focused row";
+
+/// Where the Ledger's own keys are bound: anywhere in it but a text field,
+/// which keeps its letters and ⌘Z for itself (SLI-153).
+const LEDGER_KEYS_CONTEXT: &str = "OrreTransactionsTable && !Input";
 
 /// What Enter or Space does on a focused column title.
 #[cfg(any(test, feature = "dev-driver"))]
@@ -178,9 +182,20 @@ gpui_kit::actions!(
         CursorUp,
         /// ⌘↓: move the keyboard row down, the selection unchanged.
         CursorDown,
-        /// Space: add the keyboard row to the selection, or remove it, as
-        /// ⌘-click does.
+        /// X: pick the focused row, or unpick it (SLI-153; Space before).
         ToggleRow,
+        /// J: move the focus down.
+        FocusDown,
+        /// K: move the focus up.
+        FocusUp,
+        /// ⇧J: extend the picks down.
+        ExtendDown,
+        /// ⇧K: extend the picks up.
+        ExtendUp,
+        /// /: put the keys in the search.
+        FocusSearch,
+        /// ⌘Z: undo the last change the footer offers.
+        UndoLast,
     ]
 );
 
@@ -192,7 +207,14 @@ pub fn init(cx: &mut App) {
         // In the rows only: Enter on a focused toolbar chip clicks the chip.
         KeyBinding::new("enter", EditCategory, Some(ROWS_CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(TABLE_CONTEXT)),
-        KeyBinding::new("space", ToggleRow, Some(CURSOR_KEYS_CONTEXT)),
+        // Letters are commands, never typing (SLI-153), and only outside a
+        // text field: the search and a row's fields keep them.
+        KeyBinding::new("x", ToggleRow, Some(CURSOR_KEYS_CONTEXT)),
+        KeyBinding::new("j", FocusDown, Some(CURSOR_KEYS_CONTEXT)),
+        KeyBinding::new("k", FocusUp, Some(CURSOR_KEYS_CONTEXT)),
+        KeyBinding::new("shift-j", ExtendDown, Some(CURSOR_KEYS_CONTEXT)),
+        KeyBinding::new("shift-k", ExtendUp, Some(CURSOR_KEYS_CONTEXT)),
+        KeyBinding::new("/", FocusSearch, Some(LEDGER_KEYS_CONTEXT)),
         KeyBinding::new("enter", Confirm { secondary: false }, Some(TITLE_CONTEXT)),
         KeyBinding::new("space", Confirm { secondary: false }, Some(TITLE_CONTEXT)),
     ]);
@@ -211,6 +233,18 @@ pub fn init(cx: &mut App) {
             .expect("⌘↑ and ⌘↓ parse")
     });
     cx.bind_keys(bindings);
+    let ledger = Rc::new(
+        KeyBindingContextPredicate::parse(LEDGER_KEYS_CONTEXT).expect("the key context parses"),
+    );
+    cx.bind_keys([KeyBinding::load(
+        "secondary-z",
+        Box::new(UndoLast),
+        Some(ledger),
+        false,
+        None,
+        cx,
+    )
+    .expect("⌘Z parses")]);
     menu::init(cx);
 }
 
@@ -1177,7 +1211,7 @@ impl TransactionsView {
             Some(BarText::Failed(message))
         } else if let Some(undo) = &self.undo {
             Some(BarText::Undo(undo.message.clone()))
-        } else if self.selection.len() > 1 {
+        } else if self.selection.is_picked() {
             Some(BarText::Bulk(self.selection.len().to_string()))
         } else {
             None
@@ -1968,8 +2002,12 @@ impl TransactionsView {
         cx.notify();
     }
 
+    /// ↑↓, J/K, Home and End move the focus; ⇧ extends the picks.
     fn move_selection(&mut self, to: Move, cx: &mut Context<Self>) {
-        self.selection.move_by(to, &self.order);
+        match to {
+            Move::Extend(step) => self.selection.extend_focus(step, &self.order),
+            to => self.selection.move_focus(to, &self.order),
+        }
         self.undo = None;
         self.edit_failure = None;
         self.reveal_current();
@@ -1983,10 +2021,9 @@ impl TransactionsView {
         cx.notify();
     }
 
-    /// Space: adds the keyboard row to the selection or removes it, as
-    /// ⌘-click on it does.
+    /// X: picks the focused row, or unpicks it.
     fn toggle_row(&mut self, cx: &mut Context<Self>) {
-        if self.selection.toggle_current(&self.order) {
+        if self.selection.pick_current(&self.order) {
             self.undo = None;
             self.edit_failure = None;
             cx.notify();
@@ -2248,6 +2285,16 @@ impl TransactionsView {
             .on_action(cx.listener(|this, _: &CursorUp, _, cx| this.move_cursor(Move::UP, cx)))
             .on_action(cx.listener(|this, _: &CursorDown, _, cx| this.move_cursor(Move::DOWN, cx)))
             .on_action(cx.listener(|this, _: &ToggleRow, _, cx| this.toggle_row(cx)))
+            .on_action(
+                cx.listener(|this, _: &FocusDown, _, cx| this.move_selection(Move::DOWN, cx)),
+            )
+            .on_action(cx.listener(|this, _: &FocusUp, _, cx| this.move_selection(Move::UP, cx)))
+            .on_action(
+                cx.listener(|this, _: &ExtendDown, _, cx| this.move_selection(Move::Extend(1), cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &ExtendUp, _, cx| this.move_selection(Move::Extend(-1), cx)),
+            )
             .flex()
             .flex_col()
             .flex_1()
@@ -2266,6 +2313,11 @@ impl TransactionsView {
                 cx.listener(|this, _: &EditCategory, window, cx| this.edit_current(window, cx)),
             )
             .on_action(cx.listener(|this, _: &Cancel, window, cx| this.cancel(window, cx)))
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                this.search
+                    .update(cx, |search, cx| search.focus(window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &UndoLast, _, cx| this.undo_change(cx)))
             .relative()
             .flex()
             .flex_col()

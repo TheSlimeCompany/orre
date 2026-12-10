@@ -35,6 +35,16 @@ pub(super) const HEADER_ID: &str = "ledger-header";
 /// The selection bar's "Clear selection".
 pub(super) const CLEAR_SELECTION: &str = "Clear selection";
 
+/// The keys the footer names at rest (`DESIGN.md` → "Ledger: a register
+/// edited in the row", Keys).
+const HINTS: [(&str, &str); 5] = [
+    ("J K", "move"),
+    ("↵", "category"),
+    ("X", "select"),
+    ("/", "search"),
+    ("⌘Z", "undo"),
+];
+
 /// The 0.2 swatch for a row's 0.1 marker: a palette colour by its slot
 /// (chart slot n is `cat-n`), `cat-8` (pewter, the neutral swatch) for a
 /// category outside the palette, the hollow swatch for none. A split shows
@@ -217,7 +227,7 @@ impl TransactionsView {
         } else {
             RowState::Rest
         };
-        let selected = self.selection.len() > 1 && self.selection.contains(id);
+        let selected = self.selection.is_picked() && self.selection.contains(id);
         let menu_open = self.menu == Some(Menu::Row(id));
         let editor = menu_open.then(|| {
             // The category's own cell, with the category menu under it.
@@ -353,8 +363,10 @@ impl TransactionsView {
             Some(left) => footer.left(left),
             None => footer,
         };
-        if count < 2 {
-            return footer;
+        if !self.selection.is_picked() {
+            return HINTS
+                .iter()
+                .fold(footer, |footer, (keys, label)| footer.hint(*keys, *label));
         }
         let categorise = div()
             .relative()

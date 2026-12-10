@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 
+use gpui_kit::Focusable as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     Bounds, Pixels, SharedString, TestAppContext, VisualTestContext, WindowBounds, WindowOptions,
@@ -359,4 +360,235 @@ fn the_breakpoint_is_the_registers_width_not_the_windows(cx: &mut TestAppContext
         "the pane narrows the register: {register:?}"
     );
     assert!(!shows(format!("{HEADER_ID}-account"), cx));
+}
+
+// AC6: keys and focus ----------------------------------------------------
+
+fn press(keys: &str, cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes(keys);
+    redraw(cx);
+}
+
+/// ⌘ on macOS, Ctrl elsewhere.
+fn secondary(key: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("cmd-{key}")
+    } else {
+        format!("ctrl-{key}")
+    }
+}
+
+/// Gives the rows the keys, as a click on the register does.
+fn focus_rows(view: &Entity<TransactionsView>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        let focus = view.read(cx).focus.clone();
+        focus.focus(window, cx);
+    });
+    redraw(cx);
+}
+
+/// The focused row's place in the register's order.
+fn focused_at(view: &Entity<TransactionsView>, cx: &mut VisualTestContext) -> usize {
+    cx.update(|_, cx| {
+        let view = view.read(cx);
+        let current = view.selection.current().expect("a focused row");
+        view.order.iter().position(|id| *id == current).unwrap()
+    })
+}
+
+/// The selected rows in order, and whether they were picked.
+fn picks(
+    view: &Entity<TransactionsView>,
+    cx: &mut VisualTestContext,
+) -> (Vec<TransactionId>, bool) {
+    cx.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            view.selection.in_order(&view.order).collect(),
+            view.selection.is_picked(),
+        )
+    })
+}
+
+fn order(view: &Entity<TransactionsView>, cx: &mut VisualTestContext) -> Vec<TransactionId> {
+    cx.update(|_, cx| view.read(cx).order.clone())
+}
+
+fn footer_says(cx: &mut VisualTestContext) -> Option<String> {
+    cx.update(|window, _| {
+        window
+            .try_find(format!("{FOOTER_ID}-left"))
+            .and_then(|left| left.label().map(str::to_owned))
+    })
+}
+
+#[gpui_kit::test]
+fn j_k_and_the_arrows_move_the_focus(cx: &mut TestAppContext) {
+    let (view, mut cx) = fixture_sized(cx, 1440., 900.);
+    let cx = &mut cx;
+    focus_rows(&view, cx);
+    let order = order(&view, cx);
+    let start = focused_at(&view, cx);
+    press("j", cx);
+    assert_eq!(focused_at(&view, cx), start + 1);
+    press("k", cx);
+    assert_eq!(focused_at(&view, cx), start);
+    press("down", cx);
+    assert_eq!(focused_at(&view, cx), start + 1);
+    press("up", cx);
+    assert_eq!(focused_at(&view, cx), start);
+    // Nothing picked: no row is checked, the footer has no selection bar.
+    assert_eq!(picks(&view, cx), (vec![order[start]], false));
+    assert!(!footer_says(cx).is_some_and(|said| said.contains("selected")));
+}
+
+#[gpui_kit::test]
+fn x_picks_the_focused_row_and_then_the_focus_moves_alone(cx: &mut TestAppContext) {
+    let (view, mut cx) = fixture_sized(cx, 1440., 900.);
+    let cx = &mut cx;
+    focus_rows(&view, cx);
+    let order = order(&view, cx);
+    let start = focused_at(&view, cx);
+    press("x", cx);
+    assert_eq!(picks(&view, cx), (vec![order[start]], true));
+    assert!(footer_says(cx).is_some_and(|said| said.starts_with("1 selected")));
+    press("j", cx);
+    press("j", cx);
+    assert_eq!(focused_at(&view, cx), start + 2);
+    assert_eq!(
+        picks(&view, cx).0,
+        [order[start]],
+        "J/K leave the picks alone"
+    );
+    press("x", cx);
+    assert_eq!(picks(&view, cx).0, [order[start], order[start + 2]]);
+    assert!(footer_says(cx).is_some_and(|said| said.starts_with("2 selected")));
+    press("x", cx);
+    assert_eq!(picks(&view, cx).0, [order[start]], "X again unpicks");
+}
+
+#[gpui_kit::test]
+fn shift_j_and_shift_k_extend_the_picks(cx: &mut TestAppContext) {
+    let (view, mut cx) = fixture_sized(cx, 1440., 900.);
+    let cx = &mut cx;
+    focus_rows(&view, cx);
+    let order = order(&view, cx);
+    let start = focused_at(&view, cx);
+    press("shift-j", cx);
+    press("shift-j", cx);
+    assert_eq!(picks(&view, cx), (order[start..=start + 2].to_vec(), true));
+    assert_eq!(focused_at(&view, cx), start + 2);
+    press("shift-k", cx);
+    assert_eq!(picks(&view, cx).0, order[start..=start + 1].to_vec());
+}
+
+#[gpui_kit::test]
+fn the_focused_row_wears_the_accent_bar(cx: &mut TestAppContext) {
+    let (view, mut cx) = fixture_sized(cx, 1440., 900.);
+    let cx = &mut cx;
+    focus_rows(&view, cx);
+    press("j", cx);
+    let order = order(&view, cx);
+    let focused = order[focused_at(&view, cx)];
+    let bar = cx
+        .debug_bounds(crate::ui::ledger_row::BAR_SELECTOR)
+        .expect("the focused row draws its bar");
+    let row = bounds(format!("txn-{focused}"), cx);
+    assert_eq!((bar.origin, bar.size.height), (row.origin, row.size.height));
+    assert_eq!(bar.size.width, crate::theme::tokens::v0_2::spacing::S0_5);
+}
+
+#[gpui_kit::test]
+fn slash_searches_and_x_and_space_there_type(cx: &mut TestAppContext) {
+    let (view, mut cx) = fixture_sized(cx, 1440., 900.);
+    let cx = &mut cx;
+    focus_rows(&view, cx);
+    let before = picks(&view, cx);
+    press("/", cx);
+    let in_search = cx.update(|window, cx| {
+        view.read(cx)
+            .search
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window)
+    });
+    assert!(in_search, "/ puts the keys in the search");
+    press("x space x", cx);
+    let typed = cx.update(|_, cx| view.read(cx).search.read(cx).value().to_string());
+    assert_eq!(typed, "x x");
+    assert!(!picks(&view, cx).1, "X picked nothing");
+    let _ = before;
+}
+
+#[gpui_kit::test]
+fn x_and_space_in_a_rows_field_type(cx: &mut TestAppContext) {
+    let (view, mut cx) = fixture_sized(cx, 1440., 900.);
+    let cx = &mut cx;
+    focus_rows(&view, cx);
+    let before = picks(&view, cx);
+    press("enter", cx);
+    let open = cx.update(|_, cx| view.read(cx).menu);
+    assert!(matches!(open, Some(Menu::Row(_))), "↵ edits the category");
+    press("x space", cx);
+    let typed = cx.update(|_, cx| view.read(cx).menu_filter.read(cx).value().to_string());
+    assert_eq!(typed, "x ");
+    assert_eq!(picks(&view, cx), before, "nothing picked or moved");
+}
+
+#[gpui_kit::test]
+fn letters_never_open_an_editor(cx: &mut TestAppContext) {
+    let (view, mut cx) = fixture_sized(cx, 1440., 900.);
+    let cx = &mut cx;
+    focus_rows(&view, cx);
+    for key in ["a", "c", "n", "q", "z", "1"] {
+        press(key, cx);
+        assert_eq!(cx.update(|_, cx| view.read(cx).menu), None, "{key}");
+    }
+    let search = cx.update(|_, cx| view.read(cx).search.read(cx).value().to_string());
+    assert_eq!(search, "");
+}
+
+#[gpui_kit::test]
+fn the_footer_names_the_keys_at_rest(cx: &mut TestAppContext) {
+    let (_, mut cx) = fixture_sized(cx, 1440., 900.);
+    let cx = &mut cx;
+    let hints = cx.update(|window, _| {
+        window
+            .find(format!("{FOOTER_ID}-hints"))
+            .label()
+            .map(str::to_owned)
+    });
+    let hints = hints.expect("the hints");
+    for hint in ["J K move", "↵ category", "X select", "/ search", "⌘Z undo"] {
+        assert!(hints.contains(hint), "{hint} in {hints}");
+    }
+}
+
+#[gpui_kit::test]
+fn secondary_z_undoes_the_last_change(cx: &mut TestAppContext) {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("orre.db");
+    let ids: Vec<TransactionId> = scratch(&path, 3).into_iter().collect();
+    let store_path = path.clone();
+    let (view, mut cx) = open_sized(cx, 1440., 900., move || {
+        Source::Database(TransactionStore::new(store_path))
+    });
+    let cx = &mut cx;
+    let id = ids[0];
+    update(&view, cx, |view, cx| view.select([id], cx));
+    let excluded = cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.exclude(id, ExclusionReason::Duplicate, None, cx)
+        })
+    });
+    assert!(excluded.is_ok());
+    redraw(cx);
+    let is_excluded = || {
+        let db = Database::open(&path).unwrap();
+        orre_core::exclusion::get(&db, id).unwrap().is_some()
+    };
+    assert!(is_excluded());
+    focus_rows(&view, cx);
+    press(&secondary("z"), cx);
+    assert!(!is_excluded(), "⌘Z undid the exclusion");
 }

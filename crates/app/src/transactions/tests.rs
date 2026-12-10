@@ -1013,7 +1013,7 @@ fn the_description_reads_the_screen_in_full(cx: &mut TestAppContext) {
                 Action::keyed("Move to the last row", "end", true),
                 Action::keyed("Move the keyboard row up", "secondary-up", true),
                 Action::keyed("Move the keyboard row down", "secondary-down", true),
-                Action::keyed("Add or remove the keyboard row", "space", true),
+                Action::keyed("Select or deselect the focused row", "x", true),
                 Action::keyed("Set the category", "enter", true),
                 Action::keyed("Clear the selection", "escape", true),
                 Action::keyed("Clear the filters", "escape", false),
@@ -1321,7 +1321,7 @@ fn enter_and_space_on_a_focused_title_sort_and_cycle(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_command_arrows_move_the_keyboard_row_and_space_adds_it(cx: &mut TestAppContext) {
+fn the_command_arrows_move_the_keyboard_row_and_x_adds_it(cx: &mut TestAppContext) {
     let (view, cx) = open_fixture(cx);
     let order = listed(&view, cx);
     click(row_id(order[0]), cx);
@@ -1337,8 +1337,9 @@ fn the_command_arrows_move_the_keyboard_row_and_space_adds_it(cx: &mut TestAppCo
     );
     assert_eq!(description.keyboard_row(), Some(order[2]));
 
-    // Space adds the keyboard row without the one between.
-    press("space", cx);
+    // X adds the keyboard row without the one between (Space before
+    // SLI-153, which opens the row).
+    press("x", cx);
     assert_eq!(selected(&view, cx), [order[0], order[2]]);
     assert!(bulk_bar(&view, cx));
 
@@ -1347,16 +1348,16 @@ fn the_command_arrows_move_the_keyboard_row_and_space_adds_it(cx: &mut TestAppCo
     assert_eq!(description.selected(), [order[0], order[2]], "⌘↑ too");
     assert_eq!(description.keyboard_row(), Some(order[1]));
 
-    // Space again on a selected row removes it.
+    // X again on a selected row removes it.
     press(&down, cx);
-    press("space", cx);
+    press("x", cx);
     let description = describe(&view, cx);
     assert_eq!(description.selected(), [order[0]]);
     assert!(
         description
             .actions
             .iter()
-            .any(|action| action.label == "Add or remove the keyboard row" && action.enabled)
+            .any(|action| action.label == "Select or deselect the focused row" && action.enabled)
     );
 }
 

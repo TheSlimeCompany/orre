@@ -331,7 +331,10 @@ per call through its own store and changes data only through core.
   register (measured with a `canvas`), and the `LedgerFooter` as its only bar (the
   floating bulk-action and undo bars aren't drawn on the Ledger). The old side pane
   (`transactions/inspector.rs`) is drawn only to inspect an account or say rows went,
-  with no row in hand (`TransactionsView::draws_inspector`).
+  with no row in hand (`TransactionsView::draws_inspector`). Keys (`transactions::init`,
+  never inside a text field): J/K and ↑↓ move the focus, X picks the focused row, ⇧J/⇧K
+  extend the picks (`transactions::selection`: picked rows stay while the focus moves),
+  ↵ edits the category, / searches, ⌘Z undoes.
 - `transactions/write.rs`, the edit pipeline: `TransactionsView::write`/`query`, a
   policy plus one core call (e.g. `inbox::own::recategorize`, `change::undo`). Every
   change goes through it.

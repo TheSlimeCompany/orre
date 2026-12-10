@@ -561,7 +561,7 @@ impl TransactionsView {
             .is_some_and(|id| self.order.contains(&id));
         let title = self.focused_column.is_some();
         actions.extend([
-            Action::keyed(TOGGLE_ROW, "space", cursor_listed),
+            Action::keyed(TOGGLE_ROW, "x", cursor_listed),
             Action::keyed(
                 "Set the category",
                 "enter",
