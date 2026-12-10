@@ -293,7 +293,7 @@ fn the_fixture_cant_be_changed(cx: &mut TestAppContext) {
         open_menu(&view, cx),
         Some(Menu::Row(fixture::id("txn-bluebottle-09")))
     );
-    // Nothing is highlighted until the user moves or types.
+    // The first choice is active (Pablo, point 7); move to the next.
     press("down", cx);
     press("enter", cx);
     let description = describe(&view, cx);
@@ -307,7 +307,9 @@ fn the_fixture_cant_be_changed(cx: &mut TestAppContext) {
         description.menu.map(|menu| menu.menu),
         Some(Menu::Row(fixture::id("txn-bluebottle-09")))
     );
-    assert!(shows("ledger-footer-failed-action", cx));
+    // The footer says so, with no Try again: ↵ in the editor is the retry.
+    assert!(shows("ledger-footer-failed-text", cx));
+    assert!(!shows("ledger-footer-failed-action", cx));
 }
 
 // The database ---------------------------------------------------------------

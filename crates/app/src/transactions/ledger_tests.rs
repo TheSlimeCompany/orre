@@ -902,6 +902,58 @@ fn picked_rows_take_one_category_through_the_same_combobox(cx: &mut TestAppConte
     assert_eq!(ledger.stored(order[1]), None);
 }
 
+/// Pablo, point 7: money in shows no "+".
+#[gpui_kit::test]
+fn money_in_has_no_plus(cx: &mut TestAppContext) {
+    let (view, mut cx) = fixture_sized(cx, 1440., 900.);
+    let cx = &mut cx;
+    let rows = cx.update(|_, cx| view.read(cx).describe(cx).rows);
+    let money_in: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            cx.update(|_, cx| view.read(cx).register.row(row.id).unwrap().amount.minor() > 0)
+        })
+        .collect();
+    assert!(!money_in.is_empty(), "the fixture has money in");
+    for row in money_in {
+        assert!(!row.amount.starts_with('+'), "{}", row.amount);
+        assert!(row.amount.starts_with('£'), "{}", row.amount);
+    }
+}
+
+/// Pablo, point 7: the combobox opens with a choice active: the row's
+/// category, or with none, the first option, so ↵ assigns at once.
+#[gpui_kit::test]
+fn the_combobox_opens_on_the_first_choice_for_an_uncategorised_row(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 2);
+    let first = ledger.order()[0];
+    assert_eq!(ledger.stored(first), None);
+    ledger.press("enter");
+    let active = ledger
+        .cx
+        .update(|_, cx| ledger.view.read(cx).menu_state.highlighted().cloned());
+    assert!(active.is_some(), "a choice is active");
+    ledger.press("enter");
+    assert!(ledger.stored(first).is_some(), "↵ assigned it");
+}
+
+/// Pablo, point 7: a disabled "Mark as transfer" says why on hover.
+#[gpui_kit::test]
+fn a_disabled_mark_as_transfer_says_pick_two_rows(cx: &mut TestAppContext) {
+    let (view, mut cx) = fixture_sized(cx, 1440., 900.);
+    let cx = &mut cx;
+    let ids: Vec<TransactionId> = order(&view, cx).into_iter().take(3).collect();
+    update(&view, cx, |view, cx| view.select(ids, cx));
+    let button = bounds("bulk-transfer", cx);
+    crate::ui::undo_bar::SHOWN_TIP.with(|tip| *tip.borrow_mut() = None);
+    cx.simulate_mouse_move(button.center(), None, gpui_kit::Modifiers::none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    redraw(cx);
+    let tip = crate::ui::undo_bar::SHOWN_TIP.with(|tip| tip.borrow().clone());
+    assert_eq!(tip.as_deref(), Some("Pick two rows"));
+}
+
 #[gpui_kit::test]
 fn a_failed_category_save_keeps_the_typing_and_says_so_in_the_footer(cx: &mut TestAppContext) {
     // The sample data refuses every write.

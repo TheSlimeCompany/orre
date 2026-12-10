@@ -438,7 +438,8 @@ impl RowText {
     fn of(_: &TransactionsView, row: &RegisterRow) -> Self {
         Self {
             merchant: linking::name(&row.merchant),
-            amount: format::money(row.amount, Sign::Always),
+            // No "+" on money in: the 500 weight says it (Pablo, point 7).
+            amount: format::money(row.amount, Sign::Negative),
             editable: row.takes_category() && row.excluded.is_none(),
         }
     }
@@ -1697,6 +1698,12 @@ impl TransactionsView {
             return;
         };
         state.set_open(true, chosen.as_ref(), window, cx);
+        // The combobox opens with a choice active: the row's category, or
+        // the first (Pablo, point 7), so ↵ assigns at once.
+        if chosen.is_none() && matches!(menu, Menu::Row(_) | Menu::Bulk) {
+            let groups = self.visible_groups(cx);
+            self.menu_state.highlight_first(&groups);
+        }
         if menu.has_filter() {
             self.menu_filter
                 .update(cx, |filter, cx| filter.focus(window, cx));

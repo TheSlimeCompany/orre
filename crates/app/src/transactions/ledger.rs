@@ -8,7 +8,7 @@ use gpui_kit::component::input::{self, Input};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    SharedString, Styled as _, Window, canvas, div, list,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, list,
 };
 use orre_core::id::TransactionId;
 use orre_core::reporting::register::{RegisterRow, RowCategory, Sort};
@@ -61,6 +61,9 @@ pub(super) enum FooterNote {
     /// changed.
     Failed(SharedString),
 }
+
+/// What a disabled "Mark as transfer" says on hover.
+const PICK_TWO_ROWS: &str = "Pick two rows";
 
 /// The selection bar's "Clear selection".
 pub(super) const CLEAR_SELECTION: &str = "Clear selection";
@@ -677,14 +680,25 @@ impl TransactionsView {
                 })),
             cx,
         );
+        let unmarkable = self.markable_selection().is_none();
         footer
             .action(categorise)
             .action(
-                Button::new("bulk-transfer", MARK_AS_TRANSFER)
-                    .with_variant(ButtonVariant::V0_2Quiet)
-                    .with_surface(color::SHEET_FOOTER)
-                    .disabled(self.markable_selection().is_none())
-                    .on_click(cx.listener(|this, _, _, cx| this.mark_picked_as_transfer(cx))),
+                // Disabled, it says why on hover (Pablo, point 7).
+                div()
+                    .id("bulk-transfer-tip")
+                    .when(unmarkable, |this| {
+                        this.tooltip(crate::ui::undo_bar::full_text_tip(PICK_TWO_ROWS.into()))
+                    })
+                    .child(
+                        Button::new("bulk-transfer", MARK_AS_TRANSFER)
+                            .with_variant(ButtonVariant::V0_2Quiet)
+                            .with_surface(color::SHEET_FOOTER)
+                            .disabled(unmarkable)
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.mark_picked_as_transfer(cx)),
+                            ),
+                    ),
             )
             .action(
                 Button::new("bulk-rule", CREATE_RULE)
