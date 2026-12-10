@@ -7,7 +7,7 @@
 //! The goldens live in `fixtures/export/` (`export-notes.*` with notes and
 //! tags, `export-plain.*` without), made at da5fcbc before the restyle. To
 //! make them again, run this test with `SLI_199_WRITE_GOLDENS=1`: it writes
-//! them instead of comparing.
+//! them and then fails, so it never passes without comparing.
 //!
 //! Then AC 4 and 5: the tab order and Esc, where focus goes when the
 //! dialog closes, and the caption for a date that doesn't read.
@@ -271,6 +271,10 @@ fn the_export_dialog_writes_the_files_it_wrote_before(cx: &mut TestAppContext) {
     assert!(!text(&csv_plain).contains("user note text"));
     assert!(!text(&csv_plain).contains("Therapy"));
     assert!(!text(&json_plain).contains("bank note text"));
+
+    if std::env::var(WRITE_GOLDENS).is_ok_and(|value| value == "1") {
+        panic!("goldens rewritten, unset SLI_199_WRITE_GOLDENS and re-run");
+    }
 }
 
 /// The stops whose focus handle the component keeps, found by element ID:

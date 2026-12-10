@@ -967,28 +967,41 @@ amount = { column = 3 }
         }
     }
 
+    /// The export goldens (SLI-199): `fixtures/export/`, pinned to that
+    /// exact path under the fixtures root, not to the name "export".
+    const EXPORT_GOLDENS_DIR: &str = "export";
+
+    /// Collects every file under `root`, leaving out `root`/export only.
+    fn collect_import_fixtures(root: &Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(root).unwrap() {
+            collect_under(root, &entry.unwrap().path(), out);
+        }
+    }
+
+    fn collect_under(root: &Path, path: &Path, out: &mut Vec<std::path::PathBuf>) {
+        if path.is_dir() {
+            if path
+                .strip_prefix(root)
+                .is_ok_and(|rel| rel == Path::new(EXPORT_GOLDENS_DIR))
+            {
+                return;
+            }
+            for entry in std::fs::read_dir(path).unwrap() {
+                collect_under(root, &entry.unwrap().path(), out);
+            }
+        } else {
+            out.push(path.to_path_buf());
+        }
+    }
+
     /// SLI-167: every CSV, TSV, OFX and QFX fixture still opens.
     #[test]
     fn every_fixture_still_opens() {
         // Export goldens (SLI-199) aren't import fixtures, so this test
         // leaves their directory out; the count below still bites when a
         // real import fixture is added.
-        const EXPORT_GOLDENS_DIR: &str = "export";
-        fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
-            for entry in std::fs::read_dir(dir).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() && path.file_name().is_some_and(|n| n == EXPORT_GOLDENS_DIR) {
-                    continue;
-                }
-                if path.is_dir() {
-                    walk(&path, out);
-                } else {
-                    out.push(path);
-                }
-            }
-        }
         let mut paths = Vec::new();
-        walk(
+        collect_import_fixtures(
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures"),
             &mut paths,
         );
@@ -1007,6 +1020,39 @@ amount = { column = 3 }
             opened += 1;
         }
         assert_eq!(opened, 20);
+    }
+
+    /// A folder named `export` anywhere but `fixtures/export/` is still
+    /// counted, so it can't hide an import fixture from the count.
+    #[test]
+    fn a_folder_named_export_elsewhere_under_fixtures_is_still_counted() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let root = temp.path();
+        for file in [
+            "export/export-notes.csv",
+            "csv/export/nested.csv",
+            "presets/uk/export/deep.ofx",
+            "csv/top.csv",
+        ] {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"").unwrap();
+        }
+        let mut paths = Vec::new();
+        collect_import_fixtures(root, &mut paths);
+        let mut found: Vec<_> = paths
+            .iter()
+            .map(|p| p.strip_prefix(root).unwrap().to_string_lossy().into_owned())
+            .collect();
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                "csv/export/nested.csv",
+                "csv/top.csv",
+                "presets/uk/export/deep.ofx"
+            ]
+        );
     }
 
     /// UTF-16 without a byte order mark has NULs on one side of each pair
