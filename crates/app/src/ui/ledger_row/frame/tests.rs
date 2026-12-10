@@ -247,10 +247,47 @@ fn a_failed_save_says_so_with_its_action(cx: &mut TestAppContext) {
         label(cx, "foot-left").as_deref(),
         Some("Couldn't save the category · nothing changed")
     );
-    assert!(exists(cx, "foot-failed-icon"));
+    assert!(exists(cx, "foot-failed-text"));
     assert!(!exists(cx, "foot-undo"));
     cx.update(|window, cx| window.click("foot-failed-action", cx));
     assert_eq!(*tried.borrow(), 1);
+}
+
+/// Pablo, point 4: the failure is the 0.2 footer error caption: the 12px
+/// alert 6px before `broken` text, at most two lines ending in "…", the
+/// whole text on hover.
+#[gpui_kit::test]
+fn a_long_failure_is_cut_at_two_lines_and_shown_whole_on_hover(cx: &mut TestAppContext) {
+    const LONG: &str = "Couldn't save the category · nothing changed. The database is \
+        locked by a restore that is still running, so nothing can be written \
+        until it finishes; try again once the restore is done, or check \
+        Settings · Backups to see where it stands.";
+    let cx = open(cx, || {
+        vec![
+            div()
+                .w(px(420.))
+                .child(LedgerFooter::new("foot").left(FooterLeft::Failed {
+                    message: LONG.into(),
+                    action: None,
+                }))
+                .into_any_element(),
+        ]
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let text = cx
+        .debug_bounds("footer-error-caption-text")
+        .expect("the failure is the footer error caption");
+    assert!(text.size.height <= px(16. * 2. + 1.), "two lines at most");
+    let alert = bounds(cx, "foot-failed-text");
+    assert!(alert.origin.x < text.origin.x, "the alert leads");
+    crate::ui::undo_bar::SHOWN_TIP.with(|tip| *tip.borrow_mut() = None);
+    cx.simulate_mouse_move(text.center(), None, gpui_kit::Modifiers::none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let tip = crate::ui::undo_bar::SHOWN_TIP.with(|tip| tip.borrow().clone());
+    assert_eq!(tip.as_deref(), Some(LONG), "the whole text on hover");
 }
 
 #[gpui_kit::test]
@@ -301,7 +338,11 @@ fn frame_text_reads_on_its_fill() {
         ("footer text", FOOTER_TEXT_COLOR, color::SHEET_FOOTER),
         ("footer quiet text", FOOTER_QUIET_COLOR, color::SHEET_FOOTER),
         ("hints", HINT_COLOR, color::SHEET_FOOTER),
-        ("the failure", FAILED_COLOR, color::SHEET_FOOTER),
+        (
+            "the broken failure text",
+            color::BROKEN,
+            color::SHEET_FOOTER,
+        ),
     ] {
         let ratio = contrast(text, fill);
         assert!(ratio >= 4.5, "{role}: {ratio:.2}:1");

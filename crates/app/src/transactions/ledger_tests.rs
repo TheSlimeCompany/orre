@@ -1460,7 +1460,7 @@ fn refusing_pair(
 /// The footer says `message` as a failure, with its broken icon.
 fn assert_failed(message: &str, cx: &mut VisualTestContext) {
     assert_eq!(footer_says(cx).as_deref(), Some(message));
-    assert!(shows(format!("{FOOTER_ID}-failed-icon"), cx), "{message}");
+    assert!(shows(format!("{FOOTER_ID}-failed-text"), cx), "{message}");
 }
 
 #[gpui_kit::test]

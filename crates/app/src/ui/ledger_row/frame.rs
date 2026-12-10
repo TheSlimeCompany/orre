@@ -18,6 +18,7 @@ use crate::theme::focus::{FocusRingExt as _, FocusRingPlacement};
 use crate::theme::tokens::shadow::Shadow;
 use crate::theme::tokens::v0_2::{color, radius, shadow, size, spacing, typography, weight};
 use crate::ui::button::{Button, ButtonVariant};
+use crate::ui::field::footer_error_caption_v0_2;
 use crate::ui::icon::Glyph;
 use crate::ui::text::TextRoleExt as _;
 use crate::ui::transaction_row::{SortedBy, TITLE_CONTEXT, TransactionColumn};
@@ -32,8 +33,6 @@ pub(crate) const FOOTER_TEXT_COLOR: Rgba = color::INK_2;
 pub(crate) const FOOTER_QUIET_COLOR: Rgba = color::MUTED;
 /// The key hints.
 pub(crate) const HINT_COLOR: Rgba = color::FAINT;
-/// A failed save's icon.
-pub(crate) const FAILED_COLOR: Rgba = color::BROKEN;
 
 type SortHandler = Rc<dyn Fn(TransactionColumn, SortedBy, &mut Window, &mut App)>;
 
@@ -421,20 +420,17 @@ impl RenderOnce for LedgerFooter {
                     );
             }
             Some(FooterLeft::Failed { message, action }) => {
+                // The 0.2 footer error caption (Pablo, point 4): the 12px
+                // alert 6px before `broken` text, two lines at most, ending
+                // in "…" when cut and whole on hover.
                 left = left
                     .child(
                         div()
-                            .id(part("failed-icon"))
-                            .test_support()
                             .flex()
-                            .flex_none()
-                            .child(
-                                Glyph::Alert
-                                    .render_at(spacing::S3_5)
-                                    .text_color(FAILED_COLOR),
-                            ),
+                            .flex_shrink(1.)
+                            .min_w_0()
+                            .child(footer_error_caption_v0_2(message).id(part("failed-text"))),
                     )
-                    .child(meta(message, FOOTER_TEXT_COLOR).flex_shrink(1.))
                     .when_some(action, |this, action| {
                         this.child(
                             Button::new(part("failed-action"), action)
