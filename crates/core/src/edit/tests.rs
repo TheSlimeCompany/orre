@@ -597,6 +597,34 @@ fn a_details_edit_never_shows_its_text_when_debugged() {
     assert!(debug.contains('7'), "{debug}");
 }
 
+#[test]
+fn a_details_edit_shows_only_which_entry_fields_it_sets_when_debugged() {
+    let mut edit = DetailsEdit {
+        entry: Some(EntryEdit {
+            date: Some(NaiveDate::from_ymd_opt(2031, 4, 23).unwrap()),
+            amount: Some(gbp(-98765)),
+            account: Some(AccountId::new(4242)),
+        }),
+        ..DetailsEdit::default()
+    };
+    let debug = format!("{edit:?}");
+    for value in ["2031", "23", "98765", "987", "GBP", "4242"] {
+        assert!(!debug.contains(value), "{value} in {debug}");
+    }
+    for field in ["date", "amount", "account"] {
+        assert!(debug.contains(field), "{debug}");
+    }
+
+    edit.entry = Some(EntryEdit {
+        amount: Some(gbp(-98765)),
+        ..EntryEdit::default()
+    });
+    let debug = format!("{edit:?}");
+    assert!(debug.contains("amount"), "{debug}");
+    assert!(!debug.contains("date"), "{debug}");
+    assert!(!debug.contains("98765"), "{debug}");
+}
+
 // Entry in the details save (SLI-204) ---------------------------------------
 
 /// A change log entry: its transaction, field and batch.
@@ -637,6 +665,21 @@ impl Fixture {
 
     fn entry(&self, id: TransactionId) -> ManualTransaction {
         manual::get(&self.db, id).unwrap()
+    }
+
+    fn other_account(&mut self, kind: AccountKind, currency: Currency) -> AccountId {
+        account::create(&mut self.db, &NewAccount::new("Other", kind, currency)).unwrap()
+    }
+
+    /// Locks `account` through the day the fixture's rows are dated.
+    fn lock(&self, account: AccountId) {
+        self.db
+            .conn()
+            .execute(
+                "UPDATE account SET reconciled_through = '2026-11-07' WHERE id = ?1",
+                [account],
+            )
+            .unwrap();
     }
 
     /// The source fields of any row, manual or not.
@@ -828,7 +871,7 @@ type Expected = fn(&manual::Error) -> bool;
 
 #[test]
 fn a_refused_entry_rolls_back_name_note_and_tags() {
-    let cases: [(&str, Refusal, Expected); 5] = [
+    let cases: [(&str, Refusal, Expected); 9] = [
         (
             "locked period",
             |fixture| {
@@ -911,6 +954,60 @@ fn a_refused_entry_rolls_back_name_note_and_tags() {
             },
             |error| matches!(error, manual::Error::Transfer(_)),
         ),
+        (
+            "into a locked account",
+            |fixture| {
+                let id = fixture.manual(-5216, None);
+                let locked = fixture.other_account(AccountKind::Savings, Currency::GBP);
+                fixture.lock(locked);
+                let entry = EntryEdit {
+                    account: Some(locked),
+                    ..EntryEdit::default()
+                };
+                (id, entry)
+            },
+            |error| matches!(error, manual::Error::Locked { .. }),
+        ),
+        (
+            "out of a locked account",
+            |fixture| {
+                let id = fixture.manual(-5216, None);
+                fixture.lock(fixture.account);
+                let open = fixture.other_account(AccountKind::Savings, Currency::GBP);
+                let entry = EntryEdit {
+                    account: Some(open),
+                    ..EntryEdit::default()
+                };
+                (id, entry)
+            },
+            |error| matches!(error, manual::Error::Locked { .. }),
+        ),
+        (
+            "account in another currency",
+            |fixture| {
+                let id = fixture.manual(-5216, None);
+                let euros = fixture.other_account(AccountKind::Current, Currency::EUR);
+                let entry = EntryEdit {
+                    account: Some(euros),
+                    ..EntryEdit::default()
+                };
+                (id, entry)
+            },
+            |error| matches!(error, manual::Error::CurrencyMismatch { .. }),
+        ),
+        (
+            "account that holds valuations",
+            |fixture| {
+                let id = fixture.manual(-5216, None);
+                let house = fixture.other_account(AccountKind::Asset, Currency::GBP);
+                let entry = EntryEdit {
+                    account: Some(house),
+                    ..EntryEdit::default()
+                };
+                (id, entry)
+            },
+            |error| matches!(error, manual::Error::HoldsValuations(_)),
+        ),
     ];
     for (case, refusal, expected) in cases {
         let mut fixture = Fixture::new();
@@ -981,4 +1078,61 @@ fn an_entry_equal_to_the_stored_values_is_no_change() {
     );
     change::undo(&mut fixture.db, batch).unwrap();
     assert_eq!(fixture.details(id), before);
+}
+
+/// `update_in` deletes the row's link suggestions before it finds the
+/// transfer pair that refuses the new amount: the whole save rolls back,
+/// the suggestion included.
+#[test]
+fn a_refusal_after_a_write_inside_the_entry_rolls_back_the_whole_save() {
+    let mut fixture = Fixture::new();
+    let purchase = fixture.manual(-5216, None);
+    let refund = manual::create(
+        &mut fixture.db,
+        &ManualTransaction::new(fixture.account, nov(9), gbp(1000), "Refund"),
+    )
+    .unwrap();
+    fixture
+        .db
+        .conn()
+        .execute(
+            "INSERT INTO transaction_link (kind, inflow_id, target_id, amount_minor, status) \
+             VALUES ('refund', ?1, ?2, 1000, 'suggested')",
+            [refund, purchase],
+        )
+        .unwrap();
+    let savings = fixture.other_account(AccountKind::Savings, Currency::GBP);
+    let into = fixture.manual_on(savings, 5216, None);
+    transfer::record_confirmed_pair(fixture.db.conn(), purchase, into).unwrap();
+    fn suggestions(fixture: &Fixture) -> i64 {
+        fixture
+            .db
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM transaction_link WHERE status = 'suggested'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+    assert_eq!(suggestions(&fixture), 1);
+    let weekly = fixture.tag("Weekly shop");
+    let before = (fixture.entry(purchase), fixture.details(purchase));
+    let undo_rows = fixture.undo_rows();
+    let log = fixture.log();
+
+    let edit = DetailsEdit {
+        name: Some("Waitrose".into()),
+        note: Some("Card for Mum".into()),
+        tags: tags(&[weekly]),
+        entry: amount(-6000),
+    };
+    assert!(matches!(
+        save_details(&mut fixture.db, purchase, &edit),
+        Err(Error::Manual(manual::Error::Transfer(row))) if row == purchase
+    ));
+    assert_eq!(suggestions(&fixture), 1);
+    assert_eq!((fixture.entry(purchase), fixture.details(purchase)), before);
+    assert_eq!(fixture.undo_rows(), undo_rows);
+    assert_eq!(fixture.log(), log);
 }

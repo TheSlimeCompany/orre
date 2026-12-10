@@ -13,7 +13,7 @@
 //! undoable.
 //!
 //! Only user-facing fields change here, never an imported source field
-//! (a manual row's Entry is the user's own: [`manual::update_in`]).
+//! (a manual row's Entry is the user's own: `manual::update_in`).
 //! Splits, tags, notes and names are user text or the user's choices:
 //! nothing here logs them, and errors never quote them.
 //!
@@ -93,7 +93,7 @@ pub enum Error {
     #[error(transparent)]
     Link(#[from] link::Error),
 
-    /// An Entry edit [`manual::update_in`] refuses: on a row that isn't
+    /// An Entry edit `manual::update_in` refuses: on a row that isn't
     /// manual ([`manual::Error::NotManual`]), or one its checks refuse.
     #[error(transparent)]
     Manual(#[from] manual::Error),
@@ -340,7 +340,8 @@ fn merchant_value(text: &str) -> Result<Value, Error> {
 ///   ([`manual::EntryEdit`]); any `Some` on a row that isn't manual fails
 ///   the whole save.
 ///
-/// Its `Debug` shows the name and note as lengths only, never their text.
+/// Its `Debug` shows the name and note as lengths only, never their text,
+/// and of the Entry only which fields it sets, never their values.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct DetailsEdit {
     /// The display merchant as typed, as [`set_merchant`] takes it: blank
@@ -370,7 +371,29 @@ impl fmt::Debug for DetailsEdit {
             .field("name", &self.name.as_ref().map(|name| Len(name.len())))
             .field("note", &self.note.as_ref().map(|note| Len(note.len())))
             .field("tags", &self.tags)
-            .field("entry", &self.entry)
+            .field("entry", &self.entry.as_ref().map(EntryFields))
+            .finish()
+    }
+}
+
+/// The names of the fields an Entry edit sets, for [`DetailsEdit`]'s
+/// `Debug`: not their values.
+struct EntryFields<'a>(&'a manual::EntryEdit);
+
+impl fmt::Debug for EntryFields<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let manual::EntryEdit {
+            date,
+            amount,
+            account,
+        } = self.0;
+        let set = [
+            ("date", date.is_some()),
+            ("amount", amount.is_some()),
+            ("account", account.is_some()),
+        ];
+        f.debug_list()
+            .entries(set.iter().filter(|(_, set)| *set).map(|(name, _)| name))
             .finish()
     }
 }
@@ -378,7 +401,7 @@ impl fmt::Debug for DetailsEdit {
 /// Saves `edit` to `transaction` in one DB transaction: its Entry, then its
 /// name, then its note, then its tags. A refused field (a name over the cap
 /// or with a control character, a note over the limit, a tag that doesn't
-/// exist, an Entry [`manual::update_in`] refuses) saves nothing, and so
+/// exist, an Entry `manual::update_in` refuses) saves nothing, and so
 /// does an edit of a row that isn't there, even an empty one. An Entry on
 /// a row that isn't manual is [`manual::Error::NotManual`], before anything
 /// is written.
@@ -389,7 +412,7 @@ impl fmt::Debug for DetailsEdit {
 ///   batch, so [`change::undo`] reverts them together. `None` when nothing
 ///   changed.
 /// - An Entry change: no change batch at all, and `None`. The Entry is
-///   logged as [`manual::update_in`] logs it, and the name, note and tags
+///   logged as `manual::update_in` logs it, and the name, note and tags
 ///   in the change log under no batch. Entry values equal to the stored
 ///   ones are no change.
 ///
@@ -431,6 +454,9 @@ pub fn save_details(
     };
     let batch = recorder.finish_as(&tx, source, record)?;
     tx.commit()?;
+    if entry_changed {
+        tracing::info!(transaction = %transaction, "edited a manual transaction");
+    }
     Ok(batch)
 }
 

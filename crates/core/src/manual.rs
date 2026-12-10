@@ -31,7 +31,7 @@
 //!   user-facing fields (note, share, reimbursable, exclusion) are left as
 //!   they are. A category that doesn't change keeps its source; a new one is
 //!   the user's (`category_source = 'user'`).
-//! - **Entry edits** ([`update_in`], SLI-204) change only the Date, Amount
+//! - **Entry edits** (`update_in`, SLI-204) change only the Date, Amount
 //!   and Account ([`EntryEdit`]), inside the caller's DB transaction, with
 //!   every check [`update`] makes. The merchant, description, time and
 //!   category always come from the stored row, so a stale draft can't write
@@ -153,8 +153,10 @@ impl Origin {
 }
 
 /// A change to a manual row's Entry fields, the ones that move money:
-/// what [`update_in`] lays over the stored row. `None` keeps a field as
-/// stored. It holds no text, so its `Debug` shows everything.
+/// what `update_in` lays over the stored row. `None` keeps a field as
+/// stored. It holds no text; its `Debug` shows the date, amount and account
+/// ID, and a [`DetailsEdit`](crate::edit::DetailsEdit)'s shows only which
+/// of them it sets.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EntryEdit {
     pub date: Option<NaiveDate>,
@@ -364,7 +366,12 @@ pub fn update(
 /// row's. `None`, writing nothing, when `edit` leaves the three as stored.
 /// A row that isn't manual is [`Error::NotManual`], before anything is
 /// written. On an error the caller rolls its transaction back.
-pub fn update_in(
+///
+/// The caller must have opened that DB transaction: link suggestions are
+/// deleted and a rejected transfer group dissolved before the row's
+/// `UPDATE`, so a later refusal or failed write must roll them back. It
+/// logs nothing at `info`: the caller does, once it commits.
+pub(crate) fn update_in(
     conn: &Connection,
     source: Source,
     id: TransactionId,
@@ -377,10 +384,7 @@ pub fn update_in(
     if entry == current {
         return Ok(None);
     }
-    let updated = replace(conn, source, id, &stored, &entry)?;
-    let account_id = entry.account;
-    tracing::info!(transaction = %id, account = %account_id, "edited a manual transaction");
-    Ok(Some(updated))
+    Ok(Some(replace(conn, source, id, &stored, &entry)?))
 }
 
 /// [`update`]'s checks and writes, for `stored`, the manual row `id` as
