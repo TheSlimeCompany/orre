@@ -64,7 +64,7 @@ pub enum RowState {
     Hover,
     /// The list cursor: `surface-hover` and the 2px `accent` bar.
     Focused,
-    /// `accent-tint` and the filled select box.
+    /// `iris-soft` and the filled select box.
     Selected,
     /// Focused, the category cell an editor
     /// ([`LedgerRow::category_editor`]).
@@ -129,6 +129,10 @@ pub(crate) enum SelectBox {
     Checked,
 }
 
+/// A selected row's fill: `iris-soft` #988EFE1C (Pablo, point 3, ruled by
+/// Aris), under the `accent` select box and focus bar.
+pub(crate) const SELECTED_FILL: Rgba = crate::theme::tokens::color::IRIS_SOFT;
+
 /// What a row's state does to the row (`DESIGN.md` → "Ledger row").
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RowLook {
@@ -148,7 +152,7 @@ impl RowLook {
         let selected = selected || state == RowState::Selected;
         let hovered = state == RowState::Hover;
         let fill = if selected {
-            Some(color::ACCENT_TINT)
+            Some(SELECTED_FILL)
         } else if state.is_focused() {
             Some(color::SURFACE_HOVER)
         } else if hovered {
@@ -213,6 +217,26 @@ impl CellLook {
             },
             swatch_opacity: if excluded { 0.5 } else { 1. },
             struck: excluded,
+        }
+    }
+}
+
+impl CellLook {
+    /// The look on a selected row's iris fill: its meta text (date, note,
+    /// account) `muted`, never `faint` (Pablo, point 3).
+    pub(crate) fn selected(self) -> Self {
+        let lift = |text: Rgba| {
+            if text == color::FAINT {
+                color::MUTED
+            } else {
+                text
+            }
+        };
+        Self {
+            date: lift(self.date),
+            note: lift(self.note),
+            account: lift(self.account),
+            ..self
         }
     }
 }
@@ -396,6 +420,11 @@ impl RenderOnce for LedgerRow {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let look = RowLook::of(self.state, self.selected);
         let cells = CellLook::of(&self.cells);
+        let cells = if look.select_box == SelectBox::Checked {
+            cells.selected()
+        } else {
+            cells
+        };
         let id = self.id;
         let lane = |name: &str| SharedString::from(format!("{id}-{name}"));
         let LedgerCells {

@@ -32,7 +32,10 @@ fn fills() -> [(Rgba, &'static str); 4] {
         (color::GROUND, "rest"),
         (color::SURFACE, "hover"),
         (color::SURFACE_HOVER, "focused"),
-        (over(color::ACCENT_TINT, color::GROUND), "selected"),
+        (
+            over(crate::theme::tokens::color::IRIS_SOFT, color::GROUND),
+            "selected",
+        ),
     ]
 }
 
@@ -58,7 +61,7 @@ fn states_follow_the_ledger_row_table() {
     }
 
     let selected = RowLook::of(RowState::Selected, false);
-    assert_eq!(selected.fill, Some(color::ACCENT_TINT));
+    assert_eq!(selected.fill, Some(crate::theme::tokens::color::IRIS_SOFT));
     assert_eq!(selected.select_box, SelectBox::Checked);
     assert!(!selected.bar);
 }
@@ -66,13 +69,35 @@ fn states_follow_the_ledger_row_table() {
 #[test]
 fn selected_and_focused_combine() {
     let look = RowLook::of(RowState::Focused, true);
-    assert_eq!(look.fill, Some(color::ACCENT_TINT));
+    assert_eq!(look.fill, Some(crate::theme::tokens::color::IRIS_SOFT));
     assert!(look.bar);
     assert_eq!(look.select_box, SelectBox::Checked);
     // A selected row under the pointer keeps its fill and filled box.
     let hovered = RowLook::of(RowState::Hover, true);
-    assert_eq!(hovered.fill, Some(color::ACCENT_TINT));
+    assert_eq!(hovered.fill, Some(crate::theme::tokens::color::IRIS_SOFT));
     assert_eq!(hovered.select_box, SelectBox::Checked);
+}
+
+/// Pablo, point 3: a selected row's meta text (date, note, account) is
+/// `muted`, never `faint`, on its iris fill.
+#[test]
+fn a_selected_rows_meta_text_is_muted_never_faint() {
+    let excluded = LedgerCells {
+        note: Some("For Sam".into()),
+        excluded: Some("Excluded · Duplicate".into()),
+        ..cells()
+    };
+    for cells in [cells(), excluded] {
+        let look = CellLook::of(&cells).selected();
+        for (lane, text) in [
+            ("date", look.date),
+            ("note", look.note),
+            ("account", look.account),
+        ] {
+            assert_eq!(text, color::MUTED, "{lane}");
+        }
+        assert_eq!(look.description, CellLook::of(&cells).description);
+    }
 }
 
 #[test]
@@ -180,11 +205,17 @@ fn every_state_reads_on_its_fill() {
     // Indicators against the fill they are drawn on.
     let bar = contrast(color::ACCENT, color::SURFACE_HOVER);
     assert!(bar >= 3., "accent bar on focused: {bar:.2}:1");
-    let bar = contrast(color::ACCENT, over(color::ACCENT_TINT, color::GROUND));
+    let bar = contrast(
+        color::ACCENT,
+        over(crate::theme::tokens::color::IRIS_SOFT, color::GROUND),
+    );
     assert!(bar >= 3., "accent bar on selected: {bar:.2}:1");
     let empty = contrast(color::INDICATOR, color::SURFACE);
     assert!(empty >= 3., "empty select box on hover: {empty:.2}:1");
-    let checked = contrast(color::ACCENT, over(color::ACCENT_TINT, color::GROUND));
+    let checked = contrast(
+        color::ACCENT,
+        over(crate::theme::tokens::color::IRIS_SOFT, color::GROUND),
+    );
     assert!(
         checked >= 3.,
         "filled select box on selected: {checked:.2}:1"
