@@ -51,8 +51,8 @@
 //!   is fine.
 //!
 //! - **Text**: the description is at most [`MAX_DESCRIPTION_LEN`]
-//!   characters and the merchant at most
-//!   [`merchant::MAX_DISPLAY_NAME_LEN`], as given ([`Error::TooLong`]).
+//!   characters, as given ([`Error::TooLong`]); a merchant that isn't
+//!   blank is a valid [`merchant::DisplayName`] ([`Error::MerchantName`]).
 //! - **The change log** ([`crate::change_log`]): an edit that changes the
 //!   row's own fields is one `details` entry, and one that changes its
 //!   category a `category` entry beside it.
@@ -180,10 +180,14 @@ pub enum Error {
     #[error("a transaction needs a description")]
     BlankDescription,
 
-    /// The description or the merchant is longer than its limit
-    /// ([`MAX_DESCRIPTION_LEN`], [`merchant::MAX_DISPLAY_NAME_LEN`]).
+    /// The description is longer than [`MAX_DESCRIPTION_LEN`].
     #[error("a transaction's {what} is at most {max} characters")]
     TooLong { what: &'static str, max: usize },
+
+    /// The merchant isn't blank and [`merchant::DisplayName::new`] refuses
+    /// it: too long, or a control character.
+    #[error(transparent)]
+    MerchantName(merchant::DisplayNameError),
 
     #[error("there is no category {0}")]
     UnknownCategory(CategoryKey),
@@ -503,15 +507,11 @@ fn check_entry(conn: &Connection, entry: &ManualTransaction) -> Result<Account, 
             max: MAX_DESCRIPTION_LEN,
         });
     }
-    if entry
-        .merchant
-        .as_deref()
-        .is_some_and(|merchant| merchant.chars().count() > merchant::MAX_DISPLAY_NAME_LEN)
+    // A blank merchant stays allowed (the description names the row).
+    if let Some(Err(error)) = entry.merchant.as_deref().map(merchant::DisplayName::new)
+        && error != merchant::DisplayNameError::Blank
     {
-        return Err(Error::TooLong {
-            what: "merchant",
-            max: merchant::MAX_DISPLAY_NAME_LEN,
-        });
+        return Err(Error::MerchantName(error));
     }
     Ok(account)
 }

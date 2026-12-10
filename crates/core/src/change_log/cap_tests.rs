@@ -14,7 +14,7 @@ use crate::id::{RuleId, TagId};
 use crate::inbox::testing::{Fixture, day};
 use crate::link::{LinkKind, LinkStatus, MAX_LABEL_CHARS};
 use crate::manual::{self, MAX_DESCRIPTION_LEN, ManualTransaction};
-use crate::merchant::MAX_DISPLAY_NAME_LEN;
+use crate::merchant::{DisplayNameError, MAX_DISPLAY_NAME_LEN};
 use crate::money::Money;
 use crate::note::MAX_USER_NOTE_LEN;
 use crate::split::{self, SplitLine};
@@ -77,13 +77,20 @@ fn a_manual_rows_description_and_merchant_are_capped() {
     let err = manual::update(&mut f.db, row, &entry).unwrap_err();
     assert!(matches!(
         err,
-        manual::Error::TooLong {
-            what: "merchant",
-            max: 200
-        }
+        manual::Error::MerchantName(DisplayNameError::TooLong { max: 200 })
+    ));
+    assert_names_no_text(&err);
+    // A control character is refused the same way; a blank merchant isn't.
+    entry.merchant = Some(format!("{}\n{}", text(3), text(3)));
+    let err = manual::update(&mut f.db, row, &entry).unwrap_err();
+    assert!(matches!(
+        err,
+        manual::Error::MerchantName(DisplayNameError::ControlCharacter)
     ));
     assert_names_no_text(&err);
     assert_eq!(f.count("transaction_log"), 0);
+    entry.merchant = Some(" ".to_owned());
+    manual::update(&mut f.db, row, &entry).unwrap();
 }
 
 #[test]
@@ -91,7 +98,16 @@ fn a_typed_merchant_is_capped_once_trimmed() {
     let mut f = Fixture::new();
     let row = f.row(day(2), -1000, "Pret", None);
     let err = edit::set_merchant(&mut f.db, row, &text(MAX_DISPLAY_NAME_LEN + 1)).unwrap_err();
-    assert!(matches!(err, edit::Error::MerchantTooLong { max: 200 }));
+    assert!(matches!(
+        err,
+        edit::Error::MerchantName(DisplayNameError::TooLong { max: 200 })
+    ));
+    assert_names_no_text(&err);
+    let err = edit::set_merchant(&mut f.db, row, &format!("{}\t{}", text(3), text(3))).unwrap_err();
+    assert!(matches!(
+        err,
+        edit::Error::MerchantName(DisplayNameError::ControlCharacter)
+    ));
     assert_names_no_text(&err);
     let padded = format!("  {}  ", text(MAX_DISPLAY_NAME_LEN));
     assert!(

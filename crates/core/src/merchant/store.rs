@@ -198,7 +198,8 @@ impl RawAlias {
             problem,
         };
         let kind: AliasKind = self.kind.parse().map_err(|_| invalid(InvalidAlias::Kind))?;
-        let definition = DisplayName::new(&self.name)
+        // A name stored before the length cap still loads (SLI-228).
+        let definition = DisplayName::from_stored(&self.name)
             .and_then(|name| AliasDefinition::new(kind, &self.pattern, name))
             .map_err(|err| invalid(InvalidAlias::Definition(err)))?;
         Ok(MerchantAlias::new(self.id, definition))

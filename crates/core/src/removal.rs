@@ -129,8 +129,10 @@ pub(crate) fn remove(conn: &Connection, scope: Scope) -> rusqlite::Result<Remove
         &format!("DELETE FROM \"transaction\" WHERE id IN ({rows})"),
         params_from_iter([parameter]),
     )?;
+    // The table named as written (it is `SUPERSEDED_BY`'s), so the change
+    // log's writer scan sees this write (`tests/invariants.rs`, F2).
     let mut restore = conn.prepare(&format!(
-        "UPDATE \"{table}\" SET excluded_reason = NULL, excluded_note = NULL, \
+        "UPDATE \"transaction\" SET excluded_reason = NULL, excluded_note = NULL, \
          excluded_at = NULL, {column} = NULL WHERE id = ?1"
     ))?;
     for (id, _) in restored {

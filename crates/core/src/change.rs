@@ -53,7 +53,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use serde::{Deserialize, Serialize};
 
 use crate::account;
-use crate::change_log::{self, LogChange, LogField, Source};
+use crate::change_log::{self, LogChange, Source};
 use crate::db::Database;
 use crate::duplicate;
 use crate::exclusion::{self, ExclusionReason};
@@ -1313,14 +1313,15 @@ impl Recorder {
                 old,
                 new,
             ])?;
-            change_log::insert(
+            change_log::append(
                 conn,
                 source,
                 Some(batch),
-                change.transaction,
-                LogField::Tracked(change.field()),
-                &old,
-                &new,
+                [LogChange::tracked(
+                    change.transaction,
+                    change.old.clone(),
+                    change.new.clone(),
+                )],
             )?;
         }
         if self.kind == ChangeKind::BulkEdit {

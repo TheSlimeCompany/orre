@@ -274,6 +274,65 @@ fn ids<'a>(rows: impl Iterator<Item = &'a RowPlan>) -> Vec<TransactionId> {
     rows.map(|row| row.transaction).collect()
 }
 
+// The merchant cap (SLI-228) ----------------------------------------------------
+
+#[test]
+fn a_rule_merchant_over_the_cap_is_refused_when_stored() {
+    use crate::merchant::{DisplayNameError, MAX_DISPLAY_NAME_LEN};
+    let mut f = Fixture::new();
+    let over = "q".repeat(MAX_DISPLAY_NAME_LEN + 1);
+    let err = create_at(&mut f.db, &rule_on("acme", vec![set_merchant(&over)]), 0).unwrap_err();
+    assert!(matches!(
+        err,
+        StoreError::MerchantName(DisplayNameError::TooLong { max: 200 })
+    ));
+    assert!(!err.to_string().contains("qq"), "{err}");
+    let err = create_at(&mut f.db, &rule_on("acme", vec![set_merchant("qq\nqq")]), 0).unwrap_err();
+    assert!(matches!(
+        err,
+        StoreError::MerchantName(DisplayNameError::ControlCharacter)
+    ));
+    assert!(list(&f.db).unwrap().is_empty());
+
+    // An edit is checked the same way, and leaves the rule as it was.
+    let at_cap = "a".repeat(MAX_DISPLAY_NAME_LEN);
+    let rule = f.rule("acme", vec![set_merchant(&at_cap)]);
+    let err = update(&mut f.db, rule, &rule_on("acme", vec![set_merchant(&over)])).unwrap_err();
+    assert!(matches!(err, StoreError::MerchantName(_)));
+    assert_eq!(
+        get(&f.db, rule).unwrap().definition().actions(),
+        [set_merchant(&at_cap)]
+    );
+}
+
+#[test]
+fn a_rule_merchant_stored_before_the_cap_still_loads_and_applies() {
+    let mut f = Fixture::new();
+    let rows = f.import(&[(3, -1_000, "ACME")]);
+    let rule = f.rule("acme", vec![set_merchant("Acme")]);
+    // An older build stored a 300-character name.
+    let legacy = "L".repeat(300);
+    f.db.conn()
+        .execute(
+            "UPDATE rule_action SET value_json = ?1 WHERE rule_id = ?2",
+            params![serde_json::to_string(&legacy).unwrap(), rule],
+        )
+        .unwrap();
+
+    assert_eq!(
+        get(&f.db, rule).unwrap().definition().actions(),
+        [RuleAction::SetMerchant(ActionText::new(&legacy).unwrap())]
+    );
+    assert_eq!(list(&f.db).unwrap().len(), 1);
+    // It sets the name it always did, on past rows and on import.
+    let preview = f.preview(rule);
+    assert_eq!(ids(preview.rows.iter()), rows);
+    f.commit(&preview, &[]);
+    assert_eq!(f.merchant(rows[0]), (Some(legacy.clone()), s("rule")));
+    let imported = f.import(&[(4, -2_000, "ACME 2")]);
+    assert_eq!(f.merchant(imported[0]), (Some(legacy), s("rule")));
+}
+
 // Evaluating --------------------------------------------------------------------
 
 fn rule_set(rules: Vec<RuleDefinition>) -> RuleSet {

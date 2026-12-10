@@ -14,6 +14,7 @@ use super::{
 use crate::category::CategoryKey;
 use crate::db::Database;
 use crate::id::RuleId;
+use crate::merchant::{DisplayName, DisplayNameError};
 
 /// A stored rule: its ID, its priority and its definition.
 ///
@@ -98,6 +99,11 @@ pub enum StoreError {
         /// What is wrong with it.
         problem: InvalidRule,
     },
+
+    /// A new or edited rule's `set_merchant` isn't a valid merchant name
+    /// ([`DisplayName::new`]: too long, or a control character).
+    #[error("the rule's merchant: {0}")]
+    MerchantName(DisplayNameError),
 
     /// Writing what a rule sets failed (`change::Recorder`): a value the
     /// row can't take.
@@ -195,6 +201,7 @@ pub(crate) fn create_at_in(
         });
     }
     check_categories(tx, rule)?;
+    check_merchant(rule).map_err(StoreError::MerchantName)?;
     let pattern = rule.pattern();
     tx.execute(
         "INSERT INTO rule (priority, match_field, match_kind, pattern, amount_min, amount_max, \
@@ -229,6 +236,17 @@ fn check_categories(conn: &Connection, rule: &RuleDefinition) -> Result<(), Stor
     Ok(())
 }
 
+/// A rule's `set_merchant`, if it has one, is a valid [`DisplayName`]
+/// (SLI-228): checked where a rule is stored or filed, never where one is
+/// read back, so a rule stored before the limit still loads and applies
+/// ([`DisplayName::from_stored`]).
+pub(crate) fn check_merchant(rule: &RuleDefinition) -> Result<(), DisplayNameError> {
+    match rule.action(ActionKind::SetMerchant) {
+        Some(RuleAction::SetMerchant(text)) => DisplayName::new(text.as_str()).map(|_| ()),
+        _ => Ok(()),
+    }
+}
+
 fn insert_actions(conn: &Connection, id: RuleId, rule: &RuleDefinition) -> rusqlite::Result<()> {
     for action in rule.actions() {
         conn.execute(
@@ -257,6 +275,7 @@ pub fn update(db: &mut Database, id: RuleId, rule: &RuleDefinition) -> Result<()
 /// [`update`] inside the caller's DB transaction.
 fn update_in(conn: &Connection, id: RuleId, rule: &RuleDefinition) -> Result<(), StoreError> {
     check_categories(conn, rule)?;
+    check_merchant(rule).map_err(StoreError::MerchantName)?;
     let pattern = rule.pattern();
     let changed = conn.execute(
         "UPDATE rule SET match_field = ?2, match_kind = ?3, pattern = ?4, amount_min = ?5, \

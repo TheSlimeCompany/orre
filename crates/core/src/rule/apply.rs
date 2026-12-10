@@ -318,7 +318,9 @@ impl<'c> Planner<'c> {
         };
 
         if let Some(SetBy { value, rule }) = &outcome.merchant {
-            let name = DisplayName::new(value.as_str())
+            // As stored: a rule saved before the length cap still sets the
+            // name it always did (new rules are capped when stored).
+            let name = DisplayName::from_stored(value.as_str())
                 .map_err(|_| invalid(*rule, ActionKind::SetMerchant))?
                 .as_str()
                 .to_owned();

@@ -23,7 +23,8 @@
 //!   transaction field, so it has no source.
 //! - **Reads** are [`history`] and [`revert_plan`]; neither writes.
 //!   Values are decoded with the canonical JSON of [`change::Value`]. An
-//!   entry with a stored value over [`MAX_VALUE_BYTES`] is skipped, never
+//!   entry with a stored value over [`MAX_VALUE_BYTES`], or past
+//!   [`READ_BUDGET_BYTES`] of the transaction's log, is skipped, never
 //!   loaded, and reported as [`Oversized`] (its ID, field and time); one
 //!   that doesn't decode is [`Error::Corrupt`].
 //! - **Rows are never updated** (a trigger refuses it) and go with their
@@ -62,6 +63,16 @@ use crate::money::Currency;
 /// didn't write (a crafted backup restored, say): such an entry is skipped
 /// and reported as [`Oversized`], never decoded.
 pub const MAX_VALUE_BYTES: usize = 1_048_576;
+
+/// The most stored value bytes one read of a transaction's log loads: 64
+/// MiB, counted oldest first over every entry's `old_value` and
+/// `new_value`, loaded or not. An entry that takes the running total past
+/// it, and every later one, is skipped and reported as [`Oversized`],
+/// like one over [`MAX_VALUE_BYTES`]. A legitimate log is far under it
+/// (thousands of edits of the largest value an edit writes); it bounds
+/// what a read loads from a file Orre didn't write, where each entry is
+/// under the per-value cap but there are very many of them.
+pub const READ_BUDGET_BYTES: usize = 64 * 1_048_576;
 
 /// Which program recorded a change (`transaction_log.source`): a label,
 /// not a check.
@@ -352,8 +363,9 @@ pub(crate) fn append(
 }
 
 /// Inserts one entry, already encoded. Skips one whose value didn't change
-/// (the table refuses it).
-pub(crate) fn insert(
+/// (the table refuses it). Private: every write goes through [`append`],
+/// so the field logged is always the one its values belong to.
+fn insert(
     conn: &Connection,
     source: Source,
     batch: Option<ChangeBatchId>,
@@ -437,12 +449,18 @@ pub struct Oversized {
 /// unreadable is [`Error::Corrupt`].
 pub fn history(db: &Database, transaction: TransactionId) -> Result<History, Error> {
     let tx = Transaction::new_unchecked(db.conn(), TransactionBehavior::Deferred)?;
-    let history = history_in(&tx, transaction)?;
+    let history = history_in(&tx, transaction, READ_BUDGET_BYTES)?;
     drop(tx);
     Ok(history)
 }
 
-fn history_in(conn: &Connection, transaction: TransactionId) -> Result<History, Error> {
+/// [`history`] inside the caller's DB transaction, loading at most
+/// `budget` value bytes ([`READ_BUDGET_BYTES`] outside tests).
+fn history_in(
+    conn: &Connection,
+    transaction: TransactionId,
+    budget: usize,
+) -> Result<History, Error> {
     let exists: bool = conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM \"transaction\" WHERE id = ?1)",
         [transaction],
@@ -451,27 +469,42 @@ fn history_in(conn: &Connection, transaction: TransactionId) -> Result<History, 
     if !exists {
         return Err(Error::TransactionNotFound(transaction));
     }
-    // A value over the cap is read as NULL (the column is NOT NULL), so it
-    // is never loaded, let alone decoded: the entry is oversized.
+    // A value over the cap, or any value of an entry past the budget, is
+    // read as NULL (the columns are NOT NULL), so it is never loaded, let
+    // alone decoded: the entry is oversized. `octet_length` reads a value's
+    // size without loading it (SQLite 3.43+). The running total is summed
+    // in `spent`, over sizes only: a window over the outer query would
+    // copy every row's values into its buffer, loading them all.
     let mut statement = conn.prepare_cached(
-        "SELECT id, field, \
-         CASE WHEN length(CAST(old_value AS BLOB)) > ?2 THEN NULL ELSE old_value END, \
-         CASE WHEN length(CAST(new_value AS BLOB)) > ?2 THEN NULL ELSE new_value END, \
-         at, source, batch_id \
-         FROM transaction_log WHERE transaction_id = ?1 ORDER BY id",
+        "WITH spent AS (\
+         SELECT id, sum(octet_length(old_value) + octet_length(new_value)) \
+         OVER (ORDER BY id) AS total \
+         FROM transaction_log WHERE transaction_id = ?1) \
+         SELECT log.id, log.field, \
+         CASE WHEN octet_length(log.old_value) > ?2 OR spent.total > ?3 \
+         THEN NULL ELSE log.old_value END, \
+         CASE WHEN octet_length(log.new_value) > ?2 OR spent.total > ?3 \
+         THEN NULL ELSE log.new_value END, \
+         log.at, log.source, log.batch_id \
+         FROM transaction_log AS log JOIN spent ON spent.id = log.id \
+         ORDER BY log.id",
     )?;
+    let to_sql = |bytes: usize| i64::try_from(bytes).unwrap_or(i64::MAX);
     let rows = statement
-        .query_map(params![transaction, MAX_VALUE_BYTES as i64], |row| {
-            Ok((
-                row.get::<_, LogEntryId>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, Option<String>>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, String>(5)?,
-                row.get::<_, Option<ChangeBatchId>>(6)?,
-            ))
-        })?
+        .query_map(
+            params![transaction, to_sql(MAX_VALUE_BYTES), to_sql(budget)],
+            |row| {
+                Ok((
+                    row.get::<_, LogEntryId>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, Option<ChangeBatchId>>(6)?,
+                ))
+            },
+        )?
         .collect::<Result<Vec<_>, _>>()?;
     let mut history = History {
         entries: Vec::new(),
@@ -592,7 +625,7 @@ fn plan_in(
     transaction: TransactionId,
     point: Point,
 ) -> Result<RevertPlan, Error> {
-    let History { entries, oversized } = history_in(conn, transaction)?;
+    let History { entries, oversized } = history_in(conn, transaction, READ_BUDGET_BYTES)?;
     let cutoff = match point {
         Point::Before(entry) => {
             let owner: TransactionId = conn

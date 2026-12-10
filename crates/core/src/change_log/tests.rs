@@ -276,6 +276,63 @@ fn an_oversized_entry_is_skipped_and_reported_and_the_rest_come_back() {
 }
 
 #[test]
+fn the_value_cap_counts_bytes_not_characters() {
+    let f = Fixture::new();
+    let row = f.row(day(2), -450, "Pret", None);
+    // Two bytes a character: over the cap in bytes, half of it in
+    // characters. It is oversized.
+    let wide = format!("\"{}\"", "é".repeat(MAX_VALUE_BYTES / 2));
+    assert!(wide.len() > MAX_VALUE_BYTES && wide.chars().count() < MAX_VALUE_BYTES);
+    insert_at(f.conn(), row, "null", &wide, "2026-12-01T10:00:00.000Z");
+    let read = history(&f.db, row).unwrap();
+    assert!(read.entries.is_empty());
+    assert_eq!(read.oversized.len(), 1);
+}
+
+#[test]
+fn entries_past_the_read_budget_come_back_oversized_in_order() {
+    let f = Fixture::new();
+    let row = f.row(day(2), -450, "Pret", None);
+    // Value bytes per entry: 7, then 6 each; running totals 7, 13, 19, 25.
+    insert_at(f.conn(), row, "null", "\"a\"", "2026-12-01T10:00:00.000Z");
+    insert_at(f.conn(), row, "\"a\"", "\"b\"", "2026-12-01T10:01:00.000Z");
+    insert_at(f.conn(), row, "\"b\"", "\"c\"", "2026-12-01T10:02:00.000Z");
+    insert_at(f.conn(), row, "\"c\"", "\"d\"", "2026-12-01T10:03:00.000Z");
+    let all = history(&f.db, row).unwrap();
+    assert_eq!(all.entries.len(), 4);
+    assert!(all.oversized.is_empty());
+    let ids: Vec<LogEntryId> = all.entries.iter().map(|entry| entry.id).collect();
+
+    // A budget of 13 bytes: the first two fit exactly (13 is not past it),
+    // the rest come back oversized, oldest first.
+    let read = history_in(f.conn(), row, 13).unwrap();
+    assert_eq!(read.entries, all.entries[..2]);
+    let field = LogField::Tracked(Field::UserNote);
+    assert_eq!(
+        read.oversized,
+        [
+            Oversized {
+                id: ids[2],
+                field,
+                at: time("2026-12-01T10:02:00.000Z"),
+            },
+            Oversized {
+                id: ids[3],
+                field,
+                at: time("2026-12-01T10:03:00.000Z"),
+            },
+        ]
+    );
+    // One byte less and the second is past it too.
+    let read = history_in(f.conn(), row, 12).unwrap();
+    assert_eq!(read.entries, all.entries[..1]);
+    assert_eq!(
+        read.oversized.iter().map(|o| o.id).collect::<Vec<_>>(),
+        ids[1..]
+    );
+}
+
+#[test]
 fn a_plan_over_an_oversized_entry_leaves_its_field_alone() {
     let mut f = Fixture::new();
     let row = f.row(day(2), -450, "Pret", None);

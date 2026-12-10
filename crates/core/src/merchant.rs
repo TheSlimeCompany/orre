@@ -113,24 +113,66 @@ pub enum AliasError {
     #[error(transparent)]
     Pattern(#[from] PatternError),
 
-    /// The name is empty or only whitespace.
+    /// The name is empty or only whitespace (a stored name read back).
     #[error("the name is blank")]
     BlankName,
 }
 
-/// The longest merchant name the user types, in characters (Unicode scalar
-/// values): on one transaction (`edit::set_merchant`, once trimmed) or as a
-/// manual row's merchant (`manual`, as given).
+/// The longest merchant name, in characters (Unicode scalar values) once
+/// trimmed: typed on one transaction (`edit::set_merchant`), a manual row's
+/// merchant, an alias's name or a rule's `set_merchant` (SLI-228).
 pub const MAX_DISPLAY_NAME_LEN: usize = 200;
 
+/// Why a merchant name was refused. Never repeats the name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum DisplayNameError {
+    /// Empty or only whitespace.
+    #[error("the name is blank")]
+    Blank,
+
+    /// Longer than [`MAX_DISPLAY_NAME_LEN`] characters once trimmed.
+    #[error("a merchant name is at most {max} characters")]
+    TooLong {
+        /// The limit.
+        max: usize,
+    },
+
+    /// It has a control character (a line break, a tab, ...).
+    #[error("a merchant name can't have a control character")]
+    ControlCharacter,
+}
+
 /// A merchant name a transaction shows: not blank, and without whitespace
-/// at either end (it is trimmed).
+/// at either end (it is trimmed). A new one is at most
+/// [`MAX_DISPLAY_NAME_LEN`] characters with no control character; one
+/// stored before that limit is read back as it is.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct DisplayName(String);
 
 impl DisplayName {
-    /// Trims `name` and checks it isn't blank.
-    pub fn new(name: &str) -> Result<DisplayName, AliasError> {
+    /// Trims `name` and checks it: not blank, at most
+    /// [`MAX_DISPLAY_NAME_LEN`] characters, no control character.
+    pub fn new(name: &str) -> Result<DisplayName, DisplayNameError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(DisplayNameError::Blank);
+        }
+        if name.chars().count() > MAX_DISPLAY_NAME_LEN {
+            return Err(DisplayNameError::TooLong {
+                max: MAX_DISPLAY_NAME_LEN,
+            });
+        }
+        if name.chars().any(char::is_control) {
+            return Err(DisplayNameError::ControlCharacter);
+        }
+        Ok(DisplayName(name.to_owned()))
+    }
+
+    /// A name read back from the database (an alias, or a rule's
+    /// `set_merchant`): trimmed and not blank, but not held to
+    /// [`DisplayName::new`]'s length and characters, so a name stored
+    /// before them still loads and applies as it did.
+    pub(crate) fn from_stored(name: &str) -> Result<DisplayName, AliasError> {
         let name = name.trim();
         if name.is_empty() {
             Err(AliasError::BlankName)

@@ -487,7 +487,9 @@ fn the_scans_see_what_they_look_for() {
 }
 
 /// Columns of `"transaction"` that hold a logged field's value
-/// (`orre_core::change_log`, SLI-174).
+/// (`orre_core::change_log`, SLI-174): the tracked fields, then a manual
+/// row's details (`DetailsValue`; `description_normalized` is derived from
+/// `description_raw`, not a value of its own).
 const LOGGED_COLUMNS: &[&str] = &[
     "category_id",
     "category_source",
@@ -501,6 +503,13 @@ const LOGGED_COLUMNS: &[&str] = &[
     "my_share_minor",
     "share_label",
     "reimbursable",
+    "account_id",
+    "date",
+    "time",
+    "amount_minor",
+    "currency",
+    "merchant",
+    "description_raw",
 ];
 
 /// Tables whose rows are a logged field's value (split, tags, links).
@@ -569,7 +578,8 @@ const LOG_WRITERS: &[(&str, &str, &str)] = &[
     (
         "core/src/link.rs",
         "set_line_share",
-        "a split line's share: edit::set_split (recorder)",
+        "no production caller: unlogged, pub(crate), tests only (SLI-227); a line's \
+         share is logged through edit::set_split",
     ),
     (
         "core/src/link.rs",
@@ -616,15 +626,24 @@ const LOG_WRITERS: &[(&str, &str, &str)] = &[
         "mark_superseded",
         "a row a correction replaced",
     ),
+    (
+        "core/src/removal.rs",
+        "remove",
+        "a row a correction replaced",
+    ),
 ];
 
-// Unlogged public link writers with no production caller: follow-up SLI-227.
+/// How a [`LOG_WRITERS`] reason starts for a writer no production code
+/// calls: one that may not be `pub` and that nothing outside tests calls.
+const NO_PRODUCTION_CALLER: &str = "no production caller";
+
 /// Public functions that change a logged field without logging it: `(file
-/// under crates/, fn, writes directly)`. Only `delete` has SQL of its own
-/// the scan sees; the others write through a `*_in` function
-/// [`LOG_WRITERS`] lists (logged there by their other callers). A direct
-/// write that appears in one not marked as writing directly fails, as does
-/// one that is no longer declared.
+/// under crates/, fn, writes directly)`. They are the unlogged public link
+/// writers with no production caller: follow-up SLI-227. Only `delete` has
+/// SQL of its own the scan sees; the others write through a `*_in`
+/// function [`LOG_WRITERS`] lists (logged there by their other callers). A
+/// direct write that appears in one not marked as writing directly fails,
+/// as does one that is no longer declared.
 const KNOWN_UNLOGGED: &[(&str, &str, bool)] = &[
     ("core/src/link.rs", "create", false),
     ("core/src/link.rs", "confirm", false),
@@ -760,6 +779,36 @@ fn check_log_writers(
     (unknown, stale)
 }
 
+/// The [`LOG_WRITERS`] entries marked [`NO_PRODUCTION_CALLER`] that are
+/// `pub` or that production code in `files` calls: what it finds.
+fn check_uncalled_writers(
+    files: &[(String, String)],
+    writers: &[(&str, &str, &str)],
+) -> Vec<String> {
+    let mut found = Vec::new();
+    let uncalled = writers
+        .iter()
+        .filter(|(_, _, why)| why.starts_with(NO_PRODUCTION_CALLER));
+    for (file, name, _) in uncalled {
+        let call = format!("{name}(");
+        for (path, text) in files {
+            if path == file && text.contains(&format!("pub fn {call}")) {
+                found.push(format!("crates/{path}: `{name}` is pub"));
+            }
+            let text = without_test_module(text);
+            for (at, _) in text.match_indices(&call) {
+                let prior = text[..at].chars().next_back();
+                let other_name = prior.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+                if !other_name && !text[..at].ends_with("fn ") {
+                    let line = text[..at].lines().count();
+                    found.push(format!("crates/{path}:{line}: calls `{name}`"));
+                }
+            }
+        }
+    }
+    found
+}
+
 /// SLI-174 F2: a new production write to a logged field fails here until
 /// it is logged (`change_log`) and listed in [`LOG_WRITERS`], or listed with
 /// why it isn't an edit. The unlogged public link writers are listed by
@@ -790,6 +839,11 @@ fn every_write_to_a_logged_field_is_a_known_writer() {
         "LOG_WRITERS or KNOWN_UNLOGGED names a function that is gone or no longer \
          writes a logged field.",
         stale,
+    );
+    fail_if_any(
+        "A LOG_WRITERS entry says it has no production caller, but it is pub or \
+         production code calls it: log that path and say so in its reason.",
+        check_uncalled_writers(&files, LOG_WRITERS),
     );
 }
 
@@ -846,6 +900,18 @@ fn the_known_writer_lists_allow_only_what_they_name() {
         &known,
     );
     assert_eq!(stale.len(), 1, "{stale:?}");
+
+    // A writer with no production caller: not pub, and nothing calls it.
+    let quiet = [("core/src/link.rs", "line", "no production caller: tests")];
+    let file = |text: &str| vec![("core/src/link.rs".to_owned(), text.to_owned())];
+    let defined = "pub(crate) fn line(db: &mut Database) {}\nfn other_line(x: u8) {}\n";
+    assert!(check_uncalled_writers(&file(defined), &quiet).is_empty());
+    let tested = format!("{defined}#[cfg(test)]\nmod tests {{\n fn t() {{ line(db) }}\n}}\n");
+    assert!(check_uncalled_writers(&file(&tested), &quiet).is_empty());
+    let public = "pub fn line(db: &mut Database) {}\n";
+    assert_eq!(check_uncalled_writers(&file(public), &quiet).len(), 1);
+    let called = format!("{defined}fn edit() {{ link::line(db) }}\n");
+    assert_eq!(check_uncalled_writers(&file(&called), &quiet).len(), 1);
 }
 
 #[test]
@@ -862,4 +928,20 @@ fn the_logged_write_scan_sees_what_it_looks_for() {
         .map(|at| enclosing_fn(code, at))
         .collect();
     assert_eq!(found, ["edit", "other"]);
+    // Each column of a manual row's details is a logged write on its own;
+    // the derived normalized description isn't.
+    for column in [
+        "account_id",
+        "date",
+        "time",
+        "amount_minor",
+        "currency",
+        "merchant",
+        "description_raw",
+    ] {
+        let update = format!("UPDATE \"transaction\" SET {column} = ?1 WHERE id = ?2");
+        assert_eq!(logged_writes(&update).len(), 1, "{column}");
+    }
+    let derived = "UPDATE \"transaction\" SET description_normalized = ?1 WHERE id = ?2";
+    assert!(logged_writes(derived).is_empty());
 }

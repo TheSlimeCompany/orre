@@ -234,7 +234,7 @@ fn keys_match_the_schema() {
 
 #[test]
 fn definitions_are_validated_without_echoing_them() {
-    assert_eq!(DisplayName::new(" \t"), Err(AliasError::BlankName));
+    assert_eq!(DisplayName::new(" \t"), Err(DisplayNameError::Blank));
     assert_eq!(name("  Acme  ").as_str(), "Acme");
     assert_eq!(format!("{:?}", name("SECRET")), "DisplayName { len: 6 }");
     for kind in AliasKind::ALL {
@@ -662,6 +662,37 @@ fn a_stored_alias_that_no_longer_validates_is_named_by_id() {
     ));
     assert!(!err.to_string().contains("SECRET"), "{err}");
     assert!(recompute_all(f.db.conn()).is_err());
+}
+
+#[test]
+fn a_new_name_is_capped_and_a_name_stored_before_the_cap_still_loads() {
+    // At creation: 200 characters is fine, 201 or a control character
+    // isn't, and the error names neither (SLI-228).
+    let at_cap = "a".repeat(MAX_DISPLAY_NAME_LEN);
+    assert_eq!(DisplayName::new(&at_cap).unwrap().as_str(), at_cap);
+    let over = "q".repeat(MAX_DISPLAY_NAME_LEN + 1);
+    let err = DisplayName::new(&over).unwrap_err();
+    assert_eq!(err, DisplayNameError::TooLong { max: 200 });
+    assert!(!err.to_string().contains("qq"), "{err}");
+    let err = DisplayName::new("qq\u{7}qq").unwrap_err();
+    assert_eq!(err, DisplayNameError::ControlCharacter);
+    assert!(!err.to_string().contains("qq"), "{err}");
+
+    // A 300-character alias stored before the cap loads, as it is.
+    let f = Fixture::new();
+    let legacy = "L".repeat(300);
+    f.db.conn()
+        .execute(
+            "INSERT INTO merchant_alias (match_kind, pattern, display_name) \
+             VALUES ('exact', 'LEGACY', ?1)",
+            [&legacy],
+        )
+        .unwrap();
+    let aliases = list(&f.db).unwrap();
+    assert_eq!(aliases.len(), 1);
+    assert_eq!(aliases[0].definition().name().as_str(), legacy);
+    assert_eq!(get(&f.db, aliases[0].id()).unwrap(), aliases[0]);
+    recompute_all(f.db.conn()).unwrap();
 }
 
 /// A database at the version before merchant names, with three imported

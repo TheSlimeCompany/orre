@@ -28,7 +28,8 @@
 //! - **The display merchant**: a name the user types is theirs
 //!   (`merchant_display_source = user`) and no recompute changes it; blank
 //!   goes back to the name derived from the bank's text and the aliases.
-//!   A name is at most [`MAX_DISPLAY_NAME_LEN`] characters once trimmed.
+//!   A name is a [`DisplayName`]: at most 200 characters once trimmed, no
+//!   control character ([`Error::MerchantName`]).
 //! - **Links and shares** (M3.11): [`link()`], [`confirm_links`],
 //!   [`reject_links`] (unlink, "Not a refund"), [`set_sharing`] and
 //!   [`rename_person`] run core's own `link` code, with its checks and
@@ -52,7 +53,7 @@ use crate::change::{
 use crate::db::Database;
 use crate::id::{ChangeBatchId, LinkId, TagId, TransactionId};
 use crate::link::{self, NewLink, ShareLabel, Sharing};
-use crate::merchant::{DisplayName, MAX_DISPLAY_NAME_LEN};
+use crate::merchant::{DisplayName, DisplayNameError};
 use crate::note::{NoteError, UserNote};
 use crate::split::{self, SplitLine};
 use crate::tag::{self, TagName, TagNameError};
@@ -79,10 +80,10 @@ pub enum Error {
     #[error(transparent)]
     Link(#[from] link::Error),
 
-    /// A merchant name longer than [`MAX_DISPLAY_NAME_LEN`] characters,
-    /// once trimmed.
-    #[error("a merchant name is at most {max} characters")]
-    MerchantTooLong { max: usize },
+    /// A merchant name [`DisplayName::new`] refuses (not a blank one: that
+    /// goes back to the derived name).
+    #[error(transparent)]
+    MerchantName(DisplayNameError),
 
     #[error("database error: {0}")]
     Database(#[from] rusqlite::Error),
@@ -279,21 +280,17 @@ pub fn set_merchant(
     transaction: TransactionId,
     text: &str,
 ) -> Result<Option<ChangeBatchId>, Error> {
-    // Blank goes back to the derived name; too long is refused.
-    let value = match DisplayName::new(text).ok() {
-        Some(name) if name.as_str().chars().count() > MAX_DISPLAY_NAME_LEN => {
-            return Err(Error::MerchantTooLong {
-                max: MAX_DISPLAY_NAME_LEN,
-            });
-        }
-        Some(name) => MerchantValue {
+    // Blank goes back to the derived name; any other refusal is an error.
+    let value = match DisplayName::new(text) {
+        Ok(name) => MerchantValue {
             name: Some(name.as_str().to_owned()),
             source: Some(NameSource::User),
         },
-        None => MerchantValue {
+        Err(DisplayNameError::Blank) => MerchantValue {
             name: None,
             source: None,
         },
+        Err(error) => return Err(Error::MerchantName(error)),
     };
     record(db, |conn, recorder| {
         recorder.set(conn, transaction, Value::Merchant(value))?;
