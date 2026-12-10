@@ -50,6 +50,13 @@
 //!   to another account in the same currency, or changing its date or text,
 //!   is fine.
 //!
+//! - **Text**: the description is at most [`MAX_DESCRIPTION_LEN`]
+//!   characters, as given ([`Error::TooLong`]); a merchant that isn't
+//!   blank is a valid [`merchant::DisplayName`] ([`Error::MerchantName`]).
+//! - **The change log** ([`crate::change_log`]): an edit that changes the
+//!   row's own fields is one `details` entry, and one that changes its
+//!   category a `category` entry beside it.
+//!
 //! The display merchant (`merchant_display`) is derived like an imported
 //! row's ([`crate::merchant`]): the merchant (or the description) cleaned,
 //! then the merchant aliases. It is set on create and on every edit, unless
@@ -61,6 +68,8 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use crate::account::{self, Account, date_key};
 use crate::category::CategoryKey;
+use crate::change::{self, Field};
+use crate::change_log::{self, DetailsValue, LogChange};
 use crate::db::Database;
 use crate::id::{AccountId, TransactionId, TransferGroupId};
 use crate::link;
@@ -71,6 +80,11 @@ use crate::removal::{self, Scope};
 use crate::split;
 use crate::statement::normalize_description;
 use crate::transfer::TransferStatus;
+
+/// The longest description of a manual row, in characters (Unicode scalar
+/// values), as given: the same limit as a user note
+/// ([`crate::note::MAX_USER_NOTE_LEN`]).
+pub const MAX_DESCRIPTION_LEN: usize = crate::note::MAX_USER_NOTE_LEN;
 
 /// A manual transaction to create, or what to store in place of one.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -165,6 +179,15 @@ pub enum Error {
 
     #[error("a transaction needs a description")]
     BlankDescription,
+
+    /// The description is longer than [`MAX_DESCRIPTION_LEN`].
+    #[error("a transaction's {what} is at most {max} characters")]
+    TooLong { what: &'static str, max: usize },
+
+    /// The merchant isn't blank and [`merchant::DisplayName::new`] refuses
+    /// it: too long, or a control character.
+    #[error(transparent)]
+    MerchantName(merchant::DisplayNameError),
 
     #[error("there is no category {0}")]
     UnknownCategory(CategoryKey),
@@ -276,7 +299,8 @@ pub(crate) fn create_in(
     )?;
     let id = TransactionId::new(tx.last_insert_rowid());
     merchant::apply_to_transaction(tx, id)?;
-    tracing::info!(transaction = %id, account = %entry.account, "added a manual transaction");
+    let account_id = entry.account;
+    tracing::info!(transaction = %id, account = %account_id, "added a manual transaction");
     Ok(id)
 }
 
@@ -315,6 +339,7 @@ pub fn update(
     id: TransactionId,
     entry: &ManualTransaction,
 ) -> Result<Updated, Error> {
+    let source = db.source();
     let tx = db.conn_mut().transaction()?;
     let stored = load(&tx, id)?;
     stored.manual(id)?;
@@ -381,6 +406,8 @@ pub fn update(
         _ => None,
     };
 
+    let old_details = stored.details();
+    let category_before = change::read_field(&tx, id, Field::Category)?;
     tx.execute(
         "UPDATE \"transaction\" SET account_id = ?1, date = ?2, time = ?3, amount_minor = ?4, \
          currency = ?5, merchant = ?6, description_raw = ?7, description_normalized = ?8 \
@@ -405,8 +432,22 @@ pub fn update(
         )?;
     }
     merchant::apply_to_transaction(&tx, id)?;
+    // The change log: the row's own fields as now stored, then its
+    // category when that changed.
+    let new_details = load(&tx, id)?.details();
+    let category_after = change::read_field(&tx, id, Field::Category)?;
+    change_log::append(
+        &tx,
+        source,
+        None,
+        [
+            LogChange::details(id, old_details, new_details),
+            LogChange::tracked(id, category_before, category_after),
+        ],
+    )?;
     tx.commit()?;
-    tracing::info!(transaction = %id, account = %entry.account, "edited a manual transaction");
+    let account_id = entry.account;
+    tracing::info!(transaction = %id, account = %account_id, "edited a manual transaction");
     Ok(Updated { dissolved_transfer })
 }
 
@@ -459,6 +500,18 @@ fn check_entry(conn: &Connection, entry: &ManualTransaction) -> Result<Account, 
     }
     if entry.description.trim().is_empty() {
         return Err(Error::BlankDescription);
+    }
+    if entry.description.chars().count() > MAX_DESCRIPTION_LEN {
+        return Err(Error::TooLong {
+            what: "description",
+            max: MAX_DESCRIPTION_LEN,
+        });
+    }
+    // A blank merchant stays allowed (the description names the row).
+    if let Some(Err(error)) = entry.merchant.as_deref().map(merchant::DisplayName::new)
+        && error != merchant::DisplayNameError::Blank
+    {
+        return Err(Error::MerchantName(error));
     }
     Ok(account)
 }
@@ -514,6 +567,19 @@ struct Stored {
 }
 
 impl Stored {
+    /// The row's own fields, as the change log holds them.
+    fn details(&self) -> DetailsValue {
+        DetailsValue {
+            account_id: self.account,
+            date: date_key(self.date),
+            time: self.time.map(time_key),
+            amount_minor: self.amount_minor,
+            currency: self.currency,
+            merchant: self.merchant.clone(),
+            description: self.description.clone(),
+        }
+    }
+
     /// Refuses a row that isn't manual.
     fn manual(&self, id: TransactionId) -> Result<(), Error> {
         match self.origin {

@@ -229,7 +229,7 @@ fn a_bank_correction_keeps_both_rows_indexed() {
 /// Opens a database at the version before V24, as an older Orre left it,
 /// and puts two rows in it (SQL, since the old schema has no index).
 fn older_database(path: &std::path::Path) {
-    let db = db::open_at_version(path, Database::supported_schema_version() - 1).unwrap();
+    let db = db::open_at_version(path, 23).unwrap();
     db.conn()
         .execute_batch(
             "INSERT INTO account (name, kind, currency) VALUES ('Old', 'current', 'GBP');

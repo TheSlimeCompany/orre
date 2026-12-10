@@ -5,7 +5,7 @@ use super::*;
 use crate::account::AccountKind;
 use crate::exclusion::{self, ExclusionReason};
 use crate::link::{self, LinkKind, LinkTarget, NewLink};
-use crate::split::{self, SplitLine};
+use crate::split::SplitLine;
 
 // The rule ------------------------------------------------------------------
 
@@ -243,7 +243,7 @@ fn marking_refuses_a_row_in_a_pair_excluded_split_or_linked() {
     );
 
     let (out, into) = far_apart(&mut fx);
-    split::set(&mut fx.db, out, &[split_line(-2500), split_line(-2500)]).unwrap();
+    crate::edit::set_split(&mut fx.db, out, &[split_line(-2500), split_line(-2500)]).unwrap();
     assert_eq!(
         not_markable(mark(&mut fx.db, out, into)),
         NotMarkable::Split(out)

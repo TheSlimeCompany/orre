@@ -10,8 +10,8 @@ use orre_core::export::{self, Options};
 use orre_core::id::{AccountId, TransactionId};
 use orre_core::manual::{self, ManualTransaction};
 use orre_core::money::{Currency, Money};
-use orre_core::split::{self, SplitLine};
-use orre_core::{note, tag};
+use orre_core::split::SplitLine;
+use orre_core::tag;
 use tempfile::TempDir;
 
 use super::*;
@@ -123,9 +123,9 @@ impl Scratch {
         let lunch = manual::create(&mut db, &lunch).unwrap();
         let trip = tag::create(&mut db, &tag::TagName::new("Trip").unwrap(), false).unwrap();
         let secret = tag::create(&mut db, &tag::TagName::new(PRIVATE_TAG).unwrap(), true).unwrap();
-        tag::add_to_transaction(&mut db, lunch, trip).unwrap();
-        tag::add_to_transaction(&mut db, lunch, secret).unwrap();
-        note::set(&mut db, lunch, USER_NOTE).unwrap();
+        orre_core::edit::add_tag(&mut db, lunch, trip).unwrap();
+        orre_core::edit::add_tag(&mut db, lunch, secret).unwrap();
+        orre_core::edit::set_note(&mut db, lunch, USER_NOTE).unwrap();
 
         let shop = manual::create(
             &mut db,
@@ -137,7 +137,7 @@ impl Scratch {
             Some(CategoryKey::new("food.groceries").unwrap()),
         );
         groceries.user_note = Some(LINE_NOTE.into());
-        split::set(
+        orre_core::edit::set_split(
             &mut db,
             shop,
             &[

@@ -23,7 +23,8 @@
 //!   category key;
 //! - a rule is a valid [`RuleDefinition`], and an agent's rule only
 //!   categorises, splits, names, or tags ([`AGENT_RULE_ACTIONS`]): it never
-//!   excludes rows, writes the user's note or changes their share;
+//!   excludes rows, writes the user's note or changes their share; a name
+//!   it sets is a valid [`DisplayName`], as when a rule is stored;
 //! - a transfer pair is two different transactions;
 //! - an alias is a valid [`AliasDefinition`] with a display name of at most
 //!   [`MAX_DISPLAY_NAME_CHARS`] characters and no control characters;
@@ -60,7 +61,7 @@ use super::{Error, SuggestionKind};
 use crate::category::CategoryKey;
 use crate::id::{AccountId, SplitId, TransactionId};
 use crate::link::LinkKind;
-use crate::merchant::{AliasDefinition, AliasKind, DisplayName};
+use crate::merchant::{AliasDefinition, AliasKind, DisplayName, DisplayNameError};
 use crate::money::Currency;
 use crate::rule::{
     ActionKind, AmountBounds, MatchField, MatchKind, Pattern, RuleAction, RuleDefinition,
@@ -603,12 +604,19 @@ fn parse_rule(raw: RawRule) -> Result<Payload, Invalid> {
     }
     let rule = RuleDefinition::new(field, pattern, amount, raw.account_id, actions)
         .map_err(|e| invalid(&e))?;
+    // Refused when filed, as storing it would be (SLI-228).
+    crate::rule::check_merchant(&rule).map_err(|e| invalid(&e))?;
     Ok(Payload::Rule(rule))
 }
 
 fn parse_alias(raw: RawAlias) -> Result<Payload, Invalid> {
     let kind = AliasKind::from_str(&raw.match_kind).map_err(|e| Invalid::Alias(e.to_string()))?;
-    let name = DisplayName::new(&raw.display_name).map_err(|e| Invalid::Alias(e.to_string()))?;
+    let name = DisplayName::new(&raw.display_name).map_err(|e| match e {
+        DisplayNameError::Blank => Invalid::Alias(e.to_string()),
+        DisplayNameError::TooLong { .. } | DisplayNameError::ControlCharacter => {
+            Invalid::DisplayName
+        }
+    })?;
     if name.as_str().chars().count() > MAX_DISPLAY_NAME_CHARS
         || name.as_str().chars().any(char::is_control)
     {

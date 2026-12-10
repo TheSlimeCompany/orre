@@ -44,7 +44,6 @@ use orre_core::link::{self, ShareLabel, Sharing};
 use orre_core::manual::{self, ManualTransaction};
 use orre_core::mcp_client::{self, ClientName};
 use orre_core::money::{Currency, Money};
-use orre_core::note;
 use orre_core::paths::{DATA_DIR_ENV, DATABASE_FILE};
 use orre_core::statement::Statement;
 use orre_core::tag::{self, TagName};
@@ -222,9 +221,9 @@ impl Fixture {
         );
 
         let noted = first_imported(&path, monzo);
-        note::set(&mut db, noted, USER_NOTE).unwrap();
+        orre_core::edit::set_note(&mut db, noted, USER_NOTE).unwrap();
         let private = tag::create(&mut db, &TagName::new(PRIVATE_TAG).unwrap(), true).unwrap();
-        tag::add_to_transaction(&mut db, noted, private).unwrap();
+        orre_core::edit::add_tag(&mut db, noted, private).unwrap();
 
         let manual = manual::create(
             &mut db,

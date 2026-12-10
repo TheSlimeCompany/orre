@@ -33,7 +33,7 @@ use orre_core::rule::{
     self, ActionText, AmountBounds, ExcludeReason, MatchField, MatchKind, Pattern, RuleAction,
     RuleDefinition, Share, TagList,
 };
-use orre_core::split::{self, SplitLine};
+use orre_core::split::SplitLine;
 use orre_core::tag::{self, TagName};
 
 fn day(month: u32, d: u32) -> NaiveDate {
@@ -178,7 +178,7 @@ fn m1_exit_criteria_end_to_end() {
     // 4. Splits, tags and a manual row through the core API, inside the
     //    lock: none of them changes a balance.
     let bakery = by_fitid(&scratch, current, "EX-0006");
-    split::set(
+    orre_core::edit::set_split(
         &mut scratch.db,
         bakery,
         &[
@@ -189,8 +189,8 @@ fn m1_exit_criteria_end_to_end() {
     .unwrap();
     let treat = tag::create(&mut scratch.db, &TagName::new("treat").unwrap(), false).unwrap();
     let secret = tag::create(&mut scratch.db, &TagName::new("secret").unwrap(), true).unwrap();
-    tag::add_to_transaction(&mut scratch.db, bakery, treat).unwrap();
-    tag::add_to_transaction(&mut scratch.db, bakery, secret).unwrap();
+    orre_core::edit::add_tag(&mut scratch.db, bakery, treat).unwrap();
+    orre_core::edit::add_tag(&mut scratch.db, bakery, secret).unwrap();
     // A manual row in the locked period is refused; after it, it's fine.
     assert!(
         manual::create(

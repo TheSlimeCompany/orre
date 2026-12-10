@@ -6,8 +6,10 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::account::{self, AccountKind, NewAccount};
+use crate::edit;
 use crate::id::AccountId;
 use crate::money::Currency;
+use crate::split;
 
 struct Fixture {
     db: Database,
@@ -293,7 +295,7 @@ fn delete_removes_the_tag_and_its_links_only() {
     let home = f.tag("Home", false);
     let (a, b) = (f.manual(), f.manual());
     for (transaction, tag) in [(a, work), (b, work), (a, home)] {
-        add_to_transaction(&mut f.db, transaction, tag).unwrap();
+        edit::add_tag(&mut f.db, transaction, tag).unwrap();
     }
 
     assert_eq!(delete(&mut f.db, work).unwrap(), 2);
@@ -321,8 +323,16 @@ fn a_transaction_has_several_tags() {
     let other = f.manual();
     let transaction = f.manual();
 
-    assert!(add_to_transaction(&mut f.db, transaction, work).unwrap());
-    assert!(add_to_transaction(&mut f.db, transaction, travel).unwrap());
+    assert!(
+        edit::add_tag(&mut f.db, transaction, work)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        edit::add_tag(&mut f.db, transaction, travel)
+            .unwrap()
+            .is_some()
+    );
     assert_eq!(
         names(&tags_of(&f.db, transaction).unwrap()),
         ["Travel", "work"]
@@ -336,8 +346,12 @@ fn adding_a_tag_twice_changes_nothing() {
     let work = f.tag("Work", false);
     let transaction = f.manual();
 
-    assert!(add_to_transaction(&mut f.db, transaction, work).unwrap());
-    assert!(!add_to_transaction(&mut f.db, transaction, work).unwrap());
+    assert!(
+        edit::add_tag(&mut f.db, transaction, work)
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(edit::add_tag(&mut f.db, transaction, work).unwrap(), None);
     assert_eq!(f.links(), 1);
 }
 
@@ -346,14 +360,21 @@ fn removing_a_link_keeps_the_tag() {
     let mut f = Fixture::new();
     let work = f.tag("Work", false);
     let transaction = f.manual();
-    add_to_transaction(&mut f.db, transaction, work).unwrap();
+    edit::add_tag(&mut f.db, transaction, work).unwrap();
 
-    assert!(remove_from_transaction(&mut f.db, transaction, work).unwrap());
+    assert!(
+        edit::remove_tag(&mut f.db, transaction, work)
+            .unwrap()
+            .is_some()
+    );
     assert!(tags_of(&f.db, transaction).unwrap().is_empty());
     assert_eq!(get(&f.db, work).unwrap().name.as_str(), "Work");
     assert_eq!(names(&list(&f.db).unwrap()), ["Work"]);
 
-    assert!(!remove_from_transaction(&mut f.db, transaction, work).unwrap());
+    assert_eq!(
+        edit::remove_tag(&mut f.db, transaction, work).unwrap(),
+        None
+    );
 }
 
 #[test]
@@ -364,21 +385,22 @@ fn links_need_a_tag_and_a_transaction() {
     let missing = TransactionId::new(99);
 
     assert!(matches!(
-        add_to_transaction(&mut f.db, missing, work),
-        Err(Error::TransactionNotFound(id)) if id == missing
+        edit::add_tag(&mut f.db, missing, work),
+        Err(edit::Error::Split(split::Error::TransactionNotFound(id))) if id == missing
     ));
     assert!(matches!(
-        add_to_transaction(&mut f.db, transaction, TagId::new(99)),
-        Err(Error::NotFound(_))
+        edit::add_tag(&mut f.db, transaction, TagId::new(99)),
+        Err(edit::Error::Tag(Error::NotFound(_)))
     ));
     assert!(matches!(
-        remove_from_transaction(&mut f.db, missing, work),
-        Err(Error::TransactionNotFound(_))
+        edit::remove_tag(&mut f.db, missing, work),
+        Err(edit::Error::Split(split::Error::TransactionNotFound(_)))
     ));
-    assert!(matches!(
-        remove_from_transaction(&mut f.db, transaction, TagId::new(99)),
-        Err(Error::NotFound(_))
-    ));
+    // A tag the transaction doesn't have, existing or not, changes nothing.
+    assert_eq!(
+        edit::remove_tag(&mut f.db, transaction, TagId::new(99)).unwrap(),
+        None
+    );
     assert!(matches!(
         tags_of(&f.db, missing),
         Err(Error::TransactionNotFound(_))
@@ -398,9 +420,17 @@ fn tags_go_on_rows_of_every_origin() {
     let manual = f.manual();
 
     for transaction in [imported, mirrored, manual] {
-        assert!(add_to_transaction(&mut f.db, transaction, work).unwrap());
+        assert!(
+            edit::add_tag(&mut f.db, transaction, work)
+                .unwrap()
+                .is_some()
+        );
         assert_eq!(names(&tags_of(&f.db, transaction).unwrap()), ["Work"]);
-        assert!(remove_from_transaction(&mut f.db, transaction, work).unwrap());
+        assert!(
+            edit::remove_tag(&mut f.db, transaction, work)
+                .unwrap()
+                .is_some()
+        );
     }
 }
 
@@ -414,7 +444,7 @@ fn private_tags_stay_in_the_app() {
     let travel = f.tag("Travel", false);
     let transaction = f.manual();
     for tag in [work, clinic, travel] {
-        add_to_transaction(&mut f.db, transaction, tag).unwrap();
+        edit::add_tag(&mut f.db, transaction, tag).unwrap();
     }
 
     let all = tags_of(&f.db, transaction).unwrap();

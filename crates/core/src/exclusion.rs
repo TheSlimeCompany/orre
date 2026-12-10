@@ -32,14 +32,24 @@
 //!   the date together.
 //!
 //! The note is the user's text, like `user_note`: it is never logged and
-//! never quoted in an error.
+//! never quoted in an error. It is at most [`MAX_EXCLUSION_NOTE_LEN`]
+//! characters. Each [`exclude`] and [`include_again`] that changes the
+//! exclusion is an entry in the transaction's change log
+//! ([`crate::change_log`]).
 
 use chrono::NaiveDate;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::account;
+use crate::change::Field;
+use crate::change_log;
 use crate::db::Database;
 use crate::id::TransactionId;
+
+/// The longest exclusion note, in characters (Unicode scalar values), as
+/// stored: the same limit as a user note
+/// ([`crate::note::MAX_USER_NOTE_LEN`]).
+pub const MAX_EXCLUSION_NOTE_LEN: usize = crate::note::MAX_USER_NOTE_LEN;
 
 /// Why a transaction is excluded (`transaction.excluded_reason`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -147,6 +157,10 @@ pub enum Error {
     #[error("excluding a transaction as \"other\" needs a note saying why")]
     NoteRequired,
 
+    /// A note longer than [`MAX_EXCLUSION_NOTE_LEN`] characters.
+    #[error("an exclusion note is at most {max} characters")]
+    NoteTooLong { max: usize },
+
     #[error("transaction {0} isn't excluded")]
     NotExcluded(TransactionId),
 
@@ -192,15 +206,23 @@ pub fn exclude(
     if reason.needs_note() && note.is_none() {
         return Err(Error::NoteRequired);
     }
+    if note.is_some_and(|note| note.chars().count() > MAX_EXCLUSION_NOTE_LEN) {
+        return Err(Error::NoteTooLong {
+            max: MAX_EXCLUSION_NOTE_LEN,
+        });
+    }
+    let source = db.source();
     let tx = db.conn_mut().transaction()?;
     let stored = load(&tx, id)?;
     stored.check_not_superseded(id)?;
     check_lock(&stored, id, moves_balance(stored.reason, Some(reason)))?;
-    tx.execute(
-        "UPDATE \"transaction\" SET excluded_reason = ?1, excluded_note = ?2, \
-         excluded_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?3",
-        params![reason.as_str(), note, id],
-    )?;
+    change_log::track(&tx, source, &[(id, Field::Exclusion)], || {
+        tx.execute(
+            "UPDATE \"transaction\" SET excluded_reason = ?1, excluded_note = ?2, \
+             excluded_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?3",
+            params![reason.as_str(), note, id],
+        )
+    })?;
     let exclusion = exclusion_of(&tx, id)?.ok_or(Error::NotExcluded(id))?;
     tx.commit()?;
     tracing::info!(transaction = %id, reason = reason.as_str(), "excluded a transaction");
@@ -210,6 +232,7 @@ pub fn exclude(
 /// Includes excluded transaction `id` again: clears its reason, note and
 /// date.
 pub fn include_again(db: &mut Database, id: TransactionId) -> Result<(), Error> {
+    let source = db.source();
     let tx = db.conn_mut().transaction()?;
     let stored = load(&tx, id)?;
     let Some(reason) = stored.reason else {
@@ -217,11 +240,13 @@ pub fn include_again(db: &mut Database, id: TransactionId) -> Result<(), Error> 
     };
     stored.check_not_superseded(id)?;
     check_lock(&stored, id, moves_balance(Some(reason), None))?;
-    tx.execute(
-        "UPDATE \"transaction\" SET excluded_reason = NULL, excluded_note = NULL, \
-         excluded_at = NULL WHERE id = ?1",
-        [id],
-    )?;
+    change_log::track(&tx, source, &[(id, Field::Exclusion)], || {
+        tx.execute(
+            "UPDATE \"transaction\" SET excluded_reason = NULL, excluded_note = NULL, \
+             excluded_at = NULL WHERE id = ?1",
+            [id],
+        )
+    })?;
     tx.commit()?;
     tracing::info!(transaction = %id, "included a transaction again");
     Ok(())

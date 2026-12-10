@@ -59,6 +59,7 @@ use std::time::{Duration, Instant};
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 
 use crate::category::CategoryTree;
+use crate::change_log::Source;
 use crate::paths::{self, NoDataDir};
 
 /// A schema version: the number of the last migration applied, `0` for a
@@ -161,6 +162,8 @@ impl std::fmt::Display for HistoryProblem {
 pub struct Database {
     conn: Connection,
     path: PathBuf,
+    /// Which program the change log says recorded this handle's edits.
+    source: Source,
 }
 
 impl Database {
@@ -209,6 +212,7 @@ impl Database {
         Ok(Self {
             conn,
             path: path.to_path_buf(),
+            source: Source::default(),
         })
     }
 
@@ -275,7 +279,21 @@ impl Database {
         Ok(Self {
             conn,
             path: path.to_path_buf(),
+            source: Source::default(),
         })
+    }
+
+    /// This handle, recording its edits in the change log as made by
+    /// `source` ([`crate::change_log`]). The CLI says [`Source::Cli`];
+    /// every other handle is [`Source::App`].
+    pub fn with_source(mut self, source: Source) -> Self {
+        self.source = source;
+        self
+    }
+
+    /// Which program the change log says recorded this handle's edits.
+    pub fn source(&self) -> Source {
+        self.source
     }
 
     /// The database file.

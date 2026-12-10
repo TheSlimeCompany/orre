@@ -235,6 +235,11 @@ fn refuses_payloads_of_the_wrong_shape() {
                    "actions": [{"kind": "set_category", "value": "food.groceries"}]}),
         ),
         (
+            SuggestionKind::Rule,
+            json!({"match_field": "merchant", "match_kind": "is", "pattern": "A",
+                   "actions": [{"kind": "set_merchant", "value": "x".repeat(201)}]}),
+        ),
+        (
             SuggestionKind::TransferPair,
             json!({"outflow_id": a, "inflow_id": a}),
         ),

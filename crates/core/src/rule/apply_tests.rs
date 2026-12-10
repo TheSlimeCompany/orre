@@ -14,11 +14,10 @@ use crate::category::assign::NoOwnCategory;
 use crate::change::{self, Field, Value};
 use crate::db::Database;
 use crate::exclusion::{self, ExclusionReason};
-use crate::id::{AccountId, BatchId, RuleId, TransactionId};
+use crate::id::{AccountId, BatchId, ChangeBatchId, RuleId, TransactionId};
 use crate::import::{self, Committed};
 use crate::link;
 use crate::manual::{self, ManualTransaction};
-use crate::merchant::{self, DisplayName};
 use crate::money::{Currency, Money};
 use crate::note;
 use crate::split;
@@ -273,6 +272,65 @@ fn s(text: &str) -> Option<String> {
 
 fn ids<'a>(rows: impl Iterator<Item = &'a RowPlan>) -> Vec<TransactionId> {
     rows.map(|row| row.transaction).collect()
+}
+
+// The merchant cap (SLI-228) ----------------------------------------------------
+
+#[test]
+fn a_rule_merchant_over_the_cap_is_refused_when_stored() {
+    use crate::merchant::{DisplayNameError, MAX_DISPLAY_NAME_LEN};
+    let mut f = Fixture::new();
+    let over = "q".repeat(MAX_DISPLAY_NAME_LEN + 1);
+    let err = create_at(&mut f.db, &rule_on("acme", vec![set_merchant(&over)]), 0).unwrap_err();
+    assert!(matches!(
+        err,
+        StoreError::MerchantName(DisplayNameError::TooLong { max: 200 })
+    ));
+    assert!(!err.to_string().contains("qq"), "{err}");
+    let err = create_at(&mut f.db, &rule_on("acme", vec![set_merchant("qq\nqq")]), 0).unwrap_err();
+    assert!(matches!(
+        err,
+        StoreError::MerchantName(DisplayNameError::ControlCharacter)
+    ));
+    assert!(list(&f.db).unwrap().is_empty());
+
+    // An edit is checked the same way, and leaves the rule as it was.
+    let at_cap = "a".repeat(MAX_DISPLAY_NAME_LEN);
+    let rule = f.rule("acme", vec![set_merchant(&at_cap)]);
+    let err = update(&mut f.db, rule, &rule_on("acme", vec![set_merchant(&over)])).unwrap_err();
+    assert!(matches!(err, StoreError::MerchantName(_)));
+    assert_eq!(
+        get(&f.db, rule).unwrap().definition().actions(),
+        [set_merchant(&at_cap)]
+    );
+}
+
+#[test]
+fn a_rule_merchant_stored_before_the_cap_still_loads_and_applies() {
+    let mut f = Fixture::new();
+    let rows = f.import(&[(3, -1_000, "ACME")]);
+    let rule = f.rule("acme", vec![set_merchant("Acme")]);
+    // An older build stored a 300-character name.
+    let legacy = "L".repeat(300);
+    f.db.conn()
+        .execute(
+            "UPDATE rule_action SET value_json = ?1 WHERE rule_id = ?2",
+            params![serde_json::to_string(&legacy).unwrap(), rule],
+        )
+        .unwrap();
+
+    assert_eq!(
+        get(&f.db, rule).unwrap().definition().actions(),
+        [RuleAction::SetMerchant(ActionText::new(&legacy).unwrap())]
+    );
+    assert_eq!(list(&f.db).unwrap().len(), 1);
+    // It sets the name it always did, on past rows and on import.
+    let preview = f.preview(rule);
+    assert_eq!(ids(preview.rows.iter()), rows);
+    f.commit(&preview, &[]);
+    assert_eq!(f.merchant(rows[0]), (Some(legacy.clone()), s("rule")));
+    let imported = f.import(&[(4, -2_000, "ACME 2")]);
+    assert_eq!(f.merchant(imported[0]), (Some(legacy), s("rule")));
 }
 
 // Evaluating --------------------------------------------------------------------
@@ -733,7 +791,7 @@ fn undo_skips_rows_changed_since() {
     let rule = f.rule("acme", vec![set_note("claim"), set_category("shopping")]);
     let preview = f.preview(rule);
     let batch = f.commit(&preview, &[]).batch.unwrap();
-    note::set(&mut f.db, rows[0], "mine now").unwrap();
+    crate::edit::set_note(&mut f.db, rows[0], "mine now").unwrap();
     let undone = change::undo(&mut f.db, batch).unwrap();
     assert_eq!((undone.restored, undone.changed_since), (3, 1));
     assert_eq!(f.note(rows[0]), s("mine now"));
@@ -776,8 +834,8 @@ fn apply_changes_rule_and_preset_values_and_lists_user_values_separately() {
          category_source = 'ai_approved' WHERE id = ?1",
         rows[4],
     );
-    merchant::set_user_name(&mut f.db, rows[5], &DisplayName::new("Mine").unwrap()).unwrap();
-    note::set(&mut f.db, rows[5], "my note").unwrap();
+    crate::edit::set_merchant(&mut f.db, rows[5], "Mine").unwrap();
+    crate::edit::set_note(&mut f.db, rows[5], "my note").unwrap();
     exclusion::exclude(&mut f.db, rows[5], ExclusionReason::Duplicate, None).unwrap();
     f.sql(
         "UPDATE \"transaction\" SET my_share_minor = -100, share_label = 'Sam' WHERE id = ?1",
@@ -989,7 +1047,7 @@ fn a_stale_preview_is_refused() {
     let rows = f.import(&[(3, -1_000, "ACME"), (4, -1_000, "ACME")]);
     let rule = f.rule("acme", vec![set_note("claim")]);
     let preview = f.preview(rule);
-    note::set(&mut f.db, rows[1], "mine").unwrap();
+    crate::edit::set_note(&mut f.db, rows[1], "mine").unwrap();
     assert!(matches!(
         commit_apply(&mut f.db, &preview, &BTreeSet::new()),
         Err(ApplyError::Stale)
@@ -1043,7 +1101,7 @@ fn apply_changes_only_the_fields_the_rule_wins() {
 fn apply_skips_split_rows_and_splits_others_undoably() {
     let mut f = Fixture::new();
     let rows = f.import(&[(3, -1_000, "ACME"), (4, -1_000, "ACME"), (5, -1, "ACME")]);
-    split::set(
+    crate::edit::set_split(
         &mut f.db,
         rows[0],
         &[
@@ -1321,4 +1379,142 @@ fn rules_at_import_give_a_pots_mirrored_pair_no_category() {
     assert_eq!(f.tags(parent), ["Pots"]);
     // And a later Apply skips them too.
     assert_eq!(f.preview(rule).skipped_categories.len(), 2);
+}
+
+// The change log (SLI-174) --------------------------------------------------------
+
+impl Fixture {
+    fn count(&self, table: &str) -> i64 {
+        self.db
+            .conn()
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap()
+    }
+
+    /// Transaction, field and new value of each of `table`'s rows under
+    /// `batch`, in order.
+    fn under(&self, table: &str, batch: ChangeBatchId) -> Vec<(TransactionId, String, String)> {
+        let mut statement = self
+            .db
+            .conn()
+            .prepare(&format!(
+                "SELECT transaction_id, field, new_value FROM {table} WHERE batch_id = ?1 \
+                 ORDER BY id"
+            ))
+            .unwrap();
+        statement
+            .query_map([batch], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+}
+
+#[test]
+fn rules_run_at_import_log_nothing() {
+    let mut f = Fixture::new();
+    f.rule("acme", vec![set_category("shopping"), set_note("claim")]);
+    let rows = f.import(&[(3, -1_000, "ACME")]);
+    assert_eq!(f.category(rows[0]).0, s("shopping"));
+    assert_eq!(f.note(rows[0]), s("claim"));
+    assert_eq!(f.count("transaction_log"), 0);
+}
+
+/// The log only gained a write inside `Recorder::finish`: what a rule sets,
+/// and in what order, is as it was (a golden of the batch), and the log is
+/// that batch entry for entry.
+#[test]
+fn applying_to_history_logs_every_field_of_every_row_under_its_batch() {
+    let mut f = Fixture::new();
+    let rows = f.import(&[
+        (3, -1_000, "ACME"),
+        (4, -2_000, "ACME"),
+        (5, -500, "TESCO"),
+        (6, -3_000, "ACME"),
+    ]);
+    let rule = f.rule(
+        "acme",
+        vec![
+            set_category("shopping"),
+            set_merchant("Acme"),
+            set_note("claim"),
+        ],
+    );
+    let preview = f.preview(rule);
+    assert_eq!(f.count("transaction_log"), 0, "a preview logs nothing");
+
+    let applied = f.commit(&preview, &[]);
+    assert_eq!((applied.transactions, applied.items), (3, 9));
+    let batch = applied.batch.unwrap();
+    let items = f.under("change_item", batch);
+    let shopping: i64 =
+        f.db.conn()
+            .query_row(
+                "SELECT id FROM category WHERE key = 'shopping'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+    let mut golden = Vec::new();
+    for row in [rows[0], rows[1], rows[3]] {
+        golden.push((
+            row,
+            "merchant".to_owned(),
+            r#"{"name":"Acme","source":"rule"}"#.to_owned(),
+        ));
+        golden.push((row, "user_note".to_owned(), r#""claim""#.to_owned()));
+        golden.push((
+            row,
+            "category".to_owned(),
+            format!(r#"{{"category_id":{shopping},"source":"rule","rule_id":{rule}}}"#),
+        ));
+    }
+    assert_eq!(items, golden);
+    assert_eq!(f.under("transaction_log", batch), items);
+    assert_eq!(f.count("transaction_log"), 9);
+    let sources: Vec<String> = {
+        let mut statement =
+            f.db.conn()
+                .prepare("SELECT DISTINCT source FROM transaction_log")
+                .unwrap();
+        statement
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    assert_eq!(sources, ["app"]);
+}
+
+#[test]
+fn a_failed_log_write_rolls_the_whole_apply_back() {
+    let mut f = Fixture::new();
+    let rows = f.import(&[
+        (3, -1_000, "ACME"),
+        (4, -2_000, "ACME"),
+        (5, -3_000, "ACME"),
+    ]);
+    let before: Vec<Vec<Value>> = rows.iter().map(|id| f.snapshot(*id)).collect();
+    let rule = f.rule("acme", vec![set_category("shopping"), add_tags(&["work"])]);
+    let preview = f.preview(rule);
+    // Refuse only the last row's entries, so the others were written first.
+    f.db.conn()
+        .execute_batch(&format!(
+            "CREATE TEMP TRIGGER refuse_log BEFORE INSERT ON transaction_log \
+             WHEN NEW.transaction_id = {} BEGIN SELECT RAISE(ABORT, 'log refused'); END;",
+            rows[2].get()
+        ))
+        .unwrap();
+
+    assert!(commit_apply(&mut f.db, &preview, &BTreeSet::new()).is_err());
+    for (id, before) in rows.iter().zip(&before) {
+        assert_eq!(&f.snapshot(*id), before);
+    }
+    for table in ["change_batch", "change_item", "transaction_log"] {
+        assert_eq!(f.count(table), 0, "{table}");
+    }
+    // Even the tag the apply would have created.
+    assert!(tag::list(&f.db).unwrap().is_empty());
 }

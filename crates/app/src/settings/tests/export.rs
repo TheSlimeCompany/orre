@@ -22,8 +22,7 @@ use orre_core::export::Format;
 use orre_core::id::TransactionId;
 use orre_core::manual::{self, ManualTransaction};
 use orre_core::money::{Currency, Money};
-use orre_core::note;
-use orre_core::split::{self, SplitLine};
+use orre_core::split::SplitLine;
 use orre_core::tag::{self, TagName};
 use rusqlite::{Connection, params};
 
@@ -77,9 +76,9 @@ fn seed(scratch: &Scratch) {
     let lunch = manual::create(&mut db, &entry).unwrap();
     let holiday = tag::create(&mut db, &tag_name("Holiday"), false).unwrap();
     let private = tag::create(&mut db, &tag_name("Therapy"), true).unwrap();
-    tag::add_to_transaction(&mut db, lunch, holiday).unwrap();
-    tag::add_to_transaction(&mut db, lunch, private).unwrap();
-    note::set(&mut db, lunch, "user note text").unwrap();
+    orre_core::edit::add_tag(&mut db, lunch, holiday).unwrap();
+    orre_core::edit::add_tag(&mut db, lunch, private).unwrap();
+    orre_core::edit::set_note(&mut db, lunch, "user note text").unwrap();
 
     let shop = manual::create(
         &mut db,
@@ -90,7 +89,7 @@ fn seed(scratch: &Scratch) {
     groceries.user_note = Some("line note text".into());
     groceries.my_share = Some(gbp(-1_500));
     groceries.share_label = Some("Flatmate".into());
-    split::set(
+    orre_core::edit::set_split(
         &mut db,
         shop,
         &[
