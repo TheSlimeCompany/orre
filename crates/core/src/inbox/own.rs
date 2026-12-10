@@ -97,6 +97,7 @@ pub fn recategorize(
     db: &mut Database,
     items: &[(TransactionId, CategoryKey)],
 ) -> Result<Option<ChangeBatchId>, RecategorizeError> {
+    let source = db.source();
     let tx = db
         .conn_mut()
         .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -126,7 +127,7 @@ pub fn recategorize(
             }),
         )?;
     }
-    let batch = recorder.finish(&tx)?;
+    let batch = recorder.finish(&tx, source)?;
     tx.commit()?;
     Ok(batch)
 }

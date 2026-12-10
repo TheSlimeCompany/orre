@@ -8,7 +8,7 @@ use crate::account::{AccountKind, EnteredBalance, EnteredSource, NewAccount};
 use crate::exclusion::{self, ExclusionReason};
 use crate::id::TransactionId;
 use crate::manual::{self, ManualTransaction};
-use crate::split::{self, SplitLine};
+use crate::split::SplitLine;
 
 fn day(d: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 11, d).unwrap()
@@ -280,7 +280,7 @@ fn a_split_row_counts_once() {
     fixture.entered(1, 10_000);
     let row = fixture.spend(2, -500);
     fixture.entered(2, 9_500);
-    split::set(
+    crate::edit::set_split(
         &mut fixture.db,
         row,
         &[

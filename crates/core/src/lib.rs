@@ -15,6 +15,7 @@ pub mod budget;
 pub mod cancel;
 pub mod category;
 pub mod change;
+pub mod change_log;
 pub mod checks;
 pub mod clock;
 pub mod db;

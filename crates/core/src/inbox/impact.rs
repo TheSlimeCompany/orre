@@ -217,7 +217,7 @@ pub(super) fn impact_with(
         });
     }
     let approval = change::dry_run(db, |conn| {
-        Ok::<_, ApproveError>(approve_in(conn, id, ApproveOptions::default()))
+        Ok::<_, ApproveError>(approve_in(conn, db.source(), id, ApproveOptions::default()))
     })?;
     let detail = match &suggestion.payload {
         Payload::Categorization(items) => Detail::Categorization(categorization(db.conn(), items)?),
@@ -328,9 +328,10 @@ fn rule_impact(
                 .filter(|skipped| skipped.reason == wanted)
                 .count()
         };
-        let history_blocked = rule::commit_planned_in(conn, &preview, &BTreeSet::new())
-            .err()
-            .map(|error| ApproveError::from(error).to_string());
+        let history_blocked =
+            rule::commit_planned_in(conn, db.source(), &preview, &BTreeSet::new())
+                .err()
+                .map(|error| ApproveError::from(error).to_string());
         Ok(RuleImpact {
             matches,
             recategorises,

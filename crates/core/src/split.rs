@@ -7,8 +7,8 @@
 //! transaction and one row for each transaction that isn't split, so a split
 //! purchase counts in each of its categories.
 //!
-//! The rules, checked by [`validate`] and [`replace`] in the same DB
-//! transaction as the edit:
+//! The rules, checked by [`validate`] and, against the stored transaction,
+//! by the edit (`edit::set_split`) in the same DB transaction:
 //!
 //! - a split has at least two lines;
 //! - each line is in the transaction's currency, in integer minor units,
@@ -17,14 +17,16 @@
 //!   can't be split;
 //! - the lines sum exactly to the transaction's amount;
 //! - a line's share is part of the line, with its sign, and its share label
-//!   isn't blank;
+//!   isn't blank and is at most [`crate::link::MAX_LABEL_CHARS`] characters;
+//! - a line's note is at most [`crate::note::MAX_USER_NOTE_LEN`]
+//!   characters;
 //! - the categories the lines name exist. A line may have no category.
 //!
 //! A split transaction has no category or share of its own: its lines do.
-//! Splitting clears the transaction's `category_id`, `category_source`,
-//! `rule_id`, `my_share_minor` and `share_label`, and removing the split
-//! leaves it uncategorised with no share. Its `reimbursable` flag, notes and
-//! exclusion stay on the transaction.
+//! Splitting (`edit::set_split`) clears the transaction's `category_id`,
+//! `category_source`, `rule_id`, `my_share_minor` and `share_label`, and
+//! removing the split leaves it uncategorised with no share. Its
+//! `reimbursable` flag, notes and exclusion stay on the transaction.
 //!
 //! Decisions:
 //!
@@ -48,7 +50,7 @@ pub mod draft;
 #[cfg(test)]
 mod tests;
 
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::category::CategoryKey;
 use crate::db::Database;
@@ -89,6 +91,12 @@ pub enum Error {
 
     #[error("split line {0}'s share label is blank")]
     BlankShareLabel(usize),
+
+    #[error("split line {line}'s share label is longer than {max} characters")]
+    ShareLabelTooLong { line: usize, max: usize },
+
+    #[error("split line {line}'s note is longer than {max} characters")]
+    NoteTooLong { line: usize, max: usize },
 
     #[error("the split lines add up to {found}, not the transaction's {expected}")]
     SumMismatch { expected: Money, found: Money },
@@ -158,7 +166,7 @@ pub struct StoredSplitLine {
 
 /// Checks `lines` as a split of a transaction of `parent` (module docs),
 /// without the database: everything but whether the categories exist. For
-/// an editor to check as the user types; [`set`] checks again.
+/// an editor to check as the user types; `edit::set_split` checks again.
 pub fn validate(parent: Money, lines: &[SplitLine]) -> Result<(), Error> {
     if parent.is_zero() {
         return Err(Error::ZeroAmount);
@@ -204,6 +212,22 @@ pub fn validate(parent: Money, lines: &[SplitLine]) -> Result<(), Error> {
         {
             return Err(Error::BlankShareLabel(number));
         }
+        let longer = |text: &Option<String>, max: usize| {
+            text.as_deref()
+                .is_some_and(|text| text.chars().count() > max)
+        };
+        if longer(&line.share_label, crate::link::MAX_LABEL_CHARS) {
+            return Err(Error::ShareLabelTooLong {
+                line: number,
+                max: crate::link::MAX_LABEL_CHARS,
+            });
+        }
+        if longer(&line.user_note, crate::note::MAX_USER_NOTE_LEN) {
+            return Err(Error::NoteTooLong {
+                line: number,
+                max: crate::note::MAX_USER_NOTE_LEN,
+            });
+        }
     }
     let total =
         Money::sum(currency, lines.iter().map(|line| line.amount)).map_err(|_| Error::Overflow)?;
@@ -216,76 +240,12 @@ pub fn validate(parent: Money, lines: &[SplitLine]) -> Result<(), Error> {
     Ok(())
 }
 
-/// Splits `transaction` into `lines`, replacing any split it has, in one DB
-/// transaction; see [`replace`]. Returns the new lines' IDs, in order.
-pub fn set(
-    db: &mut Database,
-    transaction: TransactionId,
-    lines: &[SplitLine],
-) -> Result<Vec<SplitId>, Error> {
-    let tx = db
-        .conn_mut()
-        .transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let ids = replace(&tx, transaction, lines)?;
-    tx.commit()?;
-    Ok(ids)
-}
-
-/// Splits `transaction` into `lines`, replacing any split it has: checks
-/// the lines against the stored transaction ([`validate`], the categories
-/// exist, not a transfer), deletes its old lines, clears its own category,
-/// rule and share, and stores the new lines numbered from 1. Returns their
-/// IDs, in order.
-///
-/// Writes through `conn` without opening a transaction of its own, so it
-/// can run inside a larger change (a rule's split template, a change
-/// batch). Callers run it inside a transaction, so a failure leaves no
-/// split half-written.
-pub fn replace(
-    conn: &Connection,
-    transaction: TransactionId,
-    lines: &[SplitLine],
-) -> Result<Vec<SplitId>, Error> {
-    let categories = prepare(conn, transaction, lines)?;
-    release_suggestions(conn, transaction)?;
-    clear(conn, transaction)?;
-    conn.execute(
-        "UPDATE \"transaction\" SET category_id = NULL, category_source = NULL, rule_id = NULL, \
-         my_share_minor = NULL, share_label = NULL WHERE id = ?1",
-        [transaction],
-    )?;
-    let mut insert = conn.prepare_cached(
-        "INSERT INTO transaction_split (transaction_id, line_no, amount_minor, category_id, \
-         my_share_minor, share_label, user_note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-    )?;
-    let mut ids = Vec::with_capacity(lines.len());
-    for ((index, line), category) in lines.iter().enumerate().zip(categories) {
-        insert.execute(params![
-            transaction,
-            // A slice never holds `i64::MAX` lines.
-            index as i64 + 1,
-            line.amount.minor(),
-            category,
-            line.my_share.map(|share| share.minor()),
-            line.share_label,
-            line.user_note,
-        ])?;
-        ids.push(SplitId::new(conn.last_insert_rowid()));
-    }
-    tracing::debug!(
-        transaction = %transaction,
-        lines = lines.len(),
-        "split a transaction"
-    );
-    Ok(ids)
-}
-
 /// Checks `lines` as a split of the stored `transaction` (it exists, isn't
 /// in a transfer, [`validate`], isn't the money in of a confirmed link, the
 /// categories exist) and returns each line's category ID. Writes nothing:
-/// for [`replace`] and for the user's edit recorded as a change batch
-/// (`crate::edit`), which call [`release_suggestions`] only once they know
-/// the split changes. Opens no transaction of its own.
+/// for the user's edit recorded as a change batch (`crate::edit`), which
+/// calls [`release_suggestions`] only once it knows the split changes.
+/// Opens no transaction of its own.
 pub(crate) fn prepare(
     conn: &Connection,
     transaction: TransactionId,
@@ -335,23 +295,6 @@ pub(crate) fn release_suggestions(
         return Err(Error::Linked(transaction));
     }
     Ok(())
-}
-
-/// Removes `transaction`'s split in one DB transaction and returns how many
-/// lines it had. The transaction is left uncategorised with no share: its
-/// own were cleared when it was split. [`Error::NotSplit`] when it has no
-/// lines.
-pub fn remove(db: &mut Database, transaction: TransactionId) -> Result<usize, Error> {
-    let tx = db
-        .conn_mut()
-        .transaction_with_behavior(TransactionBehavior::Immediate)?;
-    load_parent(&tx, transaction)?;
-    let removed = clear(&tx, transaction)?;
-    if removed == 0 {
-        return Err(Error::NotSplit(transaction));
-    }
-    tx.commit()?;
-    Ok(removed)
 }
 
 /// `transaction`'s split lines in order; empty when it isn't split.

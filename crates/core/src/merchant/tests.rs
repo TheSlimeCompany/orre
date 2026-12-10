@@ -234,7 +234,7 @@ fn keys_match_the_schema() {
 
 #[test]
 fn definitions_are_validated_without_echoing_them() {
-    assert_eq!(DisplayName::new(" \t"), Err(AliasError::BlankName));
+    assert_eq!(DisplayName::new(" \t"), Err(DisplayNameError::Blank));
     assert_eq!(name("  Acme  ").as_str(), "Acme");
     assert_eq!(format!("{:?}", name("SECRET")), "DisplayName { len: 6 }");
     for kind in AliasKind::ALL {
@@ -508,7 +508,7 @@ fn alias_changes_apply_at_once_to_derived_rows_only() {
     let by_user = f.row(batch, Some("ACME COFFEE"), "x");
     assert_eq!(recompute_all(f.db.conn()).unwrap(), 4);
     f.set_rule_name(by_rule, "From a rule");
-    set_user_name(&mut f.db, by_user, &name("Mine")).unwrap();
+    crate::edit::set_merchant(&mut f.db, by_user, "Mine").unwrap();
     let before = [derived, other, by_rule, by_user].map(|id| f.source_fields(id));
 
     let (id, changed) = add(
@@ -562,25 +562,25 @@ fn a_user_name_holds_until_cleared() {
     let mut f = Fixture::new();
     let batch = f.batch();
     let id = f.row(batch, None, "CONTACTLESS ACME COFFEE");
-    set_user_name(&mut f.db, id, &name(" Coffee ")).unwrap();
+    crate::edit::set_merchant(&mut f.db, id, " Coffee ").unwrap();
     assert_eq!(f.shown(id), (Some("Coffee".into()), Some("user".into())));
     assert_eq!(recompute_all(f.db.conn()).unwrap(), 0);
     assert_eq!(apply_to_batch(f.db.conn(), batch).unwrap(), 0);
     assert!(!apply_to_transaction(f.db.conn(), id).unwrap());
     assert_eq!(f.name(id).as_deref(), Some("Coffee"));
 
-    clear_user_name(&mut f.db, id).unwrap();
+    crate::edit::set_merchant(&mut f.db, id, "").unwrap();
     assert_eq!(f.shown(id), (Some("ACME COFFEE".into()), None));
 
     let missing = TransactionId::new(999);
-    assert!(matches!(
-        set_user_name(&mut f.db, missing, &name("x")),
-        Err(Error::TransactionNotFound(_))
-    ));
-    assert!(matches!(
-        clear_user_name(&mut f.db, missing),
-        Err(Error::TransactionNotFound(_))
-    ));
+    for text in ["x", ""] {
+        assert!(matches!(
+            crate::edit::set_merchant(&mut f.db, missing, text),
+            Err(crate::edit::Error::Split(
+                crate::split::Error::TransactionNotFound(_)
+            ))
+        ));
+    }
     assert!(matches!(
         apply_to_transaction(f.db.conn(), missing),
         Err(Error::TransactionNotFound(_))
@@ -662,6 +662,37 @@ fn a_stored_alias_that_no_longer_validates_is_named_by_id() {
     ));
     assert!(!err.to_string().contains("SECRET"), "{err}");
     assert!(recompute_all(f.db.conn()).is_err());
+}
+
+#[test]
+fn a_new_name_is_capped_and_a_name_stored_before_the_cap_still_loads() {
+    // At creation: 200 characters is fine, 201 or a control character
+    // isn't, and the error names neither (SLI-228).
+    let at_cap = "a".repeat(MAX_DISPLAY_NAME_LEN);
+    assert_eq!(DisplayName::new(&at_cap).unwrap().as_str(), at_cap);
+    let over = "q".repeat(MAX_DISPLAY_NAME_LEN + 1);
+    let err = DisplayName::new(&over).unwrap_err();
+    assert_eq!(err, DisplayNameError::TooLong { max: 200 });
+    assert!(!err.to_string().contains("qq"), "{err}");
+    let err = DisplayName::new("qq\u{7}qq").unwrap_err();
+    assert_eq!(err, DisplayNameError::ControlCharacter);
+    assert!(!err.to_string().contains("qq"), "{err}");
+
+    // A 300-character alias stored before the cap loads, as it is.
+    let f = Fixture::new();
+    let legacy = "L".repeat(300);
+    f.db.conn()
+        .execute(
+            "INSERT INTO merchant_alias (match_kind, pattern, display_name) \
+             VALUES ('exact', 'LEGACY', ?1)",
+            [&legacy],
+        )
+        .unwrap();
+    let aliases = list(&f.db).unwrap();
+    assert_eq!(aliases.len(), 1);
+    assert_eq!(aliases[0].definition().name().as_str(), legacy);
+    assert_eq!(get(&f.db, aliases[0].id()).unwrap(), aliases[0]);
+    recompute_all(f.db.conn()).unwrap();
 }
 
 /// A database at the version before merchant names, with three imported

@@ -189,7 +189,7 @@ pub use store::{
     InvalidRule, StoreError, StoredRule, create, create_at, create_from, delete, get, list,
     move_to, update,
 };
-pub(crate) use store::{create_at_in, load_all};
+pub(crate) use store::{check_merchant, create_at_in, load_all};
 
 /// A key that isn't one of an enum's stored keys.
 ///

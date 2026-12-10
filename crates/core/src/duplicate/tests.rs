@@ -8,11 +8,11 @@ use tempfile::TempDir;
 use super::*;
 use crate::account::{AccountKind, NewAccount};
 use crate::change::{BatchStatus, MerchantValue};
+use crate::edit;
 use crate::exclusion;
 use crate::import::{self, Committed};
 use crate::manual::{self, ManualTransaction};
 use crate::money::{Currency, Money};
-use crate::note;
 use crate::statement::{SourceFormat, SourceLocation, Statement, StatementLine};
 use crate::tag::{self, TagName};
 
@@ -815,9 +815,9 @@ fn a_merge_carries_what_the_user_set_and_undo_takes_it_back() {
     let mut f = Fixture::new();
     let cash = f.manual(5, -1250, "Weekly shop");
     f.set_category(cash, "food.groceries", "user");
-    note::set(&mut f.db, cash, "Big shop").unwrap();
+    edit::set_note(&mut f.db, cash, "Big shop").unwrap();
     let tag = tag::create(&mut f.db, &TagName::new("Holiday").unwrap(), false).unwrap();
-    tag::add_to_transaction(&mut f.db, cash, tag).unwrap();
+    edit::add_tag(&mut f.db, cash, tag).unwrap();
     f.db.conn()
         .execute(
             "UPDATE \"transaction\" SET reimbursable = 1, merchant_display = 'Tesco', \
@@ -894,7 +894,7 @@ fn a_merge_carries_a_split_and_never_overwrites_the_kept_rows_own_values() {
     let mut f = Fixture::new();
     let cash = f.manual(5, -1000, "Shop");
     let groceries = f.category("food.groceries");
-    split::set(
+    edit::set_split(
         &mut f.db,
         cash,
         &[
@@ -928,10 +928,10 @@ fn a_merge_carries_a_split_and_never_overwrites_the_kept_rows_own_values() {
     let mut f = Fixture::new();
     let cash = f.manual(5, -1000, "Shop");
     f.set_category(cash, "food.groceries", "user");
-    note::set(&mut f.db, cash, "Theirs").unwrap();
+    edit::set_note(&mut f.db, cash, "Theirs").unwrap();
     let (rows, found) = f.import_and_detect(SourceFormat::Csv, &[line(5, -1000, "SHOP")]);
     f.set_category(rows[0], "shopping", "user");
-    note::set(&mut f.db, rows[0], "Mine").unwrap();
+    edit::set_note(&mut f.db, rows[0], "Mine").unwrap();
     let merged = f.merge(&[MergeRequest::new(found[0].id)]);
     assert!(merged.merges[0].carried.is_empty());
     assert_eq!(
@@ -1035,11 +1035,11 @@ fn a_merge_refuses_excluded_rows_and_rows_that_no_longer_match() {
 fn a_merge_refuses_a_stale_preview() {
     let mut f = Fixture::new();
     let cash = f.manual(5, -500, "Shop");
-    note::set(&mut f.db, cash, "Theirs").unwrap();
+    edit::set_note(&mut f.db, cash, "Theirs").unwrap();
     let (rows, found) = f.import_and_detect(SourceFormat::Csv, &[line(5, -500, "SHOP A")]);
     let preview = merge_preview(&f.db, &[MergeRequest::new(found[0].id)]).unwrap();
     assert_eq!(preview.merges[0].carried, [Field::UserNote]);
-    note::set(&mut f.db, rows[0], "Mine").unwrap();
+    edit::set_note(&mut f.db, rows[0], "Mine").unwrap();
     assert!(matches!(merge(&mut f.db, &preview), Err(Error::Stale)));
     assert_eq!(
         get(&f.db, found[0].id).unwrap().status,
@@ -1567,4 +1567,39 @@ fn the_rebuilt_table_keeps_its_rows_columns_indexes_and_triggers() {
         })
         .unwrap();
     assert_eq!(problems, 0);
+}
+
+/// SLI-174: a merge keeps both rows' change logs (neither row is deleted),
+/// logs what it carried and the duplicate's exclusion under its batch, and
+/// its preview logs nothing.
+#[test]
+fn a_merge_keeps_both_rows_logs_and_logs_what_it_changed() {
+    let mut f = Fixture::new();
+    let cash = f.manual(5, -1250, "Weekly shop");
+    edit::set_note(&mut f.db, cash, "Big shop").unwrap();
+    let (rows, found) = f.import_and_detect(SourceFormat::Csv, &[line(6, -1250, "TESCO 123")]);
+    let bank = rows[0];
+    edit::set_merchant(&mut f.db, bank, "Tesco").unwrap();
+    let logged = |f: &Fixture| -> Vec<(TransactionId, String, Option<ChangeBatchId>)> {
+        let mut statement =
+            f.db.conn()
+                .prepare("SELECT transaction_id, field, batch_id FROM transaction_log ORDER BY id")
+                .unwrap();
+        statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    let before = logged(&f);
+    assert_eq!(before.len(), 2);
+
+    let preview = merge_preview(&f.db, &[MergeRequest::new(found[0].id)]).unwrap();
+    assert_eq!(logged(&f), before);
+    let merged = merge(&mut f.db, &preview).unwrap();
+
+    let mut after = before.clone();
+    after.push((cash, "exclusion".into(), Some(merged.batch)));
+    after.push((bank, "user_note".into(), Some(merged.batch)));
+    assert_eq!(logged(&f), after);
 }

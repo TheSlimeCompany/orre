@@ -8,7 +8,7 @@ use super::*;
 use crate::account::{self, AccountKind, NewAccount};
 use crate::db::Database;
 use crate::manual::{self, ManualTransaction};
-use crate::split::{self, SplitLine};
+use crate::split::SplitLine;
 
 const ACCOUNT: AccountId = AccountId::new(1);
 
@@ -696,7 +696,7 @@ fn a_split_transaction_counts_once_with_its_whole_amount() {
     let ids = fixture.monthly(date(2025, 1, 10), 3, -3000, "Phone Shop");
     let groceries = CategoryKey::new("food.groceries").unwrap();
     let key = |text| CategoryKey::new(text).unwrap();
-    split::set(
+    crate::edit::set_split(
         &mut fixture.db,
         ids[1],
         &[
@@ -705,7 +705,7 @@ fn a_split_transaction_counts_once_with_its_whole_amount() {
         ],
     )
     .unwrap();
-    split::set(
+    crate::edit::set_split(
         &mut fixture.db,
         ids[2],
         &[

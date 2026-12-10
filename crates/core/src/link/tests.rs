@@ -6,9 +6,19 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::account::{self, AccountKind, NewAccount};
+use crate::edit;
 use crate::exclusion::{self, ExclusionReason};
 use crate::manual;
 use crate::split::{self, SplitLine};
+
+/// `transaction`'s split line IDs, in order.
+fn line_ids(db: &Database, transaction: TransactionId) -> Vec<crate::id::SplitId> {
+    split::lines(db, transaction)
+        .unwrap()
+        .into_iter()
+        .map(|line| line.id)
+        .collect()
+}
 
 fn gbp(minor: i64) -> Money {
     Money::new(minor, Currency::GBP)
@@ -360,7 +370,7 @@ fn a_refund_of_a_split_purchase_is_divided_by_largest_remainder() {
     let mut fixture = Fixture::new();
     let key = |key: &str| Some(crate::category::CategoryKey::new(key).unwrap());
     let purchase = fixture.row(day(11, 1), -1000, "Shop", None);
-    split::set(
+    edit::set_split(
         &mut fixture.db,
         purchase,
         &[
@@ -385,7 +395,7 @@ fn a_refund_of_a_split_purchase_is_divided_by_largest_remainder() {
 
     // Three lines of 1 and a refund of 2: no line gets more than it had.
     let small = fixture.row(day(11, 1), -3, "Shop", None);
-    split::set(
+    edit::set_split(
         &mut fixture.db,
         small,
         &[
@@ -408,7 +418,7 @@ fn a_refund_of_a_split_purchase_is_divided_by_largest_remainder() {
     fixture.assert_ledger_sums();
 
     // Splitting the purchase again moves the refund with it.
-    split::set(
+    edit::set_split(
         &mut fixture.db,
         purchase,
         &[
@@ -432,8 +442,8 @@ fn a_linked_inflow_isnt_split() {
         SplitLine::new(gbp(500), None),
     ];
     assert!(matches!(
-        split::set(&mut fixture.db, refund, &lines),
-        Err(split::Error::Linked(id)) if id == refund
+        edit::set_split(&mut fixture.db, refund, &lines),
+        Err(edit::Error::Split(split::Error::Linked(id))) if id == refund
     ));
 
     // A suggestion doesn't stand in the way: splitting drops it.
@@ -441,7 +451,7 @@ fn a_linked_inflow_isnt_split() {
     let other = fixture.row(day(11, 3), 1000, "Other", None);
     // The refund's pair is linked already, so only the other is suggested.
     assert_eq!(suggest_all(fixture.conn()).unwrap(), 1);
-    split::set(&mut fixture.db, other, &lines).unwrap();
+    edit::set_split(&mut fixture.db, other, &lines).unwrap();
     assert!(fixture.statuses().iter().all(|link| link.1 != other.get()));
 }
 
@@ -491,7 +501,7 @@ fn spending_is_my_share_and_owed_is_the_rest() {
     // A split line shares on its own.
     let dinner = fixture.row(day(11, 9), -6000, "Bistro", None);
     let key = |key: &str| Some(crate::category::CategoryKey::new(key).unwrap());
-    let ids = split::set(
+    edit::set_split(
         &mut fixture.db,
         dinner,
         &[
@@ -500,6 +510,7 @@ fn spending_is_my_share_and_owed_is_the_rest() {
         ],
     )
     .unwrap();
+    let ids = line_ids(&fixture.db, dinner);
     set_line_share(
         &mut fixture.db,
         ids[0],
@@ -599,7 +610,7 @@ fn sharing_is_checked() {
     // A split purchase shares per line, and not while claimed as a whole.
     let key = |key: &str| Some(crate::category::CategoryKey::new(key).unwrap());
     let split_row = fixture.row(day(11, 8), -1000, "Shop", None);
-    let ids = split::set(
+    edit::set_split(
         &mut fixture.db,
         split_row,
         &[
@@ -608,6 +619,7 @@ fn sharing_is_checked() {
         ],
     )
     .unwrap();
+    let ids = line_ids(&fixture.db, split_row);
     assert!(matches!(
         set_sharing(&mut fixture.db, split_row, &shared(-500)),
         Err(Error::Split(_))

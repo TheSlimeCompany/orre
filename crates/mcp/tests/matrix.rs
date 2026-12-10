@@ -27,6 +27,7 @@
 mod support;
 
 use std::collections::BTreeSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use orre_core::access_log::Outcome;
 use orre_mcp::registry::Writes;
@@ -338,4 +339,158 @@ async fn every_tool_at_every_level() {
         filed.iter().all(|s| s.source_client == CLIENT),
         "{filed:#?}"
     );
+}
+
+/// The tables an edit writes: a transaction, its split, tags and links,
+/// the change batches and the change log (SLI-174 F3).
+const EDIT_TABLES: [&str; 6] = [
+    "transaction",
+    "transaction_split",
+    "transaction_tag",
+    "transaction_link",
+    "change_item",
+    "transaction_log",
+];
+
+/// Each of [`EDIT_TABLES`]: its row count and a hash of its rows.
+fn edit_table_hashes(fixture: &Fixture) -> Vec<(&'static str, usize, u64)> {
+    let all = outside_inbox(fixture);
+    EDIT_TABLES
+        .iter()
+        .map(|table| {
+            let rows = &all[*table];
+            let mut hasher = DefaultHasher::new();
+            rows.hash(&mut hasher);
+            (*table, rows.len(), hasher.finish())
+        })
+        .collect()
+}
+
+/// SLI-174 F3: no tool, at the highest level, changes a transaction, its
+/// split, tags or links, a change batch or the change log. The fixture's
+/// own edits are logged, so a tool that touched the log would show.
+#[tokio::test]
+async fn no_tool_changes_a_transaction_or_its_log() {
+    let fixture = Fixture::new();
+    let ids = seed(&fixture);
+    fixture.set_client(CLIENT, Standard);
+    let before = edit_table_hashes(&fixture);
+    for (table, rows, _) in &before {
+        assert!(*rows > 0, "the fixture has no {table} row to protect");
+    }
+
+    let client = fixture.connect(CLIENT, Standard).await;
+    for entry in MATRIX {
+        client.call_ok(entry.tool, (entry.args)(&ids)).await;
+        assert_eq!(edit_table_hashes(&fixture), before, "{} wrote", entry.tool);
+    }
+    client.close().await;
+}
+
+/// The core modules the server names today. A new one fails
+/// [`the_server_names_no_edit_path_or_the_change_log`] until it is checked
+/// for writes and added here.
+const CORE_MODULES: &[&str] = &[
+    "access_log",
+    "account",
+    "backup",
+    "budget",
+    "category",
+    "db",
+    "envelope",
+    "id",
+    "inbox",
+    "link",
+    "mcp_client",
+    "merchant",
+    "money",
+    "recurring",
+    "reporting",
+    "rule",
+    "schedule",
+    "setting",
+    "tag",
+];
+
+/// What the server must never name: the change log, and every path that
+/// edits a transaction.
+const NEVER_NAMED: &[&str] = &[
+    "change_log",
+    "transaction_log",
+    "edit::",
+    "change::",
+    "manual::",
+    "exclusion::",
+    "removal::",
+    "import::",
+    "duplicate::",
+    "split::",
+    "note::",
+    "rule::apply",
+    "commit_apply",
+    "inbox::approve",
+    "inbox::own",
+    "approve(",
+    "approve_all",
+    "recategorize",
+    "link_as_refund",
+    "undo_refund_linked",
+    "link::create",
+    "link::confirm",
+    "link::reject",
+    "link::set_sharing",
+    "link::rename_label",
+    "link::delete",
+];
+
+/// The server's `.rs` files with their comments taken out.
+fn server_code() -> Vec<(std::path::PathBuf, String)> {
+    let mut files = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+    let mut code = Vec::new();
+    while let Some(path) = files.pop() {
+        if path.is_dir() {
+            files.extend(
+                std::fs::read_dir(&path)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path()),
+            );
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let lines: Vec<&str> = text
+                .lines()
+                .map(|line| line.find("//").map_or(line, |at| &line[..at]))
+                .collect();
+            code.push((path, lines.join("\n")));
+        }
+    }
+    code
+}
+
+/// SLI-174 F3: the server reaches core only through the modules it reads
+/// and files suggestions with, and never names the change log or an edit.
+#[test]
+fn the_server_names_no_edit_path_or_the_change_log() {
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let code = server_code();
+    assert!(code.len() > 5, "only {} source files found", code.len());
+    let mut found = Vec::new();
+    for (path, text) in &code {
+        for (at, _) in text.match_indices("orre_core::") {
+            let module: String = text[at + "orre_core::".len()..]
+                .chars()
+                .take_while(|c| ident(*c))
+                .collect();
+            if !CORE_MODULES.contains(&module.as_str()) {
+                found.push(format!("{}: orre_core::{module}", path.display()));
+            }
+        }
+        for never in NEVER_NAMED {
+            for (at, _) in text.match_indices(never) {
+                if !text[..at].chars().next_back().is_some_and(ident) {
+                    found.push(format!("{}: {never}", path.display()));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "{found:#?}");
 }
