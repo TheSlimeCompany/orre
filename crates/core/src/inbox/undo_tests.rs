@@ -326,8 +326,8 @@ fn a_rule_edited_since_keeps_the_rule_and_its_history() {
     assert_eq!(
         undone.parts,
         [
-            kept(Part::Rule, 1, Kept::EditedByUser),
-            kept(Part::HistoryBatch, 1, Kept::EditedByUser)
+            kept(Part::HistoryBatch, 1, Kept::EditedByUser),
+            kept(Part::Rule, 1, Kept::EditedByUser)
         ]
     );
     assert_eq!(dump(&f), before);
@@ -354,6 +354,77 @@ fn a_rule_edited_since_without_history_is_kept() {
 
     assert_eq!(undone.parts, [kept(Part::Rule, 1, Kept::EditedByUser)]);
     assert_eq!(rule_count(&f), 1);
+}
+
+#[test]
+fn a_rule_whose_history_was_undone_on_its_own_is_still_deleted() {
+    let mut f = Fixture::new();
+    let a = f.row(day(1), -1200, "Tesco", None);
+    let id = f.file(SuggestionKind::Rule, grocery_rule("Tesco"));
+    let Applied::Rule {
+        history: Some(batch),
+        ..
+    } = approve_it(&mut f, id, HISTORY)
+    else {
+        panic!("expected a history batch");
+    };
+    crate::change::undo(&mut f.db, batch).unwrap();
+    assert_eq!(f.category_of(a), None);
+
+    let undone = undo_approval(&mut f.db, id).unwrap();
+
+    assert_eq!(
+        undone.parts,
+        [
+            kept(Part::HistoryBatch, 1, Kept::AlreadyReversed),
+            reversed(Part::Rule, 1)
+        ]
+    );
+    assert_eq!(rule_count(&f), 0);
+    assert_still_approved(&f, id, 0);
+    assert_second_undo_refused(&mut f, id);
+}
+
+#[test]
+fn a_rule_the_user_deleted_is_gone_and_its_history_still_reversed() {
+    let mut f = Fixture::new();
+    let a = f.row(day(1), -1200, "Tesco", None);
+    let id = f.file(SuggestionKind::Rule, grocery_rule("Tesco"));
+    let applied = approve_it(&mut f, id, HISTORY);
+    // Deleting a rule keeps the categories it set.
+    crate::rule::delete(&mut f.db, rule_id(&applied)).unwrap();
+    assert_eq!(f.category_of(a).as_deref(), Some("food.groceries"));
+
+    let undone = undo_approval(&mut f.db, id).unwrap();
+
+    assert_eq!(
+        undone.parts,
+        [
+            reversed(Part::HistoryBatch, 1),
+            kept(Part::Rule, 1, Kept::Gone)
+        ]
+    );
+    assert_eq!(f.category_of(a), None);
+    assert_second_undo_refused(&mut f, id);
+}
+
+#[test]
+fn a_row_the_user_deleted_leaves_nothing_to_undo() {
+    let mut f = Fixture::new();
+    f.row(day(1), -350, "COFFEE", None);
+    let alias = f.file(
+        SuggestionKind::MerchantAlias,
+        json!({"pattern": "COFFEE", "display_name": "Corner Café"}),
+    );
+    let applied = approve_it(&mut f, alias, ApproveOptions::default());
+    crate::merchant::delete(&mut f.db, alias_id(&applied)).unwrap();
+    let rule = f.file(SuggestionKind::Rule, grocery_rule("Tesco"));
+    let applied = approve_it(&mut f, rule, ApproveOptions::default());
+    crate::rule::delete(&mut f.db, rule_id(&applied)).unwrap();
+
+    // Each approval's only part is gone: nothing is left to reverse.
+    assert_second_undo_refused(&mut f, alias);
+    assert_second_undo_refused(&mut f, rule);
 }
 
 #[test]

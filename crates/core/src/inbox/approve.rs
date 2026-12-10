@@ -166,8 +166,8 @@ pub enum ApproveError {
         status: SuggestionStatus,
     },
 
-    /// [`undo_approval`](super::undo_approval): the approval is undone
-    /// already (or what it made is gone).
+    /// [`undo_approval`](super::undo_approval): nothing is left to
+    /// reverse, every part already reversed or gone (undone already).
     #[error("suggestion {0}'s approval is already undone")]
     AlreadyUndone(SuggestionId),
 

@@ -292,14 +292,20 @@ Undo bar. No migration.
 4. **Refund links.** Approval records `replaced`: the link rows `link::create_in`
    confirmed in place, deleted or pruned, as `link_as_refund` keeps them. Undo puts them
    back under their own IDs where they still fit. An older record only deletes the link.
-5. **Changed since: kept, reported.** A category changed since, a pair unpaired or
-   re-legged, a link whose status, kind, sides or amount differ: that part is left as it
-   is and reported `Kept { why: ChangedSince }`, not an error. A rule or alias whose
-   definition differs from the suggestion's (or a rule deleted) is kept with what it
-   set, `Kept { why: EditedByUser }`; its history batch isn't reversed.
-6. **A second undo is refused** (`ApproveError::AlreadyUndone`), told from what is stored
-   now, with no new column: the batch `undone` (categorisation, rule with history); the
-   rule or alias row gone; the link row gone or back as the suggestion it replaced; a made
-   group gone, a detected one back in `suggested`. IDs are never reused (AUTOINCREMENT). A
-   categorisation that changed nothing has no batch: its undo succeeds as a no-op every
-   time. A row the user deleted themselves reads as already undone.
+5. **Reverse what still belongs to the approval; report the rest as kept.** Each part is
+   reversed, or reported `Outcome::Kept` with why, told from what is stored now (no new
+   column): `ChangedSince` (a category set again, a pair unpaired or re-legged, a link
+   whose status, kind, sides or amount differ), `EditedByUser` (a rule or alias whose
+   definition differs from the suggestion's: it stays with what it set, so an edited
+   rule's history batch isn't reversed), `AlreadyReversed` (a batch undone on its own, a
+   detected pair back in `suggested`, a suggestion confirmed in place back as it was) and
+   `Gone` (a rule, alias, link or made group deleted). A rule whose history batch was
+   undone on its own is still deleted. A rule the user deleted is `Gone`, and its history
+   batch is still reversed: deleting a rule keeps what it set, so those categories still
+   belong to the approval, and `change::undo_in` keeps any row changed since.
+6. **`ApproveError::AlreadyUndone` only when nothing is left**: every part already
+   reversed or gone, as after an undo (a second undo is refused). IDs are never reused
+   (AUTOINCREMENT), so a gone row stays gone. A categorisation that changed nothing has
+   no batch and no parts: its undo succeeds as a no-op every time. A pair or link
+   confirmed again by hand after an undo reads as approved again; the Undo bar offers
+   undo once (SLI-165).

@@ -13,9 +13,10 @@
 //!
 //! - `categorization`: [`change::undo_in`] on its batch, which keeps any row
 //!   changed since.
-//! - `rule`: when the rule is as approved, [`change::undo_in`] on its apply
-//!   to history first, then the rule is deleted. A rule the user edited or
-//!   deleted since is kept, and so are the categories it set.
+//! - `rule`: [`change::undo_in`] on its apply to history first, then the
+//!   rule is deleted when it is as approved. A rule the user edited is kept,
+//!   and so are the categories it set; one the user deleted is gone, and
+//!   its history is still reversed.
 //! - `transfer_pair`: a pair the approval made is dissolved (both legs back
 //!   in no group); detection's pair it confirmed goes back to suggested
 //!   ([`transfer::undo_in`]), as does one from an approval recorded before
@@ -27,11 +28,14 @@
 //!   the `links` change logged; an approval recorded before SLI-224 only
 //!   deletes the link.
 //!
-//! A pair or link that changed since the approval is left as it is and
-//! reported kept ([`Outcome::Kept`]), like a category changed since. A
-//! second undo is refused ([`ApproveError::AlreadyUndone`]), told from what
-//! is stored now: the batch undone, or what the approval made gone (or
-//! back as it was). Nothing here logs transaction text.
+//! Whatever still belongs to the approval is reversed; every other part is
+//! reported kept ([`Outcome::Kept`]) with why: changed since (a category
+//! set again, the pair unpaired, the link changed), edited by the user (a
+//! rule or merchant name), already reversed (a batch undone on its own, a
+//! row back as it was) or gone (a row deleted). Told from what is stored
+//! now. Only when no part has anything left to reverse, every part already
+//! reversed or gone, is the undo refused ([`ApproveError::AlreadyUndone`]):
+//! a second undo is. Nothing here logs transaction text.
 
 use rusqlite::{Connection, TransactionBehavior};
 
@@ -41,10 +45,9 @@ use super::approve::{
 };
 use super::payload::{RefundLink, TransferPair};
 use super::{ApproveError, Error, Payload, SuggestionId, SuggestionKind, SuggestionStatus, get_in};
-use crate::change::{self, BatchStatus};
+use crate::change::{self, BatchInfo, BatchStatus};
 use crate::change_log::Source;
 use crate::db::Database;
-use crate::id::ChangeBatchId;
 use crate::link::LinkStatus;
 use crate::merchant::{self, AliasDefinition};
 use crate::rule::{self, RuleDefinition, StoreError};
@@ -106,9 +109,14 @@ pub enum Kept {
     /// unpaired, the link changed), or what the old value names is gone or
     /// no longer fits.
     ChangedSince,
-    /// The user edited or deleted the rule or merchant name since: their
-    /// version stays, with what it set.
+    /// The user edited the rule or merchant name since: their version
+    /// stays, with what it set.
     EditedByUser,
+    /// Already as it was before the approval: its batch undone on its own,
+    /// or the row back as it was (an undo done before).
+    AlreadyReversed,
+    /// The row is gone: deleted since, by the user or with a transaction.
+    Gone,
 }
 
 impl UndonePart {
@@ -125,13 +133,26 @@ impl UndonePart {
             outcome: Outcome::Kept { count, why },
         }
     }
+
+    /// Whether the part has nothing left to reverse: already reversed, or
+    /// gone.
+    const fn nothing_left(&self) -> bool {
+        matches!(
+            self.outcome,
+            Outcome::Kept {
+                why: Kept::AlreadyReversed | Kept::Gone,
+                ..
+            }
+        )
+    }
 }
 
 /// Undoes approved suggestion `id` (module docs), in one DB transaction.
 /// The suggestion stays approved. A pending or rejected suggestion is
 /// [`ApproveError::NotApproved`]; one approved by another decision,
-/// [`ApproveError::Settled`]; an approval undone already,
-/// [`ApproveError::AlreadyUndone`]. On any error nothing is written.
+/// [`ApproveError::Settled`]; one with nothing left to reverse (undone
+/// already), [`ApproveError::AlreadyUndone`]. On any error nothing is
+/// written.
 pub fn undo_approval(db: &mut Database, id: SuggestionId) -> Result<UndoneApproval, ApproveError> {
     let source = db.source();
     let tx = db
@@ -167,22 +188,28 @@ fn undo_approval_in(
     let record = Record::parse(suggestion.kind, &applied).ok_or(Error::Corrupt(id))?;
     let parts = match (&suggestion.payload, record) {
         (Payload::Categorization(_), Record::Categorized(record)) => {
-            categorization(conn, source, id, &record)?
+            categorization(conn, source, &record)?
         }
         (Payload::Rule(definition), Record::Rule(record)) => {
-            rule(conn, source, id, definition, &record)?
+            rule(conn, source, definition, &record)?
         }
         (Payload::TransferPair(pair), Record::TransferPair(record)) => {
-            transfer_pair(conn, id, pair, &record)?
+            transfer_pair(conn, pair, &record)?
         }
         (Payload::MerchantAlias(alias), Record::MerchantAlias(record)) => {
-            merchant_alias(conn, id, alias, &record)?
+            merchant_alias(conn, alias, &record)?
         }
         (Payload::RefundLink(refund), Record::RefundLink(record)) => {
-            refund_link(conn, source, id, refund, &record)?
+            refund_link(conn, source, refund, &record)?
         }
         _ => return Err(Error::Corrupt(id).into()),
     };
+    // Nothing reversed and nothing kept for a change: undone already. (A
+    // categorisation that changed nothing has no parts and undoes as
+    // nothing.) Whatever was written rolls back with the error.
+    if !parts.is_empty() && parts.iter().all(UndonePart::nothing_left) {
+        return Err(ApproveError::AlreadyUndone(id));
+    }
     Ok(UndoneApproval {
         id,
         kind: suggestion.kind,
@@ -191,18 +218,22 @@ fn undo_approval_in(
 }
 
 /// Undoes `batch` ([`change::undo_in`]) as part `what`: the rows put back,
-/// and those kept because they changed since.
+/// and those kept because they changed since. A batch undone on its own is
+/// kept as already reversed.
 fn undo_batch(
     conn: &Connection,
     source: Source,
-    id: SuggestionId,
-    batch: ChangeBatchId,
+    batch: &BatchInfo,
     what: Part,
 ) -> Result<Vec<UndonePart>, ApproveError> {
-    let summary = match change::undo_in(conn, source, batch) {
-        Err(change::Error::AlreadyUndone(_)) => return Err(ApproveError::AlreadyUndone(id)),
-        other => other?,
-    };
+    if batch.status == BatchStatus::Undone {
+        return Ok(vec![UndonePart::kept(
+            what,
+            batch.transactions,
+            Kept::AlreadyReversed,
+        )]);
+    }
+    let summary = change::undo_in(conn, source, batch.id)?;
     let mut parts = vec![UndonePart::reversed(what, summary.restored)];
     if summary.changed_since > 0 {
         parts.push(UndonePart::kept(
@@ -217,98 +248,89 @@ fn undo_batch(
 fn categorization(
     conn: &Connection,
     source: Source,
-    id: SuggestionId,
     record: &CategorizedRecord,
 ) -> Result<Vec<UndonePart>, ApproveError> {
     match record.change_batch_id {
-        Some(batch) => undo_batch(conn, source, id, batch, Part::Categories),
+        Some(batch) => {
+            let batch = change::load_batch(conn, batch)?;
+            undo_batch(conn, source, &batch, Part::Categories)
+        }
         // The approval changed nothing.
         None => Ok(Vec::new()),
     }
 }
 
+/// The rule is reversed (deleted) when it is as approved, kept when the
+/// user edited it (R5: then its history is theirs too and stays), and gone
+/// when deleted. The history batch still belongs to the approval when the
+/// rule was deleted: deleting a rule keeps what it set, and
+/// [`change::undo_in`] keeps any row changed since.
 fn rule(
     conn: &Connection,
     source: Source,
-    id: SuggestionId,
     definition: &RuleDefinition,
     record: &RuleRecord,
 ) -> Result<Vec<UndonePart>, ApproveError> {
-    let history = match record.history_batch_id {
-        Some(batch) => {
-            let info = change::load_batch(conn, batch)?;
-            if info.status == BatchStatus::Undone {
-                return Err(ApproveError::AlreadyUndone(id));
-            }
-            Some(info)
-        }
-        None => None,
-    };
+    let history = record
+        .history_batch_id
+        .map(|batch| change::load_batch(conn, batch))
+        .transpose()?;
+    // Some(whether it is as approved), or None when it is gone.
     let as_approved = match rule::get_in(conn, record.rule_id) {
-        Ok(stored) => stored.definition() == definition,
-        // Without a history batch, the rule gone is the undo done.
-        Err(StoreError::NotFound(_)) if history.is_none() => {
-            return Err(ApproveError::AlreadyUndone(id));
-        }
-        Err(StoreError::NotFound(_)) => false,
+        Ok(stored) => Some(stored.definition() == definition),
+        Err(StoreError::NotFound(_)) => None,
         Err(error) => return Err(error.into()),
     };
-    if !as_approved {
-        let mut parts = vec![UndonePart::kept(Part::Rule, 1, Kept::EditedByUser)];
-        if let Some(info) = history {
-            parts.push(UndonePart::kept(
+    let mut parts = match &history {
+        Some(batch) if as_approved == Some(false) && batch.status != BatchStatus::Undone => {
+            vec![UndonePart::kept(
                 Part::HistoryBatch,
-                info.transactions,
+                batch.transactions,
                 Kept::EditedByUser,
-            ));
+            )]
         }
-        return Ok(parts);
-    }
-    let mut parts = match history {
-        Some(info) => undo_batch(conn, source, id, info.id, Part::HistoryBatch)?,
+        Some(batch) => undo_batch(conn, source, batch, Part::HistoryBatch)?,
         None => Vec::new(),
     };
-    rule::delete_in(conn, record.rule_id)?;
-    parts.push(UndonePart::reversed(Part::Rule, 1));
+    parts.push(match as_approved {
+        Some(true) => {
+            rule::delete_in(conn, record.rule_id)?;
+            UndonePart::reversed(Part::Rule, 1)
+        }
+        Some(false) => UndonePart::kept(Part::Rule, 1, Kept::EditedByUser),
+        None => UndonePart::kept(Part::Rule, 1, Kept::Gone),
+    });
     Ok(parts)
 }
 
 fn transfer_pair(
     conn: &Connection,
-    id: SuggestionId,
     pair: &TransferPair,
     record: &TransferRecord,
 ) -> Result<Vec<UndonePart>, ApproveError> {
     let group = record.transfer_group_id;
     let mut legs = [pair.outflow, pair.inflow];
     legs.sort();
-    let kept = || -> Result<Vec<UndonePart>, ApproveError> {
-        Ok(vec![UndonePart::kept(
-            Part::TransferPair,
-            1,
-            Kept::ChangedSince,
-        )])
+    let part = |outcome| -> Result<Vec<UndonePart>, ApproveError> {
+        Ok(vec![UndonePart {
+            what: Part::TransferPair,
+            outcome,
+        }])
     };
-    let reversed = || -> Result<Vec<UndonePart>, ApproveError> {
-        Ok(vec![UndonePart::reversed(Part::TransferPair, 1)])
-    };
+    let kept = |why| part(Outcome::Kept { count: 1, why });
     let Some(stored) = transfer::load_group(conn, group)? else {
-        // Dissolving is how an approval that made the group is undone.
-        return match record.created_group {
-            Some(true) => Err(ApproveError::AlreadyUndone(id)),
-            _ => kept(),
-        };
+        return kept(Kept::Gone);
     };
     let same_legs = stored.transactions == legs;
     if record.created_group == Some(true) {
         if stored.status != TransferStatus::Confirmed || !same_legs {
-            return kept();
+            return kept(Kept::ChangedSince);
         }
         crate::removal::dissolve_transfer_group(conn, group)?;
-        return reversed();
+        return part(Outcome::Reversed { count: 1 });
     }
     if stored.status == TransferStatus::Suggested && same_legs {
-        return Err(ApproveError::AlreadyUndone(id));
+        return kept(Kept::AlreadyReversed);
     }
     let confirmed = transfer::Decision {
         group,
@@ -316,29 +338,27 @@ fn transfer_pair(
         transactions: legs,
     };
     match transfer::undo_in(conn, &confirmed) {
-        Ok(()) => reversed(),
-        Err(transfer::Error::Changed(_)) => kept(),
+        Ok(()) => part(Outcome::Reversed { count: 1 }),
+        Err(transfer::Error::Changed(_)) => kept(Kept::ChangedSince),
         Err(error) => Err(error.into()),
     }
 }
 
 fn merchant_alias(
     conn: &Connection,
-    id: SuggestionId,
     alias: &AliasDefinition,
     record: &AliasRecord,
 ) -> Result<Vec<UndonePart>, ApproveError> {
+    let kept = |why| -> Result<Vec<UndonePart>, ApproveError> {
+        Ok(vec![UndonePart::kept(Part::MerchantAlias, 1, why)])
+    };
     let stored = match merchant::get_in(conn, record.merchant_alias_id) {
         Ok(stored) => stored,
-        Err(merchant::Error::NotFound(_)) => return Err(ApproveError::AlreadyUndone(id)),
+        Err(merchant::Error::NotFound(_)) => return kept(Kept::Gone),
         Err(error) => return Err(error.into()),
     };
     if stored.definition() != alias {
-        return Ok(vec![UndonePart::kept(
-            Part::MerchantAlias,
-            1,
-            Kept::EditedByUser,
-        )]);
+        return kept(Kept::EditedByUser);
     }
     merchant::delete_in(conn, record.merchant_alias_id)?;
     Ok(vec![UndonePart::reversed(Part::MerchantAlias, 1)])
@@ -347,18 +367,37 @@ fn merchant_alias(
 fn refund_link(
     conn: &Connection,
     source: Source,
-    id: SuggestionId,
     refund: &RefundLink,
     record: &LinkRecord,
 ) -> Result<Vec<UndonePart>, ApproveError> {
     let replaced = record.replaced.as_deref().unwrap_or_default();
-    let Some(stored) = LinkRow::load(conn, record.link_id)? else {
-        return Err(ApproveError::AlreadyUndone(id));
+    // Gone, or a suggestion the approval confirmed in place back as it was:
+    // nothing is put back, and each replaced row is as it is.
+    let stored = match LinkRow::load(conn, record.link_id)? {
+        Some(stored) if !replaced.contains(&stored) => stored,
+        other => {
+            let why = match other {
+                Some(_) => Kept::AlreadyReversed,
+                None => Kept::Gone,
+            };
+            let mut parts = vec![UndonePart::kept(Part::Link, 1, why)];
+            let mut back = 0;
+            for row in replaced {
+                if LinkRow::load(conn, row.id)?.as_ref() == Some(row) {
+                    back += 1;
+                }
+            }
+            for (count, why) in [
+                (back, Kept::AlreadyReversed),
+                (replaced.len() - back, Kept::Gone),
+            ] {
+                if count > 0 {
+                    parts.push(UndonePart::kept(Part::ReplacedLinks, count, why));
+                }
+            }
+            return Ok(parts);
+        }
     };
-    // A suggestion the approval confirmed in place is back as it was.
-    if replaced.contains(&stored) {
-        return Err(ApproveError::AlreadyUndone(id));
-    }
     let as_approved = stored.status == LinkStatus::Confirmed.as_str()
         && stored.kind == refund.kind.as_str()
         && stored.inflow == refund.refund
