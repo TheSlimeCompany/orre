@@ -1054,7 +1054,7 @@ fn save_builds_the_tags_from_the_row_as_it_is_then(cx: &mut TestAppContext) {
     // Linked behind the view's back while the row is open.
     {
         let mut db = Database::open(&ledger.path).unwrap();
-        orre_core::tag::add_to_transaction(&mut db, first, gift).unwrap();
+        orre_core::edit::add_tag(&mut db, first, gift).unwrap();
     }
     ledger.click(format!("txn-{first}-opened-save"));
     let tags: BTreeSet<_> = stored_row(&ledger.path, first).tags.into_iter().collect();
@@ -1460,4 +1460,35 @@ fn the_combobox_keeps_its_active_choice_and_its_foot_in_view(cx: &mut TestAppCon
         active.top() >= options.top() && active.bottom() <= options.bottom(),
         "the 12th choice scrolled into view: {active:?} in {options:?}"
     );
+}
+
+#[gpui_kit::test]
+fn a_refused_name_keeps_the_drafts_and_says_so(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 2);
+    let seen = wrote(&ledger.view, &mut ledger.cx);
+    let first = ledger.order()[0];
+    let before = stored_row(&ledger.path, first);
+    let batches = ledger.batches();
+    // Core refuses a name over 200 characters (`DisplayName`).
+    let long = "a".repeat(201);
+    ledger.press("space");
+    ledger.type_into("note", "Kept too");
+    ledger.type_into("name", &long);
+    ledger.press("enter");
+    assert_eq!(
+        footer_says(&mut ledger.cx).as_deref(),
+        Some("Couldn't save the row · nothing changed")
+    );
+    assert!(shows(format!("{FOOTER_ID}-failed-action"), &mut ledger.cx));
+    assert_eq!(ledger.opened(), Some(first), "the row stays open");
+    assert_eq!(ledger.draft("name"), long, "the name as typed");
+    assert_eq!(ledger.draft("note"), "Kept too", "and the note");
+    let row = stored_row(&ledger.path, first);
+    assert_eq!(
+        (row.merchant, row.merchant_set, row.note),
+        (before.merchant, before.merchant_set, before.note),
+        "nothing saved, not even the note"
+    );
+    assert_eq!(ledger.batches(), batches, "no change batch");
+    assert!(!wrote_ledger(&seen), "no Wrote");
 }
