@@ -8,9 +8,12 @@
 //! [`ChangeKind::BulkEdit`], as the table's category edits are through
 //! `inbox::own::recategorize`), so [`change::undo`] reverts it and the
 //! change history (M3.13) lists it. An edit that changes nothing records
-//! nothing and returns `None`.
+//! nothing and returns `None`. The one exception is a details save that
+//! changes a manual row's Entry ([`save_details`]): it is logged, but not
+//! undoable.
 //!
-//! Only user-facing fields change here, never an imported source field.
+//! Only user-facing fields change here, never an imported source field
+//! (a manual row's Entry is the user's own: `manual::update_in`).
 //! Splits, tags, notes and names are user text or the user's choices:
 //! nothing here logs them, and errors never quote them.
 //!
@@ -33,6 +36,9 @@
 //! - **Saving the details form**: [`save_details`] sets the display
 //!   merchant, the note and the tags (a target set) in one change batch, so
 //!   one undo reverts them together; a refused field saves none of them.
+//!   On a manual row it can change the Entry (Date, Amount, Account) in the
+//!   same DB transaction; a change batch can't hold that, so such a save
+//!   records no batch at all, and only the change log keeps it.
 //! - **Links and shares** (M3.11): [`link()`], [`confirm_links`],
 //!   [`reject_links`] (unlink, "Not a refund"), [`set_sharing`] and
 //!   [`rename_person`] run core's own `link` code, with its checks and
@@ -53,12 +59,13 @@ use std::fmt;
 use rusqlite::{Connection, TransactionBehavior};
 
 use crate::change::{
-    self, CategoryValue, ChangeKind, Field, MerchantValue, NameSource, Recorder, ShareValue,
-    SplitLineValue, Value,
+    self, CategoryValue, ChangeKind, Field, MerchantValue, NameSource, Record, Recorder,
+    ShareValue, SplitLineValue, Value,
 };
 use crate::db::Database;
 use crate::id::{ChangeBatchId, LinkId, TagId, TransactionId};
 use crate::link::{self, NewLink, ShareLabel, Sharing};
+use crate::manual;
 use crate::merchant::{DisplayName, DisplayNameError};
 use crate::note::{NoteError, UserNote};
 use crate::split::{self, SplitLine};
@@ -85,6 +92,11 @@ pub enum Error {
 
     #[error(transparent)]
     Link(#[from] link::Error),
+
+    /// An Entry edit `manual::update_in` refuses: on a row that isn't
+    /// manual ([`manual::Error::NotManual`]), or one its checks refuse.
+    #[error(transparent)]
+    Manual(#[from] manual::Error),
 
     /// A merchant name [`DisplayName::new`] refuses (not a blank one: that
     /// goes back to the derived name).
@@ -324,8 +336,12 @@ fn merchant_value(text: &str) -> Result<Value, Error> {
 /// - A tag in the set that no longer exists fails the whole save with
 ///   [`tag::Error::NotFound`] and nothing is written; the UI keeps what the
 ///   user typed.
+/// - `entry` is a manual row's Date, Amount and Account
+///   ([`manual::EntryEdit`]); any `Some` on a row that isn't manual fails
+///   the whole save.
 ///
-/// Its `Debug` shows the name and note as lengths only, never their text.
+/// Its `Debug` shows the name and note as lengths only, never their text,
+/// and of the Entry only which fields it sets, never their values.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct DetailsEdit {
     /// The display merchant as typed, as [`set_merchant`] takes it: blank
@@ -337,6 +353,9 @@ pub struct DetailsEdit {
     /// lacks are linked and the others unlinked. The current set is no
     /// change.
     pub tags: Option<BTreeSet<TagId>>,
+    /// The Entry fields to change, on a manual row only: values equal to
+    /// the stored ones are no change.
+    pub entry: Option<manual::EntryEdit>,
 }
 
 impl fmt::Debug for DetailsEdit {
@@ -352,16 +371,55 @@ impl fmt::Debug for DetailsEdit {
             .field("name", &self.name.as_ref().map(|name| Len(name.len())))
             .field("note", &self.note.as_ref().map(|note| Len(note.len())))
             .field("tags", &self.tags)
+            .field("entry", &self.entry.as_ref().map(EntryFields))
             .finish()
     }
 }
 
-/// Saves `edit` to `transaction`: its name, then its note, then its tags,
-/// in one DB transaction and one undoable change batch, so
-/// [`change::undo`] reverts them together. `None` when nothing changed.
-/// A refused field (a name over the cap or with a control character, a
-/// note over the limit, a tag that doesn't exist) saves nothing, and so does an edit of a row that isn't there, even an
-/// empty one.
+/// The names of the fields an Entry edit sets, for [`DetailsEdit`]'s
+/// `Debug`: not their values.
+struct EntryFields<'a>(&'a manual::EntryEdit);
+
+impl fmt::Debug for EntryFields<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let manual::EntryEdit {
+            date,
+            amount,
+            account,
+        } = self.0;
+        let set = [
+            ("date", date.is_some()),
+            ("amount", amount.is_some()),
+            ("account", account.is_some()),
+        ];
+        f.debug_list()
+            .entries(set.iter().filter(|(_, set)| *set).map(|(name, _)| name))
+            .finish()
+    }
+}
+
+/// Saves `edit` to `transaction` in one DB transaction: its Entry, then its
+/// name, then its note, then its tags. A refused field (a name over the cap
+/// or with a control character, a note over the limit, a tag that doesn't
+/// exist, an Entry `manual::update_in` refuses) saves nothing, and so
+/// does an edit of a row that isn't there, even an empty one. An Entry on
+/// a row that isn't manual is [`manual::Error::NotManual`], before anything
+/// is written.
+///
+/// What it records:
+///
+/// - No Entry change: the name, note and tags are one undoable change
+///   batch, so [`change::undo`] reverts them together. `None` when nothing
+///   changed.
+/// - An Entry change: no change batch at all, and `None`. The Entry is
+///   logged as `manual::update_in` logs it, and the name, note and tags
+///   in the change log under no batch. Entry values equal to the stored
+///   ones are no change.
+///
+/// The Entry goes first so that its refusals, `NotManual` included, come
+/// before any other write. Otherwise the order changes nothing: the save
+/// is one DB transaction, and the display merchant the Entry recomputes
+/// skips a name the user set and comes from text an Entry never changes.
 pub fn save_details(
     db: &mut Database,
     transaction: TransactionId,
@@ -369,20 +427,37 @@ pub fn save_details(
 ) -> Result<Option<ChangeBatchId>, Error> {
     let name = edit.name.as_deref().map(merchant_value).transpose()?;
     let note = edit.note.as_deref().map(note_value).transpose()?;
-    record(db, |conn, recorder| {
-        // A missing row is refused even when no field would change.
-        change::read(conn, transaction, Field::Tags)?;
-        if let Some(name) = name {
-            recorder.set(conn, transaction, name)?;
-        }
-        if let Some(note) = note {
-            recorder.set(conn, transaction, note)?;
-        }
-        if let Some(target) = &edit.tags {
-            set_tags(conn, recorder, transaction, target)?;
-        }
-        Ok(())
-    })
+    let source = db.source();
+    let tx = db
+        .conn_mut()
+        .transaction_with_behavior(TransactionBehavior::Immediate)?;
+    // A missing row is refused even when no field would change.
+    change::read(&tx, transaction, Field::Tags)?;
+    let entry_changed = match &edit.entry {
+        Some(entry) => manual::update_in(&tx, source, transaction, entry)?.is_some(),
+        None => false,
+    };
+    let mut recorder = Recorder::new(ChangeKind::BulkEdit);
+    if let Some(name) = name {
+        recorder.set(&tx, transaction, name)?;
+    }
+    if let Some(note) = note {
+        recorder.set(&tx, transaction, note)?;
+    }
+    if let Some(target) = &edit.tags {
+        set_tags(&tx, &mut recorder, transaction, target)?;
+    }
+    let record = if entry_changed {
+        Record::LogOnly
+    } else {
+        Record::Undoable
+    };
+    let batch = recorder.finish_as(&tx, source, record)?;
+    tx.commit()?;
+    if entry_changed {
+        tracing::info!(transaction = %transaction, "edited a manual transaction");
+    }
+    Ok(batch)
 }
 
 /// Gives `transaction` exactly the tags in `target`. Each tag it doesn't

@@ -123,6 +123,7 @@ fn saving_the_details_logs_each_field_it_changed_under_its_batch() {
         name: Some("Mine".into()),
         note: Some("lunch".into()),
         tags: Some([tag].into()),
+        entry: None,
     };
 
     // Name, note and tags: one entry each, in that order, under the batch.
@@ -160,6 +161,7 @@ fn saving_the_details_with_a_name_over_the_cap_saves_nothing() {
             name: Some(name),
             note: Some("lunch".into()),
             tags: Some([tag].into()),
+            entry: None,
         };
         let (result, log) = logged(&mut f, |db| edit::save_details(db, row, &details));
         let err = result.unwrap_err();

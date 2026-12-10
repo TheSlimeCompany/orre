@@ -525,3 +525,50 @@ fn deleting_a_paired_row_dissolves_the_pair() {
     assert!(f.exists(out));
     assert!(transfer::group_of(&f.db, out).unwrap().is_none());
 }
+
+#[test]
+fn update_in_runs_on_the_callers_transaction_and_rolls_back_with_it() {
+    let mut f = Fixture::new();
+    let cash = f.account("Cash", AccountKind::Cash);
+    let other = f.account("Other", AccountKind::Cash);
+    let mut new = entry(cash, 3, -450);
+    new.merchant = Some("Corner shop".into());
+    new.category = Some(key("food.groceries"));
+    let id = create(&mut f.db, &new).unwrap();
+    let before = f.stored(id);
+    let log = |db: &Database| -> i64 {
+        db.conn()
+            .query_row("SELECT COUNT(*) FROM transaction_log", [], |row| row.get(0))
+            .unwrap()
+    };
+    let logged = log(&f.db);
+
+    let edit = EntryEdit {
+        date: Some(day(4)),
+        amount: Some(gbp(-500)),
+        account: Some(other),
+    };
+    let tx = f.db.conn_mut().transaction().unwrap();
+    let updated = update_in(&tx, crate::change_log::Source::App, id, &edit).unwrap();
+    assert_eq!(
+        updated,
+        Some(Updated {
+            dissolved_transfer: None
+        })
+    );
+    // Inside the caller's transaction the row has changed: only the
+    // Entry fields, the rest as stored.
+    let inside: (i64, String, i64) = tx
+        .query_row(
+            "SELECT account_id, date, amount_minor FROM \"transaction\" WHERE id = ?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(inside, (other.get(), "2026-11-04".to_owned(), -500));
+    drop(tx);
+
+    assert_eq!(get(&f.db, id).unwrap(), new);
+    assert_eq!(f.stored(id), before);
+    assert_eq!(log(&f.db), logged);
+}
