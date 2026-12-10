@@ -7,8 +7,17 @@
 //!
 //! Uses GPUI's headless platform with the real text system (cosmic-text on
 //! Linux, so the bundled fonts shape as in the app) and the wgpu headless
-//! renderer, so no window or display is needed. Each screen is written at
-//! 1x and 2x:
+//! renderer, so no window or display is needed.
+//!
+//! Two optional environment variables:
+//!
+//! - `ORRE_SNAPSHOT_SIZE=<W>x<H>`: the window's logical size (default
+//!   `1440x900`), e.g. `1100x800` to check a narrow layout;
+//! - `ORRE_SNAPSHOT_ONLY=<prefix>[,<prefix>…]`: take only the snapshots
+//!   whose name starts with one of the prefixes (default: all), e.g.
+//!   `transactions,account`.
+//!
+//! Each screen is written at 1x and 2x:
 //!
 //! - `transactions`: Paper `18E-0`, one AI-suggested transaction selected;
 //! - `transactions-multi`: Paper `1NP-0`, three uncategorised rows selected;
@@ -171,8 +180,33 @@ use orre_core::db::Database;
 use orre_core::inbox::{ORRE_SOURCE, Payload};
 use orre_core::reporting::register::{Sort, SortColumn};
 
+/// The default window size, logical pixels; `ORRE_SNAPSHOT_SIZE` overrides it.
 const WIDTH: f32 = 1440.;
 const HEIGHT: f32 = 900.;
+
+/// The window size: `ORRE_SNAPSHOT_SIZE=<W>x<H>`, else 1440×900.
+fn window_size() -> Result<(f32, f32)> {
+    let Ok(value) = std::env::var("ORRE_SNAPSHOT_SIZE") else {
+        return Ok((WIDTH, HEIGHT));
+    };
+    let parsed = value
+        .split_once('x')
+        .and_then(|(w, h)| Some((w.trim().parse().ok()?, h.trim().parse().ok()?)))
+        .filter(|&(w, h): &(f32, f32)| w > 0. && h > 0.);
+    parsed.with_context(|| format!("ORRE_SNAPSHOT_SIZE={value:?} is not <W>x<H>"))
+}
+
+/// Whether `name` is wanted: it starts with one of `ORRE_SNAPSHOT_ONLY`'s
+/// comma-separated prefixes, or the variable is unset.
+fn wanted(name: &str) -> bool {
+    let Ok(only) = std::env::var("ORRE_SNAPSHOT_ONLY") else {
+        return true;
+    };
+    only.split(',')
+        .map(str::trim)
+        .filter(|prefix| !prefix.is_empty())
+        .any(|prefix| name.starts_with(prefix))
+}
 
 fn main() -> Result<()> {
     let out = PathBuf::from(
@@ -1618,8 +1652,9 @@ enum AccountStep {
     EditBalance,
 }
 
-/// Opens `build`'s view in a 1440×900 window and writes it as
-/// `<name>@1x.png` and `<name>@2x.png`.
+/// Opens `build`'s view in a 1440×900 window (or `ORRE_SNAPSHOT_SIZE`) and
+/// writes it as `<name>@1x.png` and `<name>@2x.png`; skipped when
+/// `ORRE_SNAPSHOT_ONLY` doesn't match `name`.
 fn snapshot(
     cx: &mut HeadlessAppContext,
     out: &Path,
@@ -1638,8 +1673,12 @@ fn snapshot_then(
     build: impl FnOnce(&mut Window, &mut App) -> AnyView,
     then: impl FnOnce(&mut Window, &mut App),
 ) -> Result<()> {
+    if !wanted(name) {
+        return Ok(());
+    }
+    let (width, height) = window_size()?;
     let window = cx.open_window(
-        size(gpui_kit::px(WIDTH), gpui_kit::px(HEIGHT)),
+        size(gpui_kit::px(width), gpui_kit::px(height)),
         |window, cx| {
             let view = build(window, cx);
             cx.new(|cx| gpui_kit::base::Root::new(view, window, cx))
@@ -1659,7 +1698,7 @@ fn snapshot_then(
         let full = cx
             .capture_screenshot(window.into())
             .context("capture the window")?;
-        let (w, h) = ((WIDTH * scale) as u32, (HEIGHT * scale) as u32);
+        let (w, h) = ((width * scale) as u32, (height * scale) as u32);
         let image = image::imageops::crop_imm(&full, 0, 0, w, h).to_image();
         let path = out.join(format!("{name}@{scale}x.png"));
         image.save(&path)?;
