@@ -15,17 +15,22 @@
 //! Composed for M3.16 (not drawn): the dates start at the ledger's first
 //! and last days, so the default exports everything; an empty date field
 //! means no bound; a date that doesn't read, or a filter core refuses, is
-//! said in `danger` and Export… is disabled; private tags are offered only
-//! while notes and tags are included. Opening it from Transactions with the
-//! table's filters waits for M3.3.
+//! said in `broken` in the footer's caption lane and Export… is disabled;
+//! private tags are offered only while notes and tags are included. Opening
+//! it from Transactions with the table's filters waits for M3.3.
 //!
 //! SLI-199 draws it in 0.2 where this file decides the look: the narrow
 //! dialog (600), 0.2 tokens, 0.2 field wells for the dates, 0.2 buttons,
-//! and Inter for the counts. The dialog surface, the format segmented
-//! control, the selects with their field rows and menus, the two toggles
-//! (0.2 wants a checkbox there, which doesn't exist yet) and the problem
-//! caption are shared 0.1 components and still draw 0.1; the select
-//! menu's sizes below are theirs, so they stay 0.1.
+//! and Inter for the counts. SLI-200 moves more of it onto opt-in 0.2
+//! components: the two options are `ui::checkbox` rows (the box on the
+//! left, the whole row clickable), the format control is the 30px dialog
+//! `Segmented::v0_2().in_dialog()`, and a problem takes the footer's
+//! caption lane in place of the normal caption, as
+//! `field::footer_error_caption_v0_2` (at most two lines, ending in "…"
+//! when cut, the whole text on hover then). The dialog surface and the
+//! selects with their field rows and menus are shared 0.1 components and
+//! still draw 0.1; the select menu's sizes below are theirs, so they stay
+//! 0.1. They move in SLI-178.
 
 use std::path::PathBuf;
 
@@ -47,14 +52,16 @@ use orre_core::tag::TagName;
 use crate::accounts::DialogClosed;
 use crate::format::{field_date, parse_date};
 use crate::theme::tokens as v0_1;
-use crate::theme::tokens::v0_2::{color, size, spacing, typography};
+use crate::theme::tokens::v0_2::{color, spacing, typography};
 use crate::ui::button::{Button, ButtonVariant};
+use crate::ui::checkbox::Checkbox;
 use crate::ui::dialog::Dialog;
-use crate::ui::field::{FieldRow, FieldWell, SelectField, error_caption, text_input_v0_2};
+use crate::ui::field::{
+    FieldRow, FieldWell, SelectField, footer_error_caption_v0_2, text_input_v0_2,
+};
 use crate::ui::menu::{MenuGroup, MenuOption, Select, SelectState};
 use crate::ui::segmented::Segmented;
 use crate::ui::text::TextRoleExt as _;
-use crate::ui::toggle::Toggle;
 use gpui_kit::component::Disableable as _;
 
 use super::data::ExportChoices;
@@ -503,30 +510,6 @@ impl ExportDialog {
     }
 }
 
-/// A toggle row: the label (and a `text-muted` hint) taking the width, the
-/// toggle at the end (Paper `HD5-0`).
-fn toggle_row(label: &str, hint: &str, toggle: Toggle) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(spacing::S2)
-        .h(size::CONTROL)
-        .child(
-            rich(
-                typography::LABEL,
-                color::INK,
-                vec![
-                    plain(label.to_owned()),
-                    plain(format!(" · {hint}")).color(color::MUTED),
-                ],
-            )
-            .flex_1()
-            .min_w_0(),
-        )
-        .child(toggle)
-}
-
 /// The dialog's title.
 pub const TITLE: &str = "Export transactions";
 
@@ -589,6 +572,8 @@ impl Render for ExportDialog {
                 Format::Json => "json",
             },
         )
+        .v0_2()
+        .in_dialog()
         .segment("csv", "CSV")
         .segment("json", "JSON")
         .on_choose({
@@ -648,25 +633,24 @@ impl Render for ExportDialog {
             // the 0.2 sidebar's is.
             .border_t(v0_1::size::HAIRLINE)
             .border_color(color::HAIRLINE)
-            .child(toggle_row(
-                "Excluded transactions",
-                "with their reason",
-                Toggle::new(
+            .child(
+                Checkbox::new(
                     "export-excluded",
                     self.include_excluded,
                     "Excluded transactions",
                 )
+                .hint("with their reason")
                 .on_change(
                     cx.listener(|this, on: &bool, _, cx| this.set_include_excluded(*on, cx)),
                 ),
-            ))
-            .child(toggle_row(
-                "Notes and tags",
-                "including private ones",
-                Toggle::new("export-notes", self.include_notes, "Notes and tags").on_change(
-                    cx.listener(|this, on: &bool, _, cx| this.set_include_notes(*on, cx)),
-                ),
-            ));
+            )
+            .child(
+                Checkbox::new("export-notes", self.include_notes, "Notes and tags")
+                    .hint("including private ones")
+                    .on_change(
+                        cx.listener(|this, on: &bool, _, cx| this.set_include_notes(*on, cx)),
+                    ),
+            );
         let summary = self.counts.map(|counts| {
             // Figures are Inter, never mono (DESIGN.md → "Typography",
             // `--font-mono`).
@@ -703,15 +687,19 @@ impl Render for ExportDialog {
             .body(fields)
             .body(toggles)
             .when_some(summary, |this, summary| this.body(summary))
-            .when_some(self.problem.clone(), |this, problem| {
-                this.body(error_caption(problem).id("export-problem").test_support())
-            })
-            .footer_lead(
-                div()
+            // A problem takes the footer's caption lane while it stands.
+            .footer_lead(match self.problem.clone() {
+                Some(problem) => footer_error_caption_v0_2(problem)
+                    .id("export-problem")
+                    .into_any_element(),
+                None => div()
+                    .id("export-saved")
                     .text_role(typography::META)
                     .text_color(color::MUTED)
-                    .child("Saved where you choose. Nothing is uploaded."),
-            )
+                    .child("Saved where you choose. Nothing is uploaded.")
+                    .test_support()
+                    .into_any_element(),
+            })
             .action(
                 Button::new("export-cancel", "Cancel")
                     .with_variant(ButtonVariant::V0_2Secondary)

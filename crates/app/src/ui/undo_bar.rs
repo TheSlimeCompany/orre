@@ -219,9 +219,7 @@ fn two_lane_message(
         .whitespace_nowrap()
         .text_role(typography::BODY)
         .text_color(color::TEXT)
-        .when_some(text, |this, text| {
-            this.tooltip(move |_, cx| cx.new(|_| MessageTip(text.clone())).into())
-        });
+        .when_some(text, |this, text| this.tooltip(full_text_tip(text)));
     match split {
         Some((prefix, category)) => row
             .flex()
@@ -252,7 +250,15 @@ fn two_lane_message(
 
 /// The two-lane message's tooltip: the whole message, in the tooltip look
 /// the table's suggested-transfer mark uses.
-struct MessageTip(SharedString);
+/// The tooltip builder that shows `text` in full on hover, as the undo
+/// bar's message and the 0.2 footer error caption do (SLI-166, SLI-200).
+pub(crate) fn full_text_tip(
+    text: SharedString,
+) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyView + 'static {
+    move |_, cx| cx.new(|_| MessageTip(text.clone())).into()
+}
+
+pub(crate) struct MessageTip(SharedString);
 
 #[cfg(test)]
 thread_local! {
