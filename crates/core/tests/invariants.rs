@@ -618,8 +618,7 @@ const LOG_WRITERS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-// Unlogged public link writers with no production caller: follow-up from
-// Aris, SLI-174.
+// Unlogged public link writers with no production caller: follow-up SLI-227.
 /// Public functions that change a logged field without logging it: `(file
 /// under crates/, fn, writes directly)`. Only `delete` has SQL of its own
 /// the scan sees; the others write through a `*_in` function
