@@ -764,7 +764,7 @@ fn clicking_or_entering_it_opens_settings_on_mcp_and_never_changes_the_switch(
         })
     });
     redraw(cx);
-    press("tab tab tab tab tab tab", cx);
+    // Closing Settings put focus back on the row that opened it.
     assert_eq!(focused(&shell, cx), Some(Item::AiAccessOff));
     press("enter", cx);
     assert_eq!(on_clients(&shell, cx), (true, View::Home, Section::Clients));
@@ -1399,4 +1399,232 @@ fn dragging_the_inset_moves_the_window(cx: &mut TestAppContext) {
     cx.simulate_mouse_down(at, gpui_kit::MouseButton::Left, modifiers);
     let to = gpui_kit::point(at.x + gpui_kit::px(10.), at.y);
     cx.simulate_mouse_move(to, gpui_kit::MouseButton::Left, modifiers);
+}
+
+// Focus back on Settings' opener (SLI-182) ---------------------------------------------
+
+/// Whether the window root has focus.
+fn on_the_root(shell: &Entity<ShellView>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| shell.read(cx).focus.is_focused(window))
+}
+
+fn click(id: &'static str, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| window.click(id, cx));
+    cx.run_until_parked();
+    redraw(cx);
+}
+
+/// The three ways Settings closes: Esc, the close button and Done.
+const CLOSERS: [fn(&mut VisualTestContext); 3] = [
+    |cx| press("escape", cx),
+    |cx| click(crate::ui::dialog::CLOSE_ID, cx),
+    |cx| click("settings-done", cx),
+];
+
+/// Opens Settings from `row`, closes it with `close`, and checks focus is
+/// back on `row`, never on the window root.
+fn settings_from_a_row_closed_returns_focus_to_it(
+    cx: &mut TestAppContext,
+    row: Item,
+    close: fn(&mut VisualTestContext),
+) {
+    let (shell, mut cx) = open(cx, View::Home, SettingsView::fixture_off);
+    let cx = &mut cx;
+    focus(row, &shell, cx);
+    press("enter", cx);
+    assert!(settings_open(&shell, cx));
+    assert_eq!(focused(&shell, cx), None, "focus went into Settings");
+    close(cx);
+    assert!(!settings_open(&shell, cx));
+    assert_eq!(focused(&shell, cx), Some(row));
+    assert!(!on_the_root(&shell, cx));
+}
+
+#[gpui_kit::test]
+fn settings_from_the_sidebar_row_closed_by_escape_returns_focus_to_it(cx: &mut TestAppContext) {
+    settings_from_a_row_closed_returns_focus_to_it(cx, Item::Settings, CLOSERS[0]);
+}
+
+#[gpui_kit::test]
+fn settings_from_the_sidebar_row_closed_by_the_close_button_returns_focus_to_it(
+    cx: &mut TestAppContext,
+) {
+    settings_from_a_row_closed_returns_focus_to_it(cx, Item::Settings, CLOSERS[1]);
+}
+
+#[gpui_kit::test]
+fn settings_from_the_sidebar_row_closed_by_done_returns_focus_to_it(cx: &mut TestAppContext) {
+    settings_from_a_row_closed_returns_focus_to_it(cx, Item::Settings, CLOSERS[2]);
+}
+
+#[gpui_kit::test]
+fn settings_from_the_status_row_closed_by_escape_returns_focus_to_it(cx: &mut TestAppContext) {
+    settings_from_a_row_closed_returns_focus_to_it(cx, Item::AiAccessOff, CLOSERS[0]);
+}
+
+#[gpui_kit::test]
+fn settings_from_the_status_row_closed_by_the_close_button_returns_focus_to_it(
+    cx: &mut TestAppContext,
+) {
+    settings_from_a_row_closed_returns_focus_to_it(cx, Item::AiAccessOff, CLOSERS[1]);
+}
+
+#[gpui_kit::test]
+fn settings_from_the_status_row_closed_by_done_returns_focus_to_it(cx: &mut TestAppContext) {
+    settings_from_a_row_closed_returns_focus_to_it(cx, Item::AiAccessOff, CLOSERS[2]);
+}
+
+/// A click on a row opens Settings with that row as its opener too.
+#[gpui_kit::test]
+fn settings_from_a_clicked_row_returns_focus_to_it(cx: &mut TestAppContext) {
+    let (shell, mut cx) = open(cx, View::Home, SettingsView::fixture_off);
+    let cx = &mut cx;
+    for (id, row) in [
+        (SETTINGS_ID, Item::Settings),
+        (AI_OFF_ID, Item::AiAccessOff),
+    ] {
+        click(id, cx);
+        assert!(settings_open(&shell, cx));
+        press("escape", cx);
+        assert_eq!(focused(&shell, cx), Some(row), "{id}");
+    }
+}
+
+#[gpui_kit::test]
+fn settings_closed_after_the_status_row_went_away_returns_focus_to_the_sidebar_settings_row(
+    cx: &mut TestAppContext,
+) {
+    let (_dir, path) = switched_off();
+    let (shell, mut cx) = open_database(cx, path.clone());
+    let cx = &mut cx;
+    focus(Item::AiAccessOff, &shell, cx);
+    press("enter", cx);
+    assert!(focus_on_the_kill_switch(&shell, cx));
+    key_down("space", false, cx);
+    key_up("space", cx);
+    redraw(cx);
+    assert_eq!(ai_access(&shell, &path, cx), (true, true), "turned on");
+    assert!(!shows(AI_OFF_ID, cx), "the row is gone");
+    press("escape", cx);
+    assert!(!settings_open(&shell, cx));
+    assert_eq!(focused(&shell, cx), Some(Item::Settings));
+    assert!(!on_the_root(&shell, cx));
+}
+
+/// ⌘, from the AI-off row makes that row's handle the opener (not the
+/// row itself); once AI is on the row is gone, so focus goes to Settings.
+#[gpui_kit::test]
+fn cmd_comma_from_the_status_row_that_went_away_returns_focus_to_the_sidebar_settings_row(
+    cx: &mut TestAppContext,
+) {
+    let (_dir, path) = switched_off();
+    let (shell, mut cx) = open_database(cx, path.clone());
+    let cx = &mut cx;
+    focus(Item::AiAccessOff, &shell, cx);
+    press("secondary-,", cx);
+    assert!(settings_open(&shell, cx));
+    assert!(
+        !focus_on_the_kill_switch(&shell, cx),
+        "opened by ⌘, not by the row"
+    );
+    cx.update(|window, cx| {
+        let settings = shell.read(cx).settings().clone();
+        settings.update(cx, |view, cx| view.focus_kill_switch(window, cx));
+    });
+    redraw(cx);
+    key_down("space", false, cx);
+    key_up("space", cx);
+    redraw(cx);
+    assert_eq!(ai_access(&shell, &path, cx), (true, true), "turned on");
+    assert!(!shows(AI_OFF_ID, cx), "the row is gone");
+    press("escape", cx);
+    assert!(!settings_open(&shell, cx));
+    assert_eq!(focused(&shell, cx), Some(Item::Settings));
+    assert!(!on_the_root(&shell, cx));
+    let ai_off = cx.update(|_, cx| shell.read(cx).sidebar.handle(Item::AiAccessOff).clone());
+    assert_ne!(cx.update(|window, cx| window.focused(cx)), Some(ai_off));
+}
+
+#[gpui_kit::test]
+fn escape_on_an_opened_backup_closes_only_the_backup_and_keeps_the_opener(cx: &mut TestAppContext) {
+    let (_dir, path) = switched_off();
+    let (shell, mut cx) = open_database(cx, path.clone());
+    let cx = &mut cx;
+    focus(Item::Settings, &shell, cx);
+    press("enter", cx);
+    click("settings-backups", cx);
+    click("back-up-now", cx);
+    let settings = cx.update(|_, cx| shell.read(cx).settings().clone());
+    cx.update(|_, cx| settings.update(cx, |view, cx| view.open_selected_backup(cx)));
+    redraw(cx);
+    assert!(cx.update(|_, cx| settings.read(cx).opened_backup().is_some()));
+
+    press("escape", cx);
+    assert!(cx.update(|_, cx| settings.read(cx).opened_backup().is_none()));
+    assert!(settings_open(&shell, cx), "only the backup closed");
+    assert_eq!(focused(&shell, cx), None, "focus is still in Settings");
+
+    press("escape", cx);
+    assert!(!settings_open(&shell, cx));
+    assert_eq!(focused(&shell, cx), Some(Item::Settings));
+}
+
+/// A dialog that took Settings' place and gave it back keeps Settings'
+/// opener: closing Settings afterwards goes back to the row.
+#[gpui_kit::test]
+fn settings_closed_after_a_replacing_dialog_returns_focus_to_the_settings_opener(
+    cx: &mut TestAppContext,
+) {
+    let (_dir, path) = switched_off();
+    let (shell, mut cx) = open_database(cx, path);
+    let cx = &mut cx;
+    for row in [Item::Settings, Item::AiAccessOff] {
+        focus(row, &shell, cx);
+        press("enter", cx);
+        click("settings-export", cx);
+        assert!(!settings_open(&shell, cx), "Export took Settings' place");
+        press("escape", cx);
+        assert!(settings_open(&shell, cx), "Settings is back");
+        assert_eq!(focused(&shell, cx), None, "focus is in Settings");
+        press("escape", cx);
+        assert!(!settings_open(&shell, cx));
+        assert_eq!(focused(&shell, cx), Some(row), "{row:?}");
+    }
+}
+
+/// ⌘, opens Settings over a focused Ledger row; closing it puts focus
+/// back on that row's list.
+#[gpui_kit::test]
+fn cmd_comma_from_a_ledger_row_returns_focus_to_that_row(cx: &mut TestAppContext) {
+    let (shell, mut cx) = open(cx, View::Ledger, SettingsView::fixture);
+    let cx = &mut cx;
+    let row = crate::transactions::fixture::id("txn-amazon-09");
+    cx.update(|window, cx| window.click(format!("txn-{row}"), cx));
+    redraw(cx);
+    press("down", cx);
+    let list = cx
+        .update(|window, cx| window.focused(cx))
+        .expect("the row's list has focus");
+    assert!(!on_the_root(&shell, cx));
+    assert_eq!(focused(&shell, cx), None);
+
+    press("secondary-,", cx);
+    assert!(settings_open(&shell, cx));
+    press("escape", cx);
+    assert!(!settings_open(&shell, cx));
+    assert_eq!(cx.update(|window, cx| window.focused(cx)), Some(list));
+    assert!(!on_the_root(&shell, cx));
+}
+
+#[gpui_kit::test]
+fn cmd_comma_with_nothing_focused_returns_to_the_sidebar_settings_row(cx: &mut TestAppContext) {
+    let (shell, mut cx) = open(cx, View::Home, SettingsView::fixture);
+    let cx = &mut cx;
+    assert_eq!(focused(&shell, cx), None);
+    press("secondary-,", cx);
+    assert!(settings_open(&shell, cx));
+    press("escape", cx);
+    assert!(!settings_open(&shell, cx));
+    assert_eq!(focused(&shell, cx), Some(Item::Settings));
+    assert!(!on_the_root(&shell, cx));
 }
