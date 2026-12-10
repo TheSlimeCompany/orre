@@ -38,6 +38,8 @@
 //! ([`crate::change_log`]). [`exclude_with_batch`] is [`exclude`] recorded
 //! as a change batch, so it can be undone ([`crate::change::undo`]).
 
+use std::fmt;
+
 use chrono::NaiveDate;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
@@ -135,8 +137,9 @@ pub fn moves_balance(old: Option<ExclusionReason>, new: Option<ExclusionReason>)
         != new.is_some_and(ExclusionReason::leaves_balance)
 }
 
-/// A stored exclusion.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A stored exclusion. Its `Debug` leaves the note out (user text): only
+/// its length shows.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Exclusion {
     pub reason: ExclusionReason,
     /// The user's text; `None` when there is none.
@@ -146,6 +149,17 @@ pub struct Exclusion {
     /// The row that replaced it, when it is
     /// [`ExclusionReason::Superseded`].
     pub superseded_by: Option<TransactionId>,
+}
+
+impl fmt::Debug for Exclusion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Exclusion")
+            .field("reason", &self.reason)
+            .field("note_len", &self.note.as_ref().map(String::len))
+            .field("excluded_at", &self.excluded_at)
+            .field("superseded_by", &self.superseded_by)
+            .finish()
+    }
 }
 
 /// Why excluding or including a transaction failed. Messages never contain
@@ -186,6 +200,11 @@ pub enum Error {
         date: NaiveDate,
         through: NaiveDate,
     },
+
+    /// Recording the change batch of [`exclude_with_batch`] failed in a way
+    /// none of the above describes.
+    #[error("recording the exclusion's change batch failed: {0}")]
+    Change(change::Error),
 
     #[error("database error: {0}")]
     Database(#[from] rusqlite::Error),
@@ -252,7 +271,10 @@ enum Log<'a> {
 /// `excluded_at` is now or, when the row is already excluded and that is
 /// later, one millisecond after the stored one (a re-exclude within the
 /// same millisecond, or the clock gone back). So every exclude changes the
-/// stored exclusion, even for the same reason and note.
+/// stored exclusion, even for the same reason and note. The one exception
+/// is a stored `9999-12-31T23:59:59.999Z`, which only a tampered database
+/// holds: one millisecond on is out of range, so it becomes now: earlier,
+/// but still a change.
 fn exclude_in(
     conn: &Connection,
     id: TransactionId,
@@ -294,8 +316,8 @@ fn exclude_in(
     exclusion_of(conn, id)?.ok_or(Error::NotExcluded(id))
 }
 
-/// What recording an exclusion in a change batch fails with: it only reads
-/// the row, writes the batch and checks the lock [`exclude_in`] checked.
+/// An error from recording an exclusion in a change batch, as this
+/// module's own where it has one.
 fn from_change(error: change::Error) -> Error {
     match error {
         change::Error::Database(error) => Error::Database(error),
@@ -309,7 +331,13 @@ fn from_change(error: change::Error) -> Error {
             date,
             through,
         },
-        other => unreachable!("recording an exclusion fails only reading or writing: {other}"),
+        error @ (change::Error::BatchNotFound(_)
+        | change::Error::AlreadyUndone(_)
+        | change::Error::NoteRequired
+        | change::Error::Unwritable { .. }
+        | change::Error::Corrupt { .. }
+        | change::Error::Split(_)
+        | change::Error::Merchant(_)) => Error::Change(error),
     }
 }
 
