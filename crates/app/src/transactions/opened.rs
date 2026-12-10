@@ -204,6 +204,7 @@ impl TransactionsView {
         let opened = Opened::new(&row, window, cx);
         opened.name.update(cx, |name, cx| name.focus(window, cx));
         self.opened = Some(opened);
+        self.keep_whole = Some(id);
         self.list.remeasure();
         cx.notify();
     }

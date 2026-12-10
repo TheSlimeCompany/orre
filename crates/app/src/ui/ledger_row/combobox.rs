@@ -13,7 +13,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, ClickEvent, HighlightStyle, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, Rgba, ScrollHandle, SharedString,
+    ParentElement as _, Pixels, RenderOnce, Rgba, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, StyledText, TestSupportExt as _, Window, div,
 };
 
@@ -175,6 +175,25 @@ impl CategoryCombobox {
             on_transfer: None,
             scroll: None,
         }
+    }
+
+    /// Its height as drawn, for the owner to keep it in view: the padding,
+    /// up to [`MAX_OPTIONS`] options, the top line, "New category", "Mark
+    /// as a transfer…" and the hint strip, each with its separator.
+    pub fn height(&self) -> Pixels {
+        let separator = HAIRLINE + spacing::S1 * 2.;
+        let options = (self.options.len() as f32).min(MAX_OPTIONS);
+        let mut height = spacing::S1 * 2. + size::CONTROL * options + spacing::S1 + size::CONTROL;
+        if self.top_line.is_some() {
+            height += size::CONTROL + separator;
+        }
+        if self.new_category.is_some() {
+            height += size::CONTROL;
+        }
+        if self.mark_transfer {
+            height += separator + size::CONTROL;
+        }
+        height
     }
 
     /// Scrolls the options through `handle`, so the owner can bring the

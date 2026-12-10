@@ -658,6 +658,9 @@ pub struct TransactionsView {
     unsaved: Option<ledger::Unsaved>,
     /// The opened row and its drafts (SLI-153).
     opened: Option<opened::Opened>,
+    /// A row to scroll wholly into view once the list is laid out: one
+    /// just opened, or whose category editor just opened (AC9).
+    keep_whole: Option<TransactionId>,
     /// The category combobox's options, scrolled to the active one.
     combo_scroll: gpui_kit::ScrollHandle,
     /// E's reason popover, on its row.
@@ -759,6 +762,7 @@ impl TransactionsView {
             edit_failure: None,
             unsaved: None,
             opened: None,
+            keep_whole: None,
             combo_scroll: gpui_kit::ScrollHandle::new(),
             exclude_popover: None,
             footer_note: None,
@@ -1695,6 +1699,9 @@ impl TransactionsView {
         if menu.has_filter() {
             self.menu_filter
                 .update(cx, |filter, cx| filter.focus(window, cx));
+        }
+        if matches!(menu, Menu::Row(_) | Menu::Bulk) {
+            self.keep_whole = self.editing_row();
         }
         cx.notify();
     }

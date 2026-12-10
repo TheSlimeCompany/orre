@@ -239,3 +239,30 @@ fn a_long_list_scrolls_in_eight_rows_and_keeps_its_foot(cx: &mut TestAppContext)
     let hints = bounds(cx, "cb-hints");
     assert!(hints.bottom() <= bounds(cx, "cb").bottom());
 }
+
+#[gpui_kit::test]
+fn its_height_is_what_it_draws(cx: &mut TestAppContext) {
+    fn shapes() -> [CategoryCombobox; 3] {
+        let many = (0..20)
+            .map(|n| ComboOption::new(format!("Category {n}"), CategoryLook::Uncategorised))
+            .collect();
+        [
+            CategoryCombobox::new("plain").options(options()),
+            CategoryCombobox::new("full")
+                .options(options())
+                .top_line("2 rows to Groceries")
+                .new_category("gro")
+                .mark_transfer(false),
+            CategoryCombobox::new("long").options(many),
+        ]
+    }
+    let cx = open(cx, || {
+        shapes()
+            .into_iter()
+            .map(IntoElement::into_any_element)
+            .collect()
+    });
+    for (id, shape) in ["plain", "full", "long"].into_iter().zip(shapes()) {
+        assert_eq!(bounds(cx, id).size.height, shape.height(), "{id}");
+    }
+}

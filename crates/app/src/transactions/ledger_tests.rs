@@ -617,11 +617,21 @@ impl Ledger {
 
     /// A Ledger on a scratch database `setup` fills.
     fn open_with(cx: &mut TestAppContext, setup: impl FnOnce(&std::path::Path)) -> Self {
+        Self::open_at(cx, 1440., 900., setup)
+    }
+
+    /// [`Ledger::open_with`] in a `width` × `height` window.
+    fn open_at(
+        cx: &mut TestAppContext,
+        width: f32,
+        height: f32,
+        setup: impl FnOnce(&std::path::Path),
+    ) -> Self {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("orre.db");
         setup(&path);
         let store_path = path.clone();
-        let (view, mut vcx) = open_sized(cx, 1440., 900., move || {
+        let (view, mut vcx) = open_sized(cx, width, height, move || {
             Source::Database(TransactionStore::new(store_path))
         });
         let first = order(&view, &mut vcx)[0];
@@ -1491,4 +1501,65 @@ fn a_refused_name_keeps_the_drafts_and_says_so(cx: &mut TestAppContext) {
     );
     assert_eq!(ledger.batches(), batches, "no change batch");
     assert!(!wrote_ledger(&seen), "no Wrote");
+}
+
+// AC9: what opens near the bottom scrolls into view -------------------------
+
+/// A 1280×640 Ledger of 30 rows with the last row that's wholly in view
+/// above the footer focused; that row.
+fn focus_the_last_visible_row(cx: &mut TestAppContext) -> (Ledger, TransactionId) {
+    let mut ledger = Ledger::open_at(cx, 1280., 640., |path| {
+        scratch(path, 30);
+    });
+    let footer = bounds(FOOTER_ID, &mut ledger.cx);
+    let last = ledger
+        .order()
+        .into_iter()
+        .take_while(|id| {
+            let id = SharedString::from(format!("txn-{id}"));
+            let row = ledger
+                .cx
+                .update(|window, _| window.try_find(id).map(|row| row.bounds()));
+            row.is_some_and(|row| row.bottom() <= footer.top())
+        })
+        .last()
+        .expect("a row in view");
+    update(&ledger.view, &mut ledger.cx, |view, cx| {
+        view.select([last], cx)
+    });
+    focus_rows(&ledger.view, &mut ledger.cx);
+    (ledger, last)
+}
+
+/// Asserts `id`'s bounds sit inside the register, under its header and
+/// above the footer.
+fn assert_in_register(ledger: &mut Ledger, id: String) {
+    redraw(&mut ledger.cx);
+    let header = bounds(HEADER_ID, &mut ledger.cx);
+    let footer = bounds(FOOTER_ID, &mut ledger.cx);
+    let shown = bounds(id.clone(), &mut ledger.cx);
+    assert!(
+        shown.top() >= header.bottom() && shown.bottom() <= footer.top(),
+        "{id} at {shown:?}, between {:?} and {:?}",
+        header.bottom(),
+        footer.top()
+    );
+}
+
+#[gpui_kit::test]
+fn a_row_opened_at_the_bottom_scrolls_through_its_save(cx: &mut TestAppContext) {
+    let (mut ledger, last) = focus_the_last_visible_row(cx);
+    ledger.press("space");
+    assert_eq!(ledger.opened(), Some(last));
+    assert_in_register(&mut ledger, format!("txn-{last}-opened-save"));
+    assert_in_register(&mut ledger, format!("txn-{last}"));
+}
+
+#[gpui_kit::test]
+fn a_category_editor_at_the_bottom_scrolls_its_combobox_into_view(cx: &mut TestAppContext) {
+    let (mut ledger, last) = focus_the_last_visible_row(cx);
+    ledger.press("enter");
+    assert_eq!(ledger.menu(), Some(Menu::Row(last)));
+    assert_in_register(&mut ledger, COMBOBOX.to_owned());
+    assert_in_register(&mut ledger, format!("txn-{last}-editor"));
 }

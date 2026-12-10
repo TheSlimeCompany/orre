@@ -15,17 +15,18 @@ use orre_core::reporting::register::{RegisterRow, RowCategory, Sort};
 
 use super::present::{self, CellKind};
 use super::{
-    BarText, CREATE_RULE, MARK_AS_TRANSFER, Menu, RowText, SHOW, TransactionsView, linking, source,
-    table_column,
+    BarText, CREATE_RULE, MARK_AS_TRANSFER, Menu, RowText, SHOW, TableItem, TransactionsView,
+    linking, source, table_column,
 };
 use crate::format;
 use crate::theme::tokens::color as color_v0_1;
-use crate::theme::tokens::v0_2::{color, size, typography};
+use crate::theme::tokens::v0_2::{color, size, spacing, typography};
 use crate::ui::button::{Button, ButtonVariant};
 use crate::ui::ledger_row::{
     CategoryCellEditor, CategoryCombobox, CategoryLook, ComboItem, ComboOption, FooterLeft,
     LedgerCells, LedgerFooter, LedgerHeader, LedgerRow, RowState,
 };
+use crate::ui::list::Reveal as _;
 use crate::ui::marker::Marker;
 use crate::ui::text::TextRoleExt as _;
 use crate::ui::transaction_row::{SortedBy, TransactionColumn};
@@ -304,6 +305,12 @@ impl TransactionsView {
     /// caught on the way down (↑↓ move, ↵ assigns, ⇥ assigns and goes on,
     /// esc leaves), and the combobox under it.
     fn render_category_editor(&self, id: TransactionId, cx: &mut Context<Self>) -> AnyElement {
+        let combobox = self.category_combobox(cx);
+        self.category_editor_around(id, combobox, cx)
+    }
+
+    /// The combobox as the open editor offers it.
+    fn category_combobox(&self, cx: &mut Context<Self>) -> CategoryCombobox {
         let choices: Vec<_> = self
             .visible_groups(cx)
             .into_iter()
@@ -327,7 +334,7 @@ impl TransactionsView {
             .collect();
         let keys: Vec<SharedString> = choices.into_iter().map(|option| option.key).collect();
         let view = cx.entity().downgrade();
-        let combobox = CategoryCombobox::new(COMBOBOX_ID)
+        CategoryCombobox::new(COMBOBOX_ID)
             .options(options)
             .active(active)
             .typed(self.menu_filter.read(cx).value().to_string())
@@ -342,7 +349,15 @@ impl TransactionsView {
                     view.update(cx, |this, cx| this.choose(key, window, cx))
                         .ok();
                 }
-            });
+            })
+    }
+
+    fn category_editor_around(
+        &self,
+        id: TransactionId,
+        combobox: CategoryCombobox,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let field = div()
             .flex()
             .items_center()
@@ -516,6 +531,56 @@ impl TransactionsView {
             .child(self.measure(cx))
             .child(self.render_ledger_header(cx))
             .child(body)
+            .child(self.keep_in_view(cx))
+    }
+
+    /// After the list is laid out (a `canvas` after it, which paints
+    /// nothing): scrolls the row that just opened, or whose category
+    /// editor just opened, until all of it is above the footer.
+    fn keep_in_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        canvas(
+            move |_, _, cx| {
+                view.update(cx, |this, cx| this.reveal_whole(cx)).ok();
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_0()
+    }
+
+    /// Scrolls `self.keep_whole`'s row so its item (with an opened row's panel)
+    /// and an open combobox under it end above the list's bottom, keeping
+    /// the row's top in view.
+    fn reveal_whole(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.keep_whole.take() else {
+            return;
+        };
+        let Some(index) = self.items.iter().position(|item| match item {
+            TableItem::Row(row) => self.register.rows()[*row].id == id,
+        }) else {
+            return;
+        };
+        let Some(item) = self.list.bounds_for_item(index) else {
+            // Not laid out yet: bring it in, then measure again.
+            self.list.reveal(index);
+            self.keep_whole = Some(id);
+            cx.notify();
+            return;
+        };
+        let mut bottom = item.bottom();
+        if self.editing_row() == Some(id) {
+            // The editor is centred in the row; the combobox opens 4px under it.
+            let combobox = self.category_combobox(cx).height();
+            let editor_top = item.top() + (size::ROW - size::CELL_EDITOR) / 2.;
+            bottom = bottom.max(editor_top + size::CELL_EDITOR + spacing::S1 + combobox);
+        }
+        let viewport = self.list.viewport_bounds();
+        let by = (bottom - viewport.bottom()).min(item.top() - viewport.top());
+        if by > Pixels::ZERO {
+            self.list.scroll_by(by);
+            cx.notify();
+        }
     }
 
     /// "Newest rows: Current account 16 Nov · Credit card 14 Nov": each
@@ -673,6 +738,12 @@ impl TransactionsView {
         if let Some(key) = self.menu_state.highlighted().cloned() {
             self.choose(&key, window, cx);
         }
+    }
+
+    /// Space on row `id`.
+    pub fn show_opened(&mut self, id: TransactionId, window: &mut Window, cx: &mut Context<Self>) {
+        self.selection.set([id]);
+        self.open_row(id, window, cx);
     }
 
     /// Space on row `id`, `name` typed in its Name field, then Save.

@@ -50,6 +50,8 @@
 //! - `transactions-save-failed`: "groc" typed in Blue Bottle's category cell
 //!   and ↵: the sample data refuses it, the editor keeps the typing and the
 //!   footer says so (SLI-153);
+//! - `transactions-opened`: Vinted opened, near the bottom of the list,
+//!   scrolled so its panel and Save are in view (SLI-153);
 //! - `transactions-opened-save-failed`: Vinted opened, a name typed and
 //!   saved: refused, the drafts stay and the footer says so (SLI-153);
 //! - `sidebar-ai-on` and `sidebar-ai-off`: the whole window on Home with
@@ -328,6 +330,7 @@ fn main() -> Result<()> {
         ("transactions-edit-failed", TableStep::EditFailed),
         ("transactions-exclude-reason", TableStep::ExcludeReason),
         ("transactions-save-failed", TableStep::SaveFailed),
+        ("transactions-opened", TableStep::Opened),
         (
             "transactions-opened-save-failed",
             TableStep::OpenedSaveFailed,
@@ -391,6 +394,7 @@ fn main() -> Result<()> {
                     let id = fixture::id("txn-bluebottle-09");
                     view.assign_typed_category(id, "groc", window, cx);
                 }
+                TableStep::Opened => view.show_opened(fixture::id("txn-vinted-06"), window, cx),
                 TableStep::OpenedSaveFailed => {
                     let id = fixture::id("txn-vinted-06");
                     view.save_opened_name(id, "Vinted (jacket)", window, cx);
@@ -655,6 +659,7 @@ enum TableStep {
     EditFailed,
     ExcludeReason,
     SaveFailed,
+    Opened,
     OpenedSaveFailed,
 }
 
