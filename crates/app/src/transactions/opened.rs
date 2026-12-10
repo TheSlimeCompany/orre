@@ -29,8 +29,8 @@ use crate::accounts::new_account::sentence;
 use crate::format;
 use crate::theme::tokens::size as size_v0_1;
 use crate::theme::tokens::v0_2::{color, size, spacing, typography};
-use crate::ui::field::{FieldWell, error_caption_v0_2, text_input_v0_2};
-use crate::ui::ledger_row::{BankFact, NOTE_WIDTH, OpenedRow};
+use crate::ui::field::{FieldWell, box_shadows, error_caption_v0_2, text_input_v0_2};
+use crate::ui::ledger_row::{BankFact, NOTE_WIDTH, OpenedRow, ring};
 use crate::ui::menu;
 use crate::ui::tag::{AddTagPill, TagPill};
 use crate::ui::text::TextRoleExt as _;
@@ -392,10 +392,7 @@ impl TransactionsView {
                 .child(element)
                 .children(caption)
         };
-        let well = |field: Field| FieldWell {
-            error: caption(field).is_some(),
-            ..FieldWell::default()
-        };
+        let refused = |field: Field| caption(field).is_some();
         let fields = div()
             .flex()
             .flex_col()
@@ -432,7 +429,7 @@ impl TransactionsView {
                     Field::Name,
                     div()
                         .w(size::FIELD_SHORT)
-                        .child(text_input_v0_2(&opened.name, well(Field::Name), window, cx))
+                        .child(field(&opened.name, refused(Field::Name), window, cx))
                         .into_any_element(),
                 ),
             ))
@@ -446,7 +443,7 @@ impl TransactionsView {
                     Field::Note,
                     div()
                         .w(NOTE_WIDTH)
-                        .child(text_input_v0_2(&opened.note, well(Field::Note), window, cx))
+                        .child(field(&opened.note, refused(Field::Note), window, cx))
                         .into_any_element(),
                 ),
             ));
@@ -496,6 +493,7 @@ impl TransactionsView {
             .collect();
         let open = self.menu == Some(Menu::Tags);
         let add = AddTagPill::new(ADD_TAG, &opened.tag_focus)
+            .ring(color::INDICATOR)
             .open(open)
             .on_click(cx.listener(TransactionsView::keyboard_toggle(Menu::Tags)));
         let add = div()
@@ -521,6 +519,33 @@ impl TransactionsView {
     }
 }
 
+/// A field's edges: the well's own while focused or in error, else a 1px
+/// `indicator` edge, so the fields read as fields on the `surface` panel
+/// (Pablo, point 6).
+fn field_edges(focused: bool, error: bool) -> [Option<crate::theme::tokens::shadow::Shadow>; 2] {
+    if focused || error {
+        FieldWell {
+            error,
+            ..FieldWell::default()
+        }
+        .edges(focused)
+    } else {
+        [Some(ring(1., color::INDICATOR)), None]
+    }
+}
+
+/// `state` as an opened-row field: a 0.2 well with [`field_edges`].
+fn field(
+    state: &Entity<InputState>,
+    error: bool,
+    window: &Window,
+    cx: &App,
+) -> gpui_kit::component::input::Input {
+    let focused = gpui_kit::Focusable::focus_handle(state.read(cx), cx).is_focused(window);
+    text_input_v0_2(state, FieldWell::default(), window, cx)
+        .shadow(box_shadows(field_edges(focused, error)))
+}
+
 /// `field` under its label, in `text-meta` `muted`.
 fn labelled(label: &'static str, field: impl IntoElement) -> impl IntoElement {
     div()
@@ -534,4 +559,22 @@ fn labelled(label: &'static str, field: impl IntoElement) -> impl IntoElement {
                 .child(label),
         )
         .child(field)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::tokens::v0_2::shadow;
+
+    /// Pablo, point 6: at rest the opened row's fields wear a 1px
+    /// `indicator` edge; focus and error keep the field's own edges.
+    #[test]
+    fn the_fields_wear_an_indicator_edge_at_rest() {
+        let rest = crate::ui::ledger_row::ring(1., color::INDICATOR);
+        assert_eq!(field_edges(false, false), [Some(rest), None]);
+        let well = FieldWell::default();
+        assert_eq!(field_edges(true, false), well.edges(true));
+        assert_eq!(field_edges(false, true), [Some(shadow::FIELD_ERROR), None]);
+        assert_eq!(field_edges(true, true), [Some(shadow::FIELD_ERROR), None]);
+    }
 }

@@ -19,8 +19,8 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, ClickEvent, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div,
+    ParentElement as _, RenderOnce, Rgba, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div,
 };
 
 use crate::theme::focus::{FocusRingExt as _, FocusRingPlacement};
@@ -130,6 +130,7 @@ pub struct AddTagPill {
     id: ElementId,
     focus: FocusHandle,
     open: bool,
+    ring: Option<Rgba>,
     on_click: Option<ClickHandler>,
 }
 
@@ -141,8 +142,16 @@ impl AddTagPill {
             id: id.into(),
             focus: focus.clone(),
             open: false,
+            ring: None,
             on_click: None,
         }
+    }
+
+    /// Draws a solid 1px ring in `color` instead of the dashed border: the
+    /// Ledger's opened row, where its fields wear an `indicator` edge.
+    pub fn ring(mut self, color: Rgba) -> Self {
+        self.ring = Some(color);
+        self
     }
 
     /// Keeps the `hover` fill while its menu is open.
@@ -170,8 +179,10 @@ impl RenderOnce for AddTagPill {
                 .test_support()
                 .track_focus(&self.focus)
                 .border(size::HAIRLINE)
-                .border_dashed()
-                .border_color(color::BORDER_STRONG)
+                .map(|this| match self.ring {
+                    Some(ring) => this.border_color(ring),
+                    None => this.border_dashed().border_color(color::BORDER_STRONG),
+                })
                 .when(self.open, |this| this.bg(color::HOVER))
                 .hover(|style| style.bg(color::HOVER))
                 .text_color(color::TEXT_MUTED)
