@@ -346,6 +346,76 @@ impl ToggleState {
     }
 }
 
+/// A keyboard-clicked control's [`KeyGuard`], wired as a toggle's: the
+/// [`Toggle`] and 0.2's checkbox (`ui::checkbox`, SLI-200) share it, so
+/// both switch only after a fresh press. Made each frame by the control's
+/// `render`.
+#[derive(Clone)]
+pub(crate) struct GuardedKeys {
+    state: Entity<ToggleState>,
+    /// The focus handle the control tracks: the owner's, or its own.
+    pub(crate) focus: FocusHandle,
+}
+
+impl GuardedKeys {
+    /// The guard kept under `id`, with `owner`'s focus handle if given,
+    /// stepped on focus arriving or leaving since the last frame. It also
+    /// starts the app's key tracking and the window's activation watch, for
+    /// a window without the shell, which does both.
+    pub(crate) fn new(
+        id: &ElementId,
+        owner: Option<FocusHandle>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        track_pressed_keys(cx);
+        watch_window_activation(window, cx);
+        let state = window.use_keyed_state(id.clone(), cx, |_, cx| {
+            ToggleState::new(owner.clone().unwrap_or_else(|| cx.focus_handle()), cx)
+        });
+        let focus = owner.unwrap_or_else(|| state.read(cx).focus.clone());
+        let focused = focus.is_focused(window);
+        state.update(cx, |state, cx| state.track_focus(focused, cx));
+        Self { state, focus }
+    }
+
+    /// Steps the guard on a click; whether the control acts on it. A mouse
+    /// click always acts; a keyboard click only if the guard says so.
+    pub(crate) fn clicked(&self, keyboard: bool, cx: &mut App) -> bool {
+        let input = if keyboard {
+            KeyInput::KeyboardClick
+        } else {
+            KeyInput::PointerClick(PressedKeys::latest(cx))
+        };
+        let switches = self.state.update(cx, |state, _| state.step(input));
+        !keyboard || switches
+    }
+
+    /// The key-down listener for an ancestor of the control: Enter or Space
+    /// down on it arms the guard. The root's `press_key` and `release_key`
+    /// (capture phase) have stepped every guard before it: a fresh Enter or
+    /// Space that ended a wait arms it there, and `ActivationDown` here
+    /// leaves it armed, so stepping twice changes nothing.
+    pub(crate) fn on_key_down(&self) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
+        let state = self.state.clone();
+        move |event: &KeyDownEvent, _: &mut Window, cx: &mut App| {
+            if is_activation(&event.keystroke) {
+                state.update(cx, |state, _| state.step(KeyInput::ActivationDown));
+            }
+        }
+    }
+
+    /// The key-up listener beside [`on_key_down`](Self::on_key_down): for a
+    /// window whose root lacks `release_key`; with it, it's a no-op.
+    pub(crate) fn on_key_up(&self) -> impl Fn(&KeyUpEvent, &mut Window, &mut App) + 'static {
+        let state = self.state.clone();
+        move |event: &KeyUpEvent, _: &mut Window, cx: &mut App| {
+            let up = event.keystroke.clone();
+            state.update(cx, |state, _| state.step(KeyInput::KeyUp(up)));
+        }
+    }
+}
+
 /// A toggle: on or off, controlled by its owner.
 #[derive(IntoElement)]
 pub struct Toggle {
@@ -408,16 +478,8 @@ impl RenderOnce for Toggle {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let on = self.on;
         let accent = self.accent;
-        // For a window without the shell, which does both.
-        track_pressed_keys(cx);
-        watch_window_activation(window, cx);
-        let owner = self.focus.clone();
-        let state = window.use_keyed_state(self.id.clone(), cx, |_, cx| {
-            ToggleState::new(owner.unwrap_or_else(|| cx.focus_handle()), cx)
-        });
-        let focus = self.focus.unwrap_or_else(|| state.read(cx).focus.clone());
-        let focused = focus.is_focused(window);
-        state.update(cx, |state, cx| state.track_focus(focused, cx));
+        let keys = GuardedKeys::new(&self.id, self.focus, window, cx);
+        let focus = keys.focus.clone();
         // 0.2: an 18px track, a 14px knob, and 14px of travel (32 wide).
         let (knob_size, width, height) = if accent {
             (v0_2::spacing::S3_5, v0_2::spacing::S8, v0_2::size::KEY_CAP)
@@ -465,46 +527,22 @@ impl RenderOnce for Toggle {
             })
             .when(self.disabled, |this| this.opacity(opacity::DISABLED))
             .when_some(self.on_change, |this, handler| {
-                let state = state.clone();
+                let keys = keys.clone();
                 this.on_change(move |next, event, window, cx| {
-                    let input = if event.is_keyboard() {
-                        KeyInput::KeyboardClick
-                    } else {
-                        KeyInput::PointerClick(PressedKeys::latest(cx))
-                    };
                     // A mouse click switches whatever the guard says.
-                    let switches = state.update(cx, |state, _| state.step(input));
-                    if event.is_keyboard() && !switches {
-                        return;
+                    if keys.clicked(event.is_keyboard(), cx) {
+                        handler(&next, window, cx)
                     }
-                    handler(&next, window, cx)
                 })
             })
             .child(knob);
-        // The root's `press_key` and `release_key` (capture phase) have
-        // stepped every guard before these: a fresh Enter or Space that
-        // ended a wait arms it there, and `ActivationDown` here leaves it
-        // armed, so stepping twice changes nothing. The key-up here is for
-        // a window whose root lacks `release_key`; with it, it's a no-op.
-        let on_key_down = {
-            let state = state.clone();
-            move |event: &KeyDownEvent, _: &mut Window, cx: &mut App| {
-                if is_activation(&event.keystroke) {
-                    state.update(cx, |state, _| state.step(KeyInput::ActivationDown));
-                }
-            }
-        };
-        let on_key_up = move |event: &KeyUpEvent, _: &mut Window, cx: &mut App| {
-            let up = event.keystroke.clone();
-            state.update(cx, |state, _| state.step(KeyInput::KeyUp(up)));
-        };
         // The ring's corners follow the wrapper's, concentric with the track.
         div()
             .flex()
             .flex_none()
             .rounded(if accent { height } else { radius::SURFACE })
-            .on_key_down(on_key_down)
-            .on_key_up(on_key_up)
+            .on_key_down(keys.on_key_down())
+            .on_key_up(keys.on_key_up())
             .child(switch)
             .focus_visible_ring(&focus, FocusRingPlacement::Outside, window)
     }
