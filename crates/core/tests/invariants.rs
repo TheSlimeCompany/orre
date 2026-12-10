@@ -541,8 +541,8 @@ const LOG_WRITERS: &[(&str, &str, &str)] = &[
     ),
     (
         "core/src/manual.rs",
-        "update",
-        "change_log::append: details and category",
+        "replace",
+        "change_log::append: details and category (for update and update_in)",
     ),
     (
         "core/src/manual.rs",
