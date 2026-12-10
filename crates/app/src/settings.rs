@@ -902,6 +902,12 @@ impl SettingsView {
         }
     }
 
+    /// Focus on the tab row: Settings is back from a dialog that took its
+    /// place.
+    pub fn focus_tabs(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tabs_focus.focus(window, cx);
+    }
+
     /// Focus on MCP's footer switch: Settings opened from the AI item
     /// (`DESIGN.md` → "Nav"). It never flips it.
     pub fn focus_kill_switch(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -913,6 +919,12 @@ impl SettingsView {
     #[cfg(test)]
     pub(crate) fn list_is_focused(&self, window: &Window) -> bool {
         self.list_focus.is_focused(window)
+    }
+
+    /// Whether focus is on the tab row, where [`Self::focus_tabs`] puts it.
+    #[cfg(test)]
+    pub(crate) fn tabs_are_focused(&self, window: &Window) -> bool {
+        self.tabs_focus.is_focused(window)
     }
 
     /// Whether focus is on MCP's footer switch, where [`Self::focus_kill_switch`] puts it.

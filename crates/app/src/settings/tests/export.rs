@@ -363,14 +363,12 @@ fn tab_walks_the_export_dialog_in_order_and_escape_closes_it(cx: &mut TestAppCon
     assert_eq!(describe(&shell, &settings, cx).dialog, None);
 }
 
-/// AC 4: closing the export dialog with Esc returns focus to the open
-/// section's list, which is what Settings does when it comes back.
-///
-/// Focus doesn't return to the tab row; that is tracked separately.
+/// AC 4: closing the export dialog with Esc gives Settings back with
+/// focus on its tab row, as every dialog that takes Settings' place does
+/// (SLI-182), not on the open section's list. (Focus on the tab row is
+/// focus off the window root: one handle holds focus.)
 #[gpui_kit::test]
-fn closing_the_export_dialog_with_escape_returns_focus_to_the_open_sections_list(
-    cx: &mut TestAppContext,
-) {
+fn closing_the_export_dialog_with_escape_returns_focus_to_the_tab_row(cx: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (shell, settings, cx) = open(cx, &scratch);
     click("settings-export", cx);
@@ -384,10 +382,8 @@ fn closing_the_export_dialog_with_escape_returns_focus_to_the_open_sections_list
             view.list_focus.is_focused(window),
         )
     });
-    assert!(
-        list,
-        "focus is back on the open section's list (on the tab row: {tabs})"
-    );
+    assert!(tabs, "focus is on Settings' tab row");
+    assert!(!list, "not on the open section's list");
 }
 
 /// AC 5: a date that doesn't read is said under the form and turns
