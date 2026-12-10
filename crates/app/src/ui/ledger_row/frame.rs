@@ -264,10 +264,10 @@ pub enum FooterLeft {
     Said(SharedString),
     /// What just changed, with Undo (⌘Z).
     Undo(SharedString),
-    /// A save that failed, with one action ("Try again").
+    /// A write that failed, with at most one action.
     Failed {
         message: SharedString,
-        action: SharedString,
+        action: Option<SharedString>,
     },
     /// The selection bar's count and total.
     Selected {
@@ -435,14 +435,18 @@ impl RenderOnce for LedgerFooter {
                             ),
                     )
                     .child(meta(message, FOOTER_TEXT_COLOR).flex_shrink(1.))
-                    .child(
-                        Button::new(part("failed-action"), action)
-                            .with_variant(ButtonVariant::V0_2Quiet)
-                            .with_surface(color::SHEET_FOOTER)
-                            .when_some(self.on_failed_action, |this, handler| {
-                                this.on_click(move |event, window, cx| handler(event, window, cx))
-                            }),
-                    );
+                    .when_some(action, |this, action| {
+                        this.child(
+                            Button::new(part("failed-action"), action)
+                                .with_variant(ButtonVariant::V0_2Quiet)
+                                .with_surface(color::SHEET_FOOTER)
+                                .when_some(self.on_failed_action, |this, handler| {
+                                    this.on_click(move |event, window, cx| {
+                                        handler(event, window, cx)
+                                    })
+                                }),
+                        )
+                    });
             }
             Some(FooterLeft::Selected { count, total }) => {
                 left = left

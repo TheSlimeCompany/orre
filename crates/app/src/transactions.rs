@@ -665,8 +665,9 @@ pub struct TransactionsView {
     combo_scroll: gpui_kit::ScrollHandle,
     /// E's reason popover, on its row.
     exclude_popover: Option<ledger_actions::ExcludePopover>,
-    /// Why E or T did nothing, in the footer until the focus moves.
-    footer_note: Option<SharedString>,
+    /// Why E or T did nothing, or that their write was refused, in the
+    /// footer until the focus moves.
+    footer_note: Option<ledger::FooterNote>,
     /// Whether a register has been read without error: the next one is
     /// compared with it ([`RegisterChange`]).
     has_register: bool,

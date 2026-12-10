@@ -1443,6 +1443,64 @@ fn t_marks_two_picked_rows_as_a_transfer(cx: &mut TestAppContext) {
     }
 }
 
+/// The sample data, which refuses every write, with the fixture's
+/// £250.00 pair in `status`, the keys on the rows.
+fn refusing_pair(
+    cx: &mut TestAppContext,
+    status: orre_core::transfer::TransferStatus,
+) -> (Entity<TransactionsView>, VisualTestContext) {
+    let (view, mut cx) = fixture_sized(cx, 1440., 900.);
+    update(&view, &mut cx, |view, cx| {
+        view.show_fixture(fixture::transfer_register(status), cx)
+    });
+    focus_rows(&view, &mut cx);
+    (view, cx)
+}
+
+/// The footer says `message` as a failure, with its broken icon.
+fn assert_failed(message: &str, cx: &mut VisualTestContext) {
+    assert_eq!(footer_says(cx).as_deref(), Some(message));
+    assert!(shows(format!("{FOOTER_ID}-failed-icon"), cx), "{message}");
+}
+
+#[gpui_kit::test]
+fn a_refused_exclude_says_so_in_the_footer(cx: &mut TestAppContext) {
+    let (view, mut cx) = refusing_pair(cx, orre_core::transfer::TransferStatus::Rejected);
+    let cx = &mut cx;
+    press("e", cx);
+    press("down", cx);
+    press("enter", cx);
+    assert!(!shows(EXCLUDE_POPOVER, cx));
+    assert_failed("Couldn't exclude the row · nothing changed", cx);
+    let focused = order(&view, cx)[focused_at(&view, cx)];
+    let row = cx.update(|_, cx| view.read(cx).register.row(focused).unwrap().clone());
+    assert_eq!(row.excluded, None);
+}
+
+#[gpui_kit::test]
+fn a_refused_transfer_confirm_says_so_in_the_footer(cx: &mut TestAppContext) {
+    let (view, mut cx) = refusing_pair(cx, orre_core::transfer::TransferStatus::Suggested);
+    let cx = &mut cx;
+    let (out, _) = fixture::transfer_ids();
+    update(&view, cx, |view, cx| view.select([out], cx));
+    press("t", cx);
+    assert_failed("Couldn't confirm the transfer · nothing changed", cx);
+}
+
+#[gpui_kit::test]
+fn a_refused_transfer_mark_says_so_in_the_footer(cx: &mut TestAppContext) {
+    let (view, mut cx) = refusing_pair(cx, orre_core::transfer::TransferStatus::Rejected);
+    let cx = &mut cx;
+    let (out, inn) = fixture::transfer_ids();
+    update(&view, cx, |view, cx| view.select([out, inn], cx));
+    assert!(
+        cx.update(|_, cx| view.read(cx).markable_selection().is_some()),
+        "the pair can be marked"
+    );
+    press("t", cx);
+    assert_failed("Couldn't mark the transfer · nothing changed", cx);
+}
+
 #[gpui_kit::test]
 fn t_with_no_pair_says_why_and_writes_nothing(cx: &mut TestAppContext) {
     let mut ledger = Ledger::open(cx, 3);

@@ -237,7 +237,7 @@ fn a_failed_save_says_so_with_its_action(cx: &mut TestAppContext) {
             LedgerFooter::new("foot")
                 .left(FooterLeft::Failed {
                     message: "Couldn't save the category · nothing changed".into(),
-                    action: "Try again".into(),
+                    action: Some("Try again".into()),
                 })
                 .on_failed_action(move |_, _, _| *seen.borrow_mut() += 1)
                 .into_any_element(),

@@ -99,9 +99,11 @@ impl TransactionsView {
 
     /// "Mark as transfer": records the selected pair as a confirmed
     /// transfer; the undo bar offers to reverse it.
-    pub(super) fn mark_selected_as_transfer(&mut self, cx: &mut Context<Self>) {
+    /// Says whether it saved, so the Ledger can say a refusal in its
+    /// footer; `true` with nothing to mark.
+    pub(super) fn mark_selected_as_transfer(&mut self, cx: &mut Context<Self>) -> bool {
         let Some([a, b]) = self.markable_selection() else {
-            return;
+            return true;
         };
         let name = |id: TransactionId| {
             self.register
@@ -127,7 +129,7 @@ impl TransactionsView {
             })
             .emit(TransactionsEvent::Changed);
         self.write(policy, cx, |db| inbox::mark_transfer(db, a, b))
-            .ok();
+            .is_ok()
     }
 
     /// The undo bar's Undo after "Mark as transfer". If it fails, the bar

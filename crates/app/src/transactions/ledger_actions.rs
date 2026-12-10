@@ -21,6 +21,7 @@ use orre_core::id::TransactionId;
 use orre_core::reporting::pairing;
 use orre_core::transfer::{Action, TransferStatus};
 
+use super::ledger::FooterNote;
 use super::source::reason_label;
 use super::{TransactionsEvent, TransactionsView, transfer};
 use crate::ui::menu::{MenuGroup, MenuList, MenuOption, SelectState};
@@ -39,6 +40,15 @@ pub(super) const NOT_A_PAIR: &str = "These two rows can't be a transfer";
 
 /// What the footer says to T on a confirmed pair.
 pub(super) const ALREADY_A_TRANSFER: &str = "Already a confirmed transfer";
+
+/// What the footer says when the exclusion was refused.
+pub(super) const EXCLUDE_FAILED: &str = "Couldn't exclude the row · nothing changed";
+
+/// What the footer says when marking two rows as a transfer was refused.
+pub(super) const MARK_FAILED: &str = "Couldn't mark the transfer · nothing changed";
+
+/// What the footer says when confirming a suggested pair was refused.
+pub(super) const CONFIRM_FAILED: &str = "Couldn't confirm the transfer · nothing changed";
 
 /// The reasons the popover offers, as the Exclude dialog does.
 const REASONS: [ExclusionReason; 4] = [
@@ -92,8 +102,24 @@ impl TransactionsView {
 
     /// Says `note` in the footer's left lane until the focus moves.
     fn say(&mut self, note: &'static str, cx: &mut Context<Self>) {
-        self.footer_note = Some(note.into());
+        self.footer_note = Some(FooterNote::Said(note.into()));
         cx.notify();
+    }
+
+    /// Says in the footer that a write was refused: the write said its
+    /// error only where the hidden side pane would show it.
+    fn say_failed(&mut self, message: &'static str, cx: &mut Context<Self>) {
+        self.footer_note = Some(FooterNote::Failed(message.into()));
+        cx.notify();
+    }
+
+    /// T, or the selection bar's "Mark as transfer": marks the picked
+    /// pair, saying a refusal in the footer.
+    pub(super) fn mark_picked_as_transfer(&mut self, cx: &mut Context<Self>) {
+        self.footer_note = None;
+        if !self.mark_selected_as_transfer(cx) {
+            self.say_failed(MARK_FAILED, cx);
+        }
     }
 
     /// E: asks for a reason under the row in hand.
@@ -145,9 +171,9 @@ impl TransactionsView {
         self.focus.clone().focus(window, cx);
         if reason == ExclusionReason::Other {
             cx.emit(TransactionsEvent::ExcludeRequested(popover.row));
-        } else if self.exclude(popover.row, reason, None, cx).is_ok()
-            && self.opened.as_ref().map(|opened| opened.row) == Some(popover.row)
-        {
+        } else if self.exclude(popover.row, reason, None, cx).is_err() {
+            self.say_failed(EXCLUDE_FAILED, cx);
+        } else if self.opened.as_ref().map(|opened| opened.row) == Some(popover.row) {
             self.drop_opened(cx);
         }
         cx.notify();
@@ -201,7 +227,7 @@ impl TransactionsView {
         }
         if self.selection.is_picked() {
             if self.markable_selection().is_some() {
-                self.mark_selected_as_transfer(cx);
+                self.mark_picked_as_transfer(cx);
             } else if self.selection.len() == 2 {
                 self.say(NOT_A_PAIR, cx);
             } else {
@@ -227,10 +253,15 @@ impl TransactionsView {
         match decision {
             Some((TransferStatus::Confirmed, ..)) => self.say(ALREADY_A_TRANSFER, cx),
             Some((TransferStatus::Suggested, true, group, Ok(()))) => {
-                self.decide_transfer(&row, group, Action::Confirm, cx);
+                if self
+                    .try_decide_transfer(&row, group, Action::Confirm, cx)
+                    .is_err()
+                {
+                    self.say_failed(CONFIRM_FAILED, cx);
+                }
             }
             Some((TransferStatus::Suggested, true, _, Err(blocked))) => {
-                self.footer_note = Some(transfer::blocked_text(blocked).into());
+                self.footer_note = Some(FooterNote::Said(transfer::blocked_text(blocked).into()));
                 cx.notify();
             }
             _ => self.say(PICK_TWO, cx),

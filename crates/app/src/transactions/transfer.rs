@@ -14,7 +14,9 @@
 
 use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{AnyElement, Context, IntoElement, ParentElement as _, Styled as _, Window, div};
+use gpui_kit::{
+    AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
+};
 use orre_core::id::TransferGroupId;
 use orre_core::inbox::{self, RefundDecided, RefundLinked, TransferDecided};
 use orre_core::reporting::pairing::{self, Pair};
@@ -123,6 +125,18 @@ impl TransactionsView {
         action: Action,
         cx: &mut Context<Self>,
     ) {
+        self.try_decide_transfer(row, group, action, cx).ok();
+    }
+
+    /// [`Self::decide_transfer`], saying whether it saved: the Ledger's T
+    /// says a refusal in its footer.
+    pub(super) fn try_decide_transfer(
+        &mut self,
+        row: &RegisterRow,
+        group: TransferGroupId,
+        action: Action,
+        cx: &mut Context<Self>,
+    ) -> Result<(), SharedString> {
         let (from, to) = self.pair_accounts(row);
         let message = undo_message(action, &from, &to);
         let policy = transfer_policy()
@@ -131,7 +145,7 @@ impl TransactionsView {
                 Offer::Show(UndoAction::Transfer(decided.decision), message.into())
             });
         self.write(policy, cx, |db| inbox::decide_transfer(db, group, action))
-            .ok();
+            .map(drop)
     }
 
     /// The undo bar's Undo after a transfer decision. If it fails, the bar

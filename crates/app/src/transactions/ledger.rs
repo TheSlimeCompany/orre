@@ -56,6 +56,16 @@ pub(super) enum Unsaved {
     Opened,
 }
 
+/// What the footer's left lane says until the focus moves.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum FooterNote {
+    /// Why a key did nothing ("Exclude one row at a time").
+    Said(SharedString),
+    /// A write E, T or the selection bar asked for was refused: nothing
+    /// changed.
+    Failed(SharedString),
+}
+
 /// The selection bar's "Clear selection".
 pub(super) const CLEAR_SELECTION: &str = "Clear selection";
 
@@ -618,16 +628,23 @@ impl TransactionsView {
             };
             return Some(FooterLeft::Failed {
                 message: message.into(),
-                action: TRY_AGAIN.into(),
+                action: Some(TRY_AGAIN.into()),
             });
         }
-        if let Some(note) = &self.footer_note {
-            return Some(FooterLeft::Said(note.clone()));
+        match &self.footer_note {
+            Some(FooterNote::Said(note)) => return Some(FooterLeft::Said(note.clone())),
+            Some(FooterNote::Failed(message)) => {
+                return Some(FooterLeft::Failed {
+                    message: message.clone(),
+                    action: None,
+                });
+            }
+            None => {}
         }
         match self.bar_text() {
             Some(BarText::Failed(message)) => Some(FooterLeft::Failed {
                 message,
-                action: SHOW.into(),
+                action: Some(SHOW.into()),
             }),
             Some(BarText::Undo(message)) => Some(FooterLeft::Undo(message)),
             Some(BarText::Bulk(count)) => Some(self.selected_left(count)),
@@ -688,7 +705,7 @@ impl TransactionsView {
                     .with_variant(ButtonVariant::V0_2Quiet)
                     .with_surface(color::SHEET_FOOTER)
                     .disabled(self.markable_selection().is_none())
-                    .on_click(cx.listener(|this, _, _, cx| this.mark_selected_as_transfer(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.mark_picked_as_transfer(cx))),
             )
             .action(
                 Button::new("bulk-rule", CREATE_RULE)
