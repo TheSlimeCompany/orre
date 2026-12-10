@@ -547,13 +547,13 @@ const LOG_WRITERS: &[(&str, &str, &str)] = &[
     ),
     (
         "core/src/inbox/approve.rs",
-        "undo_refund_linked",
-        "change_log::track",
+        "unlink_and_restore",
+        "change_log::track (undo_refund_linked and undo_approval's refund link)",
     ),
     (
         "core/src/inbox/approve.rs",
         "restore",
-        "only undo_refund_linked calls it",
+        "only unlink_and_restore calls it",
     ),
     (
         "core/src/link.rs",
@@ -613,7 +613,7 @@ const LOG_WRITERS: &[(&str, &str, &str)] = &[
     ),
     (
         "core/src/rule/store.rs",
-        "delete",
+        "delete_in",
         "a deleted rule's ID cleared: not a field value",
     ),
     (

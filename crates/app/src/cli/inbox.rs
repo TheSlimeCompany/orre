@@ -395,8 +395,31 @@ pub fn show(db: &Database, args: &ShowArgs, out: &mut dyn Write) -> anyhow::Resu
         writeln!(out, "Change batch: {batch}")?;
     }
     if let Some(applied) = &s.applied {
-        // Orre's own record of what it made, by ID.
-        writeln!(out, "Made: {applied}")?;
+        // Orre's own record of what it made, by ID. A refund link's record
+        // also keeps the link rows it replaced: listed by ID, kind, status
+        // and amount, never as stored.
+        let mut made = applied.clone();
+        let replaced = made
+            .as_object_mut()
+            .and_then(|record| record.remove("replaced"));
+        writeln!(out, "Made: {made}")?;
+        for row in replaced
+            .as_ref()
+            .and_then(|rows| rows.as_array())
+            .into_iter()
+            .flatten()
+        {
+            let text = |key: &str| row[key].as_str().unwrap_or("?").to_owned();
+            let number = |key: &str| row[key].as_i64().map_or("?".to_owned(), |n| n.to_string());
+            writeln!(
+                out,
+                "Replaced link {}: {} {}, amount_minor {}",
+                number("id"),
+                text("status"),
+                text("kind"),
+                number("amount_minor")
+            )?;
+        }
     }
     Ok(())
 }
