@@ -992,9 +992,7 @@ impl ShellView {
                 self.sidebar.handle(Item::AiAccessOff).clone()
             }
             Some(SettingsOpener::StatusRow) => settings_row,
-            // GPUI can't say whether a handle is still drawn, and focusing one
-            // that isn't succeeds anyway; the AI-off row is the only sidebar
-            // item that comes and goes, so check it by hand.
+            // gpui-pre 0.3.11 has no public is-rendered check, and the AI-off row is the only sidebar item that comes and goes.
             Some(SettingsOpener::Previous(Some(handle)))
                 if handle != self.focus
                     && (self.ai_access_off(cx)
