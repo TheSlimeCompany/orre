@@ -37,7 +37,7 @@ use crate::ui::status_row::{self, StatusRow};
 use crate::ui::text::TextRoleExt as _;
 use crate::ui::tracked::Tracked;
 
-use super::{IMPORT_KEYS, SETTINGS_LABEL, ShellView, View, place_shortcuts};
+use super::{IMPORT_KEYS, SETTINGS_LABEL, SettingsOpener, ShellView, View, place_shortcuts};
 
 gpui_kit::actions!(
     orre_sidebar,
@@ -194,7 +194,7 @@ impl Sidebar {
         }
     }
 
-    fn handle(&self, item: Item) -> &FocusHandle {
+    pub(super) fn handle(&self, item: Item) -> &FocusHandle {
         match item {
             Item::Place(place) => &self.places[place.index()],
             Item::Import => &self.import,
@@ -232,7 +232,7 @@ pub(super) struct Shown {
 
 impl ShellView {
     /// Whether the kill switch is off, as Settings last read it.
-    fn ai_access_off(&self, cx: &App) -> bool {
+    pub(super) fn ai_access_off(&self, cx: &App) -> bool {
         !self.settings.read(cx).ai_on()
     }
 
@@ -291,11 +291,11 @@ impl ShellView {
                 return;
             }
             Item::Settings => {
-                self.open_settings(None, window, cx);
+                self.open_settings_as(None, SettingsOpener::SettingsRow, window, cx);
                 return;
             }
             Item::AiAccessOff => {
-                self.show_ai_clients(window, cx);
+                self.show_ai_clients_as(SettingsOpener::StatusRow, window, cx);
                 return;
             }
         }
