@@ -61,8 +61,8 @@ use rusqlite::{Connection, OptionalExtension};
 
 pub use clean::clean;
 pub use overview::{AliasSummary, Caught, overview};
-pub(crate) use store::add_in;
 pub use store::{Error, InvalidAlias, add, delete, edit, get, list};
+pub(crate) use store::{add_in, delete_in, get_in};
 
 use crate::id::{BatchId, MerchantAliasId, TransactionId};
 use crate::rule::{
