@@ -13,7 +13,9 @@ use gpui_kit::{
 };
 
 use crate::theme::tokens::typography::TextRole;
-use crate::theme::tokens::{color, font as family, radius, size, spacing, typography, weight};
+use crate::theme::tokens::{
+    color, font as family, radius, size, spacing, typography, v0_2, weight,
+};
 use crate::ui::button::{Button, ButtonVariant};
 use crate::ui::icon::Glyph;
 use crate::ui::list::Keys;
@@ -132,15 +134,29 @@ pub fn row() -> Div {
         .rounded(radius::MD)
 }
 
-/// A clickable data row: `hover` under the pointer, `iris-soft` and the
-/// [`selection_bar`] when selected.
+/// The rest fill and the hover fill of a [`selectable_row`]: `iris-soft` and
+/// no hover when selected; no fill of its own, and the 0.2 `surface` under
+/// the pointer, when not (SLI-201, Pablo's ruling; `docs/DESIGN.md` →
+/// "Interaction states").
+fn selectable_row_fills(selected: bool) -> (Option<Rgba>, Option<Rgba>) {
+    if selected {
+        (Some(color::IRIS_SOFT), None)
+    } else {
+        (None, Some(v0_2::color::SURFACE))
+    }
+}
+
+/// A clickable data row: the 0.2 `surface` under the pointer, `iris-soft`
+/// and the [`selection_bar`] when selected.
 pub fn selectable_row(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
+    let (rest, hover) = selectable_row_fills(selected);
     row()
         .id(id)
-        .when(selected, |this| {
-            this.bg(color::IRIS_SOFT).child(selection_bar())
+        .when_some(rest, |this, rest| this.bg(rest))
+        .when(selected, |this| this.child(selection_bar()))
+        .when_some(hover, |this, hover| {
+            this.hover(move |style| style.bg(hover))
         })
-        .when(!selected, |this| this.hover(|style| style.bg(color::HOVER)))
 }
 
 /// A group's title and its count, in a lane `width` wide (or flex).
@@ -615,6 +631,63 @@ pub fn footer_lane(notice: &Notice, cx: &mut Context<SettingsView>) -> gpui_kit:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::base::TestSupportExt as _;
+
+    /// SLI-201: a Settings list row hovers with the 0.2 `surface`; a selected
+    /// row keeps `iris-soft` and has no hover, so the two stay distinct.
+    #[test]
+    fn selectable_rows_hover_with_the_0_2_surface_unless_selected() {
+        // SLI-201: the one expected hover colour (Pablo: 0.2 `surface`).
+        let expected_hover = v0_2::color::SURFACE;
+        assert_eq!(selectable_row_fills(false), (None, Some(expected_hover)));
+        assert_eq!(selectable_row_fills(true), (Some(color::IRIS_SOFT), None));
+        assert_ne!(
+            color::IRIS_SOFT,
+            expected_hover,
+            "selected and hover differ"
+        );
+    }
+
+    struct Rows;
+
+    impl gpui_kit::Render for Rows {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl IntoElement {
+            div()
+                .flex()
+                .flex_col()
+                .child(selectable_row("plain", false).test_support())
+                .child(selectable_row("chosen", true).test_support())
+        }
+    }
+
+    /// SLI-201, AC3: a selected Settings row draws the selection bar; an
+    /// unselected one doesn't.
+    #[gpui_kit::test]
+    fn a_selected_settings_row_draws_the_bar(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::test::TestWindowExt as _;
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::component::install(cx);
+        });
+        let (_, cx) = cx.add_window_view(|_, _| Rows);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let bar = cx
+            .debug_bounds(crate::ui::list_row::BAR_SELECTOR)
+            .expect("the selected row draws the bar");
+        let (plain, chosen) = cx.update(|window, _| {
+            (
+                window.find("plain").bounds(),
+                window.find("chosen").bounds(),
+            )
+        });
+        assert_eq!(bar, chosen, "the bar is on the selected row");
+        assert_ne!(bar, plain, "not on the unselected row");
+        assert_eq!(chosen.size, plain.size, "the bar takes no room");
+    }
 
     #[test]
     fn counts_and_sizes_read_as_on_paper() {
