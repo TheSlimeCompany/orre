@@ -970,9 +970,16 @@ amount = { column = 3 }
     /// SLI-167: every CSV, TSV, OFX and QFX fixture still opens.
     #[test]
     fn every_fixture_still_opens() {
+        // Export goldens (SLI-199) aren't import fixtures, so this test
+        // leaves their directory out; the count below still bites when a
+        // real import fixture is added.
+        const EXPORT_GOLDENS_DIR: &str = "export";
         fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
             for entry in std::fs::read_dir(dir).unwrap() {
                 let path = entry.unwrap().path();
+                if path.is_dir() && path.file_name().is_some_and(|n| n == EXPORT_GOLDENS_DIR) {
+                    continue;
+                }
                 if path.is_dir() {
                     walk(&path, out);
                 } else {
