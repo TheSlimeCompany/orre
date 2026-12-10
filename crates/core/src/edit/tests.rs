@@ -9,7 +9,7 @@ use super::*;
 use crate::account::{self, AccountKind, NewAccount};
 use crate::category::CategoryKey;
 use crate::id::AccountId;
-use crate::manual::{self, ManualTransaction};
+use crate::manual::{self, EntryEdit, ManualTransaction};
 use crate::money::{Currency, Money};
 use crate::transfer::{self, TransferWindow};
 
@@ -363,6 +363,7 @@ fn two_fields_in_one_save_make_one_undo_step() {
         name: Some(" Waitrose ".into()),
         note: Some(" Card for Mum ".into()),
         tags: tags(&[weekly]),
+        entry: None,
     };
     let batch = save_details(&mut fixture.db, id, &edit)
         .unwrap()
@@ -397,6 +398,7 @@ fn a_failure_on_a_later_field_leaves_the_row_untouched() {
         name: Some("Waitrose".into()),
         note: Some("Card for Mum".into()),
         tags: tags(&[weekly, missing]),
+        entry: None,
     };
     assert!(matches!(
         save_details(&mut fixture.db, id, &edit),
@@ -414,6 +416,7 @@ fn a_failure_on_a_later_field_leaves_the_row_untouched() {
         name: Some("Waitrose".into()),
         note: Some("x".repeat(2001)),
         tags: None,
+        entry: None,
     };
     assert!(matches!(
         save_details(&mut fixture.db, id, &edit),
@@ -446,6 +449,7 @@ fn a_no_op_writes_nothing() {
         name: Some("  Waitrose ".into()),
         note: Some(" Card for Mum  ".into()),
         tags: tags(&[b, a]),
+        entry: None,
     };
     assert_eq!(save_details(&mut fixture.db, id, &same).unwrap(), None);
     assert_eq!(fixture.details(id), before);
@@ -514,6 +518,7 @@ fn a_blank_name_goes_back_to_the_derived_name_and_a_blank_note_clears() {
         name: Some("Waitrose".into()),
         note: Some("Card for Mum".into()),
         tags: None,
+        entry: None,
     };
     save_details(&mut fixture.db, id, &typed).unwrap().unwrap();
     let set = fixture.details(id);
@@ -522,6 +527,7 @@ fn a_blank_name_goes_back_to_the_derived_name_and_a_blank_note_clears() {
         name: Some(String::new()),
         note: Some(String::new()),
         tags: None,
+        entry: None,
     };
     let batch = save_details(&mut fixture.db, id, &blank).unwrap().unwrap();
     assert_eq!(fixture.display(id), derived);
@@ -563,6 +569,7 @@ fn control_characters_are_treated_as_set_merchant_and_set_note_treat_them() {
         name: Some(name.into()),
         note: Some(note.into()),
         tags: None,
+        entry: None,
     };
     assert!(refused(save_details(&mut fixture.db, at_once, &edit)));
     assert_eq!(fixture.details(at_once), fixture.details(one_by_one));
@@ -581,10 +588,397 @@ fn a_details_edit_never_shows_its_text_when_debugged() {
         name: Some("Waitrose Clapham".into()),
         note: Some("Card for Mum".into()),
         tags: tags(&[TagId::new(7)]),
+        entry: None,
     };
     let debug = format!("{edit:?}");
     assert!(!debug.contains("Waitrose"), "{debug}");
     assert!(!debug.contains("Mum"), "{debug}");
     assert!(debug.contains("16"), "{debug}");
     assert!(debug.contains('7'), "{debug}");
+}
+
+// Entry in the details save (SLI-204) ---------------------------------------
+
+/// A change log entry: its transaction, field and batch.
+type LogRow = (TransactionId, String, Option<ChangeBatchId>);
+
+impl Fixture {
+    /// The undo history's rows: `change_batch` and `change_item` counts.
+    fn undo_rows(&self) -> (i64, i64) {
+        let count = |table: &str| {
+            self.db
+                .conn()
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .unwrap()
+        };
+        (count("change_batch"), count("change_item"))
+    }
+
+    /// The change log: each entry's transaction, field and batch, in order.
+    fn log(&self) -> Vec<LogRow> {
+        let mut statement = self
+            .db
+            .conn()
+            .prepare("SELECT transaction_id, field, batch_id FROM transaction_log ORDER BY id")
+            .unwrap();
+        statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    /// The entries logged since `before` was read.
+    fn logged_since(&self, before: &[LogRow]) -> Vec<LogRow> {
+        self.log()[before.len()..].to_vec()
+    }
+
+    fn entry(&self, id: TransactionId) -> ManualTransaction {
+        manual::get(&self.db, id).unwrap()
+    }
+
+    /// The source fields of any row, manual or not.
+    fn source_fields(&self, id: TransactionId) -> (AccountId, String, i64) {
+        self.db
+            .conn()
+            .query_row(
+                "SELECT account_id, date, amount_minor FROM \"transaction\" WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap()
+    }
+
+    /// Imports one row into the fixture's account and returns its ID.
+    fn imported(&mut self, minor: i64) -> TransactionId {
+        use crate::import::{self, Committed};
+        use crate::statement::{SourceFormat, SourceLocation, Statement, StatementLine};
+
+        let mut statement = Statement::new(SourceFormat::Csv, Currency::GBP);
+        statement.push(
+            SourceLocation::Line(2),
+            Ok(StatementLine::new(
+                NaiveDate::from_ymd_opt(2026, 11, 7).unwrap(),
+                gbp(minor),
+                "Card payment",
+            )),
+        );
+        let preview = import::preview(&self.db, self.account, "statement.csv", statement).unwrap();
+        let confirm = preview.needs_confirmation();
+        let Committed::Batch(summary) = import::commit(&mut self.db, &preview, confirm).unwrap()
+        else {
+            panic!("expected a batch");
+        };
+        self.db
+            .conn()
+            .query_row(
+                "SELECT id FROM \"transaction\" WHERE batch_id = ?1",
+                [summary.batch],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+}
+
+fn amount(minor: i64) -> Option<EntryEdit> {
+    Some(EntryEdit {
+        amount: Some(gbp(minor)),
+        ..EntryEdit::default()
+    })
+}
+
+fn nov(d: u32) -> NaiveDate {
+    NaiveDate::from_ymd_opt(2026, 11, d).unwrap()
+}
+
+#[test]
+fn name_and_amount_in_one_save_is_atomic_and_adds_no_batch() {
+    let mut fixture = Fixture::new();
+    let id = fixture.manual(-5216, None);
+    let undo_rows = fixture.undo_rows();
+    let log = fixture.log();
+
+    let edit = DetailsEdit {
+        name: Some("Waitrose".into()),
+        entry: amount(-6000),
+        ..DetailsEdit::default()
+    };
+    assert_eq!(save_details(&mut fixture.db, id, &edit).unwrap(), None);
+
+    assert_eq!(
+        fixture.display(id),
+        (Some("Waitrose".into()), Some("user".into()))
+    );
+    let stored = fixture.entry(id);
+    assert_eq!(stored.amount, gbp(-6000));
+    // The rest of the row is as it was.
+    assert_eq!(stored.merchant.as_deref(), Some("Waitrose & Partners"));
+    assert_eq!(stored.description, "WAITROSE 0716 CLAPHAM JCT GB");
+    assert_eq!(fixture.undo_rows(), undo_rows);
+    // Entry first, then the name: both logged, under no batch.
+    assert_eq!(
+        fixture.logged_since(&log),
+        [
+            (id, "details".to_owned(), None),
+            (id, "merchant".to_owned(), None),
+        ]
+    );
+}
+
+#[test]
+fn a_refused_tag_rolls_back_the_entry_in_the_same_save() {
+    let mut fixture = Fixture::new();
+    let id = fixture.manual(-5216, None);
+    let before = (fixture.entry(id), fixture.details(id));
+    let undo_rows = fixture.undo_rows();
+    let log = fixture.log();
+
+    let missing = TagId::new(9999);
+    let edit = DetailsEdit {
+        name: Some("Waitrose".into()),
+        tags: tags(&[missing]),
+        entry: amount(-6000),
+        ..DetailsEdit::default()
+    };
+    assert!(matches!(
+        save_details(&mut fixture.db, id, &edit),
+        Err(Error::Tag(tag::Error::NotFound(tag))) if tag == missing
+    ));
+    assert_eq!((fixture.entry(id), fixture.details(id)), before);
+    assert_eq!(fixture.undo_rows(), undo_rows);
+    assert_eq!(fixture.log(), log);
+}
+
+#[test]
+fn name_alone_is_still_one_undo_step() {
+    let mut fixture = Fixture::new();
+    let id = fixture.manual(-5216, None);
+    let before = fixture.details(id);
+    let (batches, _) = fixture.undo_rows();
+    let log = fixture.log();
+
+    let edit = DetailsEdit {
+        name: Some("Waitrose".into()),
+        ..DetailsEdit::default()
+    };
+    let batch = save_details(&mut fixture.db, id, &edit)
+        .unwrap()
+        .expect("a change");
+    assert_eq!(fixture.undo_rows().0, batches + 1);
+    assert_eq!(change::items(&fixture.db, batch).unwrap().len(), 1);
+    assert_eq!(
+        fixture.logged_since(&log),
+        [(id, "merchant".to_owned(), Some(batch))]
+    );
+
+    change::undo(&mut fixture.db, batch).unwrap();
+    assert_eq!(fixture.details(id), before);
+}
+
+#[test]
+fn an_entry_edit_on_an_imported_row_is_refused_before_anything_is_written() {
+    let mut fixture = Fixture::new();
+    let id = fixture.imported(-5216);
+    let weekly = fixture.tag("Weekly shop");
+    let before = (fixture.source_fields(id), fixture.details(id));
+    let undo_rows = fixture.undo_rows();
+    let log = fixture.log();
+
+    let alone = DetailsEdit {
+        entry: amount(-6000),
+        ..DetailsEdit::default()
+    };
+    let with_details = DetailsEdit {
+        name: Some("Waitrose".into()),
+        note: Some("Card for Mum".into()),
+        tags: tags(&[weekly]),
+        entry: amount(-6000),
+    };
+    // Even an Entry that sets nothing: it is still an Entry edit.
+    let empty = DetailsEdit {
+        name: Some("Waitrose".into()),
+        entry: Some(EntryEdit::default()),
+        ..DetailsEdit::default()
+    };
+    for edit in [alone, with_details, empty] {
+        assert!(
+            matches!(
+                save_details(&mut fixture.db, id, &edit),
+                Err(Error::Manual(manual::Error::NotManual {
+                    id: refused,
+                    origin: manual::Origin::Imported,
+                })) if refused == id
+            ),
+            "{edit:?}"
+        );
+        assert_eq!((fixture.source_fields(id), fixture.details(id)), before);
+        assert_eq!(fixture.undo_rows(), undo_rows);
+        assert_eq!(fixture.log(), log);
+    }
+}
+
+/// Sets up a row whose Entry edit core refuses, and returns the row and
+/// that edit.
+type Refusal = fn(&mut Fixture) -> (TransactionId, EntryEdit);
+
+/// Whether a refusal is the one expected.
+type Expected = fn(&manual::Error) -> bool;
+
+#[test]
+fn a_refused_entry_rolls_back_name_note_and_tags() {
+    let cases: [(&str, Refusal, Expected); 5] = [
+        (
+            "locked period",
+            |fixture| {
+                let id = fixture.manual(-5216, None);
+                fixture
+                    .db
+                    .conn()
+                    .execute(
+                        "UPDATE account SET reconciled_through = '2026-11-07' WHERE id = ?1",
+                        [fixture.account],
+                    )
+                    .unwrap();
+                (id, amount(-6000).unwrap())
+            },
+            |error| matches!(error, manual::Error::Locked { .. }),
+        ),
+        (
+            "closed account",
+            |fixture| {
+                let id = fixture.manual(-5216, None);
+                fixture
+                    .db
+                    .conn()
+                    .execute(
+                        "UPDATE account SET closed_on = '2026-11-07' WHERE id = ?1",
+                        [fixture.account],
+                    )
+                    .unwrap();
+                let entry = EntryEdit {
+                    date: Some(nov(8)),
+                    ..EntryEdit::default()
+                };
+                (id, entry)
+            },
+            |error| matches!(error, manual::Error::AfterClosing { .. }),
+        ),
+        (
+            "split amount",
+            |fixture| {
+                let id = fixture.manual(-5216, None);
+                set_split(&mut fixture.db, id, &[line(-4000, None), line(-1216, None)]).unwrap();
+                (id, amount(-6000).unwrap())
+            },
+            |error| matches!(error, manual::Error::Split(_)),
+        ),
+        (
+            "linked amount",
+            |fixture| {
+                let purchase = fixture.manual(-5216, None);
+                let mut refund =
+                    ManualTransaction::new(fixture.account, nov(9), gbp(1000), "Refund");
+                refund.merchant = Some("Waitrose & Partners".into());
+                let refund = manual::create(&mut fixture.db, &refund).unwrap();
+                link(
+                    &mut fixture.db,
+                    &NewLink {
+                        kind: link::LinkKind::Refund,
+                        inflow: refund,
+                        target: link::LinkTarget::Purchase(purchase),
+                        amount: gbp(1000),
+                    },
+                )
+                .unwrap();
+                (purchase, amount(-6000).unwrap())
+            },
+            |error| matches!(error, manual::Error::Linked(_)),
+        ),
+        (
+            "transfer pair",
+            |fixture| {
+                let savings = account::create(
+                    &mut fixture.db,
+                    &NewAccount::new("Savings", AccountKind::Savings, Currency::GBP),
+                )
+                .unwrap();
+                let out = fixture.manual(-2000, None);
+                let into = fixture.manual_on(savings, 2000, None);
+                transfer::record_confirmed_pair(fixture.db.conn(), out, into).unwrap();
+                (out, amount(-2500).unwrap())
+            },
+            |error| matches!(error, manual::Error::Transfer(_)),
+        ),
+    ];
+    for (case, refusal, expected) in cases {
+        let mut fixture = Fixture::new();
+        let (id, entry) = refusal(&mut fixture);
+        let weekly = fixture.tag("Weekly shop");
+        let before = (fixture.entry(id), fixture.details(id));
+        let undo_rows = fixture.undo_rows();
+        let log = fixture.log();
+
+        let edit = DetailsEdit {
+            name: Some("Waitrose".into()),
+            note: Some("Card for Mum".into()),
+            tags: tags(&[weekly]),
+            entry: Some(entry),
+        };
+        match save_details(&mut fixture.db, id, &edit) {
+            Err(Error::Manual(error)) if expected(&error) => {}
+            other => panic!("{case}: {other:?}"),
+        }
+        assert_eq!((fixture.entry(id), fixture.details(id)), before, "{case}");
+        assert_eq!(fixture.undo_rows(), undo_rows, "{case}");
+        assert_eq!(fixture.log(), log, "{case}");
+    }
+}
+
+#[test]
+fn an_entry_equal_to_the_stored_values_is_no_change() {
+    let mut fixture = Fixture::new();
+    let id = fixture.manual(-5216, None);
+    let stored = fixture.entry(id);
+    let same = EntryEdit {
+        date: Some(stored.date),
+        amount: Some(stored.amount),
+        account: Some(stored.account),
+    };
+    let before = fixture.details(id);
+    let undo_rows = fixture.undo_rows();
+    let log = fixture.log();
+
+    // Alone: nothing written, no batch, no entry in the log.
+    for entry in [same.clone(), EntryEdit::default()] {
+        let edit = DetailsEdit {
+            entry: Some(entry),
+            ..DetailsEdit::default()
+        };
+        assert_eq!(save_details(&mut fixture.db, id, &edit).unwrap(), None);
+        assert_eq!(
+            (fixture.entry(id), fixture.details(id)),
+            (stored.clone(), before.clone())
+        );
+        assert_eq!(fixture.undo_rows(), undo_rows);
+        assert_eq!(fixture.log(), log);
+    }
+
+    // With a name: the save is the name's, one undo step as ever.
+    let edit = DetailsEdit {
+        name: Some("Waitrose".into()),
+        entry: Some(same),
+        ..DetailsEdit::default()
+    };
+    let batch = save_details(&mut fixture.db, id, &edit)
+        .unwrap()
+        .expect("a change");
+    assert_eq!(fixture.undo_rows().0, undo_rows.0 + 1);
+    assert_eq!(
+        fixture.logged_since(&log),
+        [(id, "merchant".to_owned(), Some(batch))]
+    );
+    change::undo(&mut fixture.db, batch).unwrap();
+    assert_eq!(fixture.details(id), before);
 }

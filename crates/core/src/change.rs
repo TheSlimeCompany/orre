@@ -1150,9 +1150,23 @@ fn apply(
     Ok((new != old).then_some((old, new)))
 }
 
+/// How [`Recorder::finish_as`] records the changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Record {
+    /// A change batch with its items, and a change log entry for each item
+    /// under the batch: one undo step. What [`Recorder::finish`] does.
+    Undoable,
+    /// A change log entry for each change under no batch, and no batch or
+    /// items: the changes can't be undone as one step. For a details save
+    /// that also changes a manual row's Entry, which a batch can't hold
+    /// ([`crate::edit::save_details`]).
+    LogOnly,
+}
+
 /// Makes changes to existing transactions and records them as one change
 /// batch. Runs inside the caller's DB transaction; nothing is recorded until
-/// [`Recorder::finish`].
+/// [`Recorder::finish`], or [`Recorder::finish_as`] for changes that are
+/// logged but not undoable ([`Record::LogOnly`]).
 #[derive(Debug)]
 pub struct Recorder {
     kind: ChangeKind,
@@ -1289,12 +1303,36 @@ impl Recorder {
     }
 
     /// Writes the batch and its items, and an entry for each item in the
-    /// change log as recorded by `source` ([`change_log`]). `None`, writing
-    /// nothing, when nothing changed.
+    /// change log as recorded by `source` ([`change_log`]) under the batch.
+    /// `None`, writing nothing, when nothing changed.
     pub fn finish(self, conn: &Connection, source: Source) -> Result<Option<ChangeBatchId>, Error> {
+        self.finish_as(conn, source, Record::Undoable)
+    }
+
+    /// Records the changes as `record` says, with change log entries as
+    /// recorded by `source` ([`change_log`]). The batch for
+    /// [`Record::Undoable`]; `None` for [`Record::LogOnly`], and, writing
+    /// nothing, when nothing changed.
+    pub fn finish_as(
+        self,
+        conn: &Connection,
+        source: Source,
+        record: Record,
+    ) -> Result<Option<ChangeBatchId>, Error> {
         if self.is_empty() {
             return Ok(None);
         }
+        match record {
+            Record::Undoable => self.write_batch(conn, source).map(Some),
+            Record::LogOnly => {
+                self.log(conn, source, None)?;
+                Ok(None)
+            }
+        }
+    }
+
+    /// [`Record::Undoable`]: the batch, its items and their log entries.
+    fn write_batch(&self, conn: &Connection, source: Source) -> Result<ChangeBatchId, Error> {
         conn.execute(
             "INSERT INTO change_batch (kind, rule_id) VALUES (?1, ?2)",
             params![self.kind.as_str(), self.rule],
@@ -1313,27 +1351,38 @@ impl Recorder {
                 old,
                 new,
             ])?;
-            change_log::append(
-                conn,
-                source,
-                Some(batch),
-                [LogChange::tracked(
-                    change.transaction,
-                    change.old.clone(),
-                    change.new.clone(),
-                )],
-            )?;
         }
-        if self.kind == ChangeKind::BulkEdit {
-            crate::inbox::own::after_user_recategorization(conn, self.changes())?;
-        }
+        self.log(conn, source, Some(batch))?;
         tracing::info!(
             batch = %batch,
             kind = self.kind.as_str(),
             transactions = self.transactions(),
             "recorded a change batch"
         );
-        Ok(Some(batch))
+        Ok(batch)
+    }
+
+    /// The change log entries both [`Record`]s write, under `batch`, and a
+    /// bulk edit's rule suggestions: a category the user set is theirs
+    /// whether or not it can be undone.
+    fn log(
+        &self,
+        conn: &Connection,
+        source: Source,
+        batch: Option<ChangeBatchId>,
+    ) -> Result<(), Error> {
+        change_log::append(
+            conn,
+            source,
+            batch,
+            self.changes().map(|change| {
+                LogChange::tracked(change.transaction, change.old.clone(), change.new.clone())
+            }),
+        )?;
+        if self.kind == ChangeKind::BulkEdit {
+            crate::inbox::own::after_user_recategorization(conn, self.changes())?;
+        }
+        Ok(())
     }
 }
 

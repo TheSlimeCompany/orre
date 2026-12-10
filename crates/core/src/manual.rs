@@ -31,6 +31,11 @@
 //!   user-facing fields (note, share, reimbursable, exclusion) are left as
 //!   they are. A category that doesn't change keeps its source; a new one is
 //!   the user's (`category_source = 'user'`).
+//! - **Entry edits** ([`update_in`], SLI-204) change only the Date, Amount
+//!   and Account ([`EntryEdit`]), inside the caller's DB transaction, with
+//!   every check [`update`] makes. The merchant, description, time and
+//!   category always come from the stored row, so a stale draft can't write
+//!   them back. One that leaves all three as stored writes nothing.
 //! - **Transfer pairs** ([`crate::transfer`]): an edit that changes the
 //!   account, amount or currency of a row in a suggested or confirmed pair
 //!   is refused ([`Error::Transfer`]), so a pair the user sees is never
@@ -69,7 +74,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use crate::account::{self, Account, date_key};
 use crate::category::CategoryKey;
 use crate::change::{self, Field};
-use crate::change_log::{self, DetailsValue, LogChange};
+use crate::change_log::{self, DetailsValue, LogChange, Source};
 use crate::db::Database;
 use crate::id::{AccountId, TransactionId, TransferGroupId};
 use crate::link;
@@ -144,6 +149,29 @@ impl Origin {
 
     pub fn from_key(key: &str) -> Option<Origin> {
         Self::ALL.into_iter().find(|origin| origin.as_str() == key)
+    }
+}
+
+/// A change to a manual row's Entry fields, the ones that move money:
+/// what [`update_in`] lays over the stored row. `None` keeps a field as
+/// stored. It holds no text, so its `Debug` shows everything.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EntryEdit {
+    pub date: Option<NaiveDate>,
+    /// In the account's currency (the new account's, when `account` is set).
+    pub amount: Option<Money>,
+    pub account: Option<AccountId>,
+}
+
+impl EntryEdit {
+    /// `stored` with this edit's fields in place of its own.
+    fn overlay(&self, stored: &ManualTransaction) -> ManualTransaction {
+        ManualTransaction {
+            account: self.account.unwrap_or(stored.account),
+            date: self.date.unwrap_or(stored.date),
+            amount: self.amount.unwrap_or(stored.amount),
+            ..stored.clone()
+        }
     }
 }
 
@@ -308,28 +336,7 @@ pub(crate) fn create_in(
 pub fn get(db: &Database, id: TransactionId) -> Result<ManualTransaction, Error> {
     let stored = load(db.conn(), id)?;
     stored.manual(id)?;
-    let category = stored
-        .category_id
-        .map(|category| {
-            db.conn().query_row(
-                "SELECT key FROM category WHERE id = ?1",
-                [category],
-                |row| {
-                    let key: String = row.get("key")?;
-                    CategoryKey::new(&key).map_err(|_| account::invalid(row, "key"))
-                },
-            )
-        })
-        .transpose()?;
-    Ok(ManualTransaction {
-        account: stored.account,
-        date: stored.date,
-        time: stored.time,
-        amount: Money::new(stored.amount_minor, stored.currency),
-        merchant: stored.merchant,
-        description: stored.description,
-        category,
-    })
+    stored.entry(db.conn())
 }
 
 /// Replaces manual transaction `id`'s fields with `entry`'s. See the module
@@ -343,7 +350,49 @@ pub fn update(
     let tx = db.conn_mut().transaction()?;
     let stored = load(&tx, id)?;
     stored.manual(id)?;
-    let account = check_entry(&tx, entry)?;
+    let updated = replace(&tx, source, id, &stored, entry)?;
+    tx.commit()?;
+    let account_id = entry.account;
+    tracing::info!(transaction = %id, account = %account_id, "edited a manual transaction");
+    Ok(updated)
+}
+
+/// Lays `edit` over manual transaction `id` as stored, inside the caller's
+/// DB transaction, with [`update`]'s checks, and logs the change as
+/// recorded by `source` (under no batch, as [`update`] does). Only the
+/// Date, Amount and Account can change: the other fields are the stored
+/// row's. `None`, writing nothing, when `edit` leaves the three as stored.
+/// A row that isn't manual is [`Error::NotManual`], before anything is
+/// written. On an error the caller rolls its transaction back.
+pub fn update_in(
+    conn: &Connection,
+    source: Source,
+    id: TransactionId,
+    edit: &EntryEdit,
+) -> Result<Option<Updated>, Error> {
+    let stored = load(conn, id)?;
+    stored.manual(id)?;
+    let current = stored.entry(conn)?;
+    let entry = edit.overlay(&current);
+    if entry == current {
+        return Ok(None);
+    }
+    let updated = replace(conn, source, id, &stored, &entry)?;
+    let account_id = entry.account;
+    tracing::info!(transaction = %id, account = %account_id, "edited a manual transaction");
+    Ok(Some(updated))
+}
+
+/// [`update`]'s checks and writes, for `stored`, the manual row `id` as
+/// loaded, inside the caller's DB transaction.
+fn replace(
+    tx: &Connection,
+    source: Source,
+    id: TransactionId,
+    stored: &Stored,
+    entry: &ManualTransaction,
+) -> Result<Updated, Error> {
+    let account = check_entry(tx, entry)?;
 
     let moves_money = entry.account != stored.account
         || entry.amount.minor() != stored.amount_minor
@@ -354,7 +403,7 @@ pub fn update(
         let old_account = if stored.account == account.id {
             account.clone()
         } else {
-            account::find(&tx, stored.account)?.ok_or(Error::AccountNotFound(stored.account))?
+            account::find(tx, stored.account)?.ok_or(Error::AccountNotFound(stored.account))?
         };
         check_lock(&old_account, stored.date)?;
         check_lock(&account, entry.date)?;
@@ -375,39 +424,39 @@ pub fn update(
         }
     }
 
-    let new_category = category_id(&tx, entry.category.as_ref())?;
+    let new_category = category_id(tx, entry.category.as_ref())?;
     let category_changed = new_category != stored.category_id;
     // The schema refuses these too (`transaction_split_parent`); this says
     // why in words.
     let changes_amount =
         entry.amount.minor() != stored.amount_minor || entry.amount.currency() != stored.currency;
-    if (changes_amount || new_category.is_some()) && split::is_split(&tx, id)? {
+    if (changes_amount || new_category.is_some()) && split::is_split(tx, id)? {
         return Err(Error::Split(id));
     }
     // The schema refuses this too (`transaction_link_amount`). A suggestion
     // made for the old amount goes.
     if changes_amount {
-        if link::is_linked(&tx, id)? {
+        if link::is_linked(tx, id)? {
             return Err(Error::Linked(id));
         }
-        link::clear_suggestions(&tx, id)?;
+        link::clear_suggestions(tx, id)?;
     }
     let dissolved_transfer = match stored.transfer_group {
         Some(group) if moves_money => {
             if matches!(
-                transfer_status(&tx, group)?,
+                transfer_status(tx, group)?,
                 Some(TransferStatus::Suggested | TransferStatus::Confirmed)
             ) {
                 return Err(Error::Transfer(id));
             }
-            removal::dissolve_transfer_group(&tx, group)?;
+            removal::dissolve_transfer_group(tx, group)?;
             Some(group)
         }
         _ => None,
     };
 
     let old_details = stored.details();
-    let category_before = change::read_field(&tx, id, Field::Category)?;
+    let category_before = change::read_field(tx, id, Field::Category)?;
     tx.execute(
         "UPDATE \"transaction\" SET account_id = ?1, date = ?2, time = ?3, amount_minor = ?4, \
          currency = ?5, merchant = ?6, description_raw = ?7, description_normalized = ?8 \
@@ -431,13 +480,13 @@ pub fn update(
             params![new_category, new_category.map(|_| "user"), id],
         )?;
     }
-    merchant::apply_to_transaction(&tx, id)?;
+    merchant::apply_to_transaction(tx, id)?;
     // The change log: the row's own fields as now stored, then its
     // category when that changed.
-    let new_details = load(&tx, id)?.details();
-    let category_after = change::read_field(&tx, id, Field::Category)?;
+    let new_details = load(tx, id)?.details();
+    let category_after = change::read_field(tx, id, Field::Category)?;
     change_log::append(
-        &tx,
+        tx,
         source,
         None,
         [
@@ -445,9 +494,6 @@ pub fn update(
             LogChange::tracked(id, category_before, category_after),
         ],
     )?;
-    tx.commit()?;
-    let account_id = entry.account;
-    tracing::info!(transaction = %id, account = %account_id, "edited a manual transaction");
     Ok(Updated { dissolved_transfer })
 }
 
@@ -578,6 +624,32 @@ impl Stored {
             merchant: self.merchant.clone(),
             description: self.description.clone(),
         }
+    }
+
+    /// The row as [`get`] gives it.
+    fn entry(&self, conn: &Connection) -> Result<ManualTransaction, Error> {
+        let category = self
+            .category_id
+            .map(|category| {
+                conn.query_row(
+                    "SELECT key FROM category WHERE id = ?1",
+                    [category],
+                    |row| {
+                        let key: String = row.get("key")?;
+                        CategoryKey::new(&key).map_err(|_| account::invalid(row, "key"))
+                    },
+                )
+            })
+            .transpose()?;
+        Ok(ManualTransaction {
+            account: self.account,
+            date: self.date,
+            time: self.time,
+            amount: Money::new(self.amount_minor, self.currency),
+            merchant: self.merchant.clone(),
+            description: self.description.clone(),
+            category,
+        })
     }
 
     /// Refuses a row that isn't manual.
