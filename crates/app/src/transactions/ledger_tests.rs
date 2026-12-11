@@ -1838,3 +1838,42 @@ fn a_reason_popover_at_the_bottom_stays_above_the_footer(cx: &mut TestAppContext
     ledger.press("e");
     assert_in_register(&mut ledger, EXCLUDE_POPOVER.to_owned());
 }
+
+/// The last row of the list, at 1280×640: nothing left to scroll, so the
+/// combobox and the reason popover open above the cell instead (Aris's
+/// ruling on Pablo's reshoot: "flips above near the bottom").
+fn focus_the_last_row(cx: &mut TestAppContext) -> (Ledger, TransactionId) {
+    let mut ledger = Ledger::open_at(cx, 1280., 640., |path| {
+        scratch(path, 30);
+    });
+    let last = *ledger.order().last().expect("rows");
+    update(&ledger.view, &mut ledger.cx, |view, cx| {
+        view.select([last], cx);
+        view.reveal_current();
+    });
+    focus_rows(&ledger.view, &mut ledger.cx);
+    (ledger, last)
+}
+
+#[gpui_kit::test]
+fn on_the_last_row_the_combobox_and_the_reasons_open_above(cx: &mut TestAppContext) {
+    let (mut ledger, last) = focus_the_last_row(cx);
+    ledger.press("enter");
+    redraw(&mut ledger.cx);
+    let row = bounds(format!("txn-{last}"), &mut ledger.cx);
+    assert_in_register(&mut ledger, COMBOBOX.to_owned());
+    let combobox = bounds(COMBOBOX, &mut ledger.cx);
+    assert!(
+        combobox.bottom() <= row.top(),
+        "above the row: {combobox:?} {row:?}"
+    );
+    ledger.press("escape");
+    ledger.press("e");
+    redraw(&mut ledger.cx);
+    assert_in_register(&mut ledger, EXCLUDE_POPOVER.to_owned());
+    let popover = bounds(EXCLUDE_POPOVER, &mut ledger.cx);
+    assert!(
+        popover.bottom() <= row.top(),
+        "above the row: {popover:?} {row:?}"
+    );
+}

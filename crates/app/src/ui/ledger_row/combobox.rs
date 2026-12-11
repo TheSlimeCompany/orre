@@ -58,6 +58,7 @@ pub struct CategoryCellEditor {
     id: SharedString,
     field: AnyElement,
     combobox: Option<CategoryCombobox>,
+    above: bool,
 }
 
 impl CategoryCellEditor {
@@ -67,7 +68,15 @@ impl CategoryCellEditor {
             id: id.into(),
             field: field.into_any_element(),
             combobox: None,
+            above: false,
         }
+    }
+
+    /// Opens the combobox 4px above the editor instead: there's no room
+    /// under it (the owner decides, after trying to scroll it into view).
+    pub fn above(mut self, above: bool) -> Self {
+        self.above = above;
+        self
     }
 
     /// Opens `combobox` 4px under the editor, drawn over the rows below.
@@ -91,7 +100,7 @@ impl RenderOnce for CategoryCellEditor {
             ])
             .child(div().flex_1().min_w_0().child(self.field))
             .when_some(self.combobox, |this, combobox| {
-                this.child(under_cell(combobox))
+                this.child(at_cell(combobox, self.above))
             })
     }
 }
@@ -102,6 +111,16 @@ impl RenderOnce for CategoryCellEditor {
 /// The E reason popover opens here too.
 pub(crate) fn under_cell(popover: impl IntoElement) -> gpui_kit::Div {
     menu::below(size::CELL_EDITOR + spacing::S1, popover)
+}
+
+/// [`under_cell`], or flipped 4px above the cell's box when `above`: on the
+/// last rows, where the list can't scroll it into view.
+pub(crate) fn at_cell(popover: impl IntoElement, above: bool) -> gpui_kit::Div {
+    if above {
+        menu::above(spacing::S1, popover)
+    } else {
+        under_cell(popover)
+    }
 }
 
 /// One category the combobox offers.

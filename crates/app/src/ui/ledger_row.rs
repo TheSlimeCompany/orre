@@ -351,6 +351,7 @@ pub struct LedgerRow {
     account_column: bool,
     category_editor: Option<AnyElement>,
     cell_popover: Option<AnyElement>,
+    popover_above: bool,
     on_click: Option<ClickHandler>,
     on_select: Option<ClickHandler>,
     on_category_click: Option<ClickHandler>,
@@ -371,6 +372,7 @@ impl LedgerRow {
             account_column: true,
             category_editor: None,
             cell_popover: None,
+            popover_above: false,
             on_click: None,
             on_select: None,
             on_category_click: None,
@@ -408,6 +410,12 @@ impl LedgerRow {
     /// (the E reason popover).
     pub fn cell_popover(mut self, popover: impl IntoElement) -> Self {
         self.cell_popover = Some(popover.into_any_element());
+        self
+    }
+
+    /// Opens the [`Self::cell_popover`] above the cell instead of under it.
+    pub fn popover_above(mut self, above: bool) -> Self {
+        self.popover_above = above;
         self
     }
 
@@ -576,7 +584,7 @@ impl RenderOnce for LedgerRow {
                         .test_support()
                         .relative()
                         .when_some(self.cell_popover, |this, popover| {
-                            this.child(combobox::under_cell(popover))
+                            this.child(combobox::at_cell(popover, self.popover_above))
                         })
                         .when(look.cell_box, |this| {
                             this.shadow(vec![shadow::HAIRLINE.box_shadow()])

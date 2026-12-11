@@ -662,6 +662,11 @@ pub struct TransactionsView {
     /// A row to scroll wholly into view once the list is laid out: one
     /// just opened, or whose category editor just opened (AC9).
     keep_whole: Option<TransactionId>,
+    /// [`ledger`]'s keep-in-view pass scrolled, and looks once more.
+    reveal_again: bool,
+    /// The combobox or the reason popover opens above its cell: the list
+    /// couldn't scroll it into view (the last rows).
+    popover_above: bool,
     /// The category combobox's options, scrolled to the active one.
     combo_scroll: gpui_kit::ScrollHandle,
     /// E's reason popover, on its row.
@@ -767,6 +772,8 @@ impl TransactionsView {
             keep_whole: None,
             combo_scroll: gpui_kit::ScrollHandle::new(),
             exclude_popover: None,
+            reveal_again: false,
+            popover_above: false,
             footer_note: None,
             has_register: false,
             read_follows_own_write: false,
@@ -1709,6 +1716,7 @@ impl TransactionsView {
                 .update(cx, |filter, cx| filter.focus(window, cx));
         }
         if matches!(menu, Menu::Row(_) | Menu::Bulk) {
+            self.popover_above = false;
             self.keep_whole = self.editing_row();
         }
         cx.notify();

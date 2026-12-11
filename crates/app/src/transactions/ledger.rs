@@ -283,7 +283,7 @@ impl TransactionsView {
             .account_column(self.account_column())
             .when_some(editor, |this, editor| this.category_editor(editor))
             .when_some(self.render_exclude_popover(id, cx), |this, popover| {
-                this.cell_popover(popover)
+                this.cell_popover(popover).popover_above(self.popover_above)
             })
             .on_click(
                 cx.listener(move |this, event, window, cx| this.click_row(id, event, window, cx)),
@@ -416,6 +416,7 @@ impl TransactionsView {
                     .text_color(color::INK),
             );
         CategoryCellEditor::new(format!("txn-{id}-editor"), field)
+            .above(self.popover_above)
             .combobox(combobox)
             .into_any_element()
     }
@@ -581,7 +582,6 @@ impl TransactionsView {
             cx.notify();
             return;
         };
-        let mut bottom = item.bottom();
         let popover = if self.editing_row() == Some(id) {
             Some(self.category_combobox(cx).height())
         } else {
@@ -590,18 +590,33 @@ impl TransactionsView {
                 .filter(|popover| popover.row == id)
                 .map(|_| Self::exclude_popover_height())
         };
-        if let Some(combobox) = popover {
+        let mut bottom = item.bottom();
+        if let Some(height) = popover.filter(|_| !self.popover_above) {
             // The cell's box is centred in the row; the combobox, or the
             // reason popover, opens 4px under it.
             let editor_top = item.top() + (size::ROW - size::CELL_EDITOR) / 2.;
-            bottom = bottom.max(editor_top + size::CELL_EDITOR + spacing::S1 + combobox);
+            bottom = bottom.max(editor_top + size::CELL_EDITOR + spacing::S1 + height);
         }
         let viewport = self.list.viewport_bounds();
         let by = (bottom - viewport.bottom()).min(item.top() - viewport.top());
-        if by > Pixels::ZERO {
-            self.list.scroll_by(by);
-            cx.notify();
+        if by <= Pixels::ZERO {
+            self.reveal_again = false;
+            return;
         }
+        if !self.reveal_again {
+            // Scroll, then look again once laid out: the list may not have
+            // had that much left to scroll.
+            self.list.scroll_by(by);
+            self.reveal_again = true;
+            self.keep_whole = Some(id);
+        } else {
+            // On the last rows: the popover opens above the cell instead.
+            self.reveal_again = false;
+            if popover.is_some() {
+                self.popover_above = true;
+            }
+        }
+        cx.notify();
     }
 
     /// "Newest rows: Current account 16 Nov · Credit card 14 Nov": each

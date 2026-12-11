@@ -153,7 +153,8 @@ impl TransactionsView {
         let mut state = SelectState::new(cx);
         state.set_open(true, None, window, cx);
         self.exclude_popover = Some(ExcludePopover { row, state });
-        // On the last rows in view, scroll it above the footer.
+        // On the last rows in view, scroll it above the footer, or flip it.
+        self.popover_above = false;
         self.keep_whole = Some(row);
         cx.notify();
     }
