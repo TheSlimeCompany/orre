@@ -1797,3 +1797,44 @@ fn a_category_editor_at_the_bottom_scrolls_its_combobox_into_view(cx: &mut TestA
     assert_in_register(&mut ledger, COMBOBOX.to_owned());
     assert_in_register(&mut ledger, format!("txn-{last}-editor"));
 }
+
+/// Pablo, point 2: the reason popover is the combobox's kind of popover,
+/// anchored where the combobox opens (272 wide, 4px under the cell
+/// editor's box in the Category lane), with "Other…" needing details and
+/// its own hint strip.
+#[gpui_kit::test]
+fn the_reason_popover_opens_where_the_combobox_does(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 3);
+    ledger.press("enter");
+    let combobox = bounds(COMBOBOX, &mut ledger.cx);
+    ledger.press("escape");
+    ledger.press("e");
+    let popover = bounds(EXCLUDE_POPOVER, &mut ledger.cx);
+    assert_eq!(popover.origin, combobox.origin, "the combobox's anchor");
+    assert_eq!(popover.size.width, px(272.));
+    let label = |ledger: &mut Ledger, id: String| {
+        ledger.cx.update(move |window, _| {
+            window
+                .find(SharedString::from(id))
+                .label()
+                .map(str::to_owned)
+        })
+    };
+    assert_eq!(
+        label(&mut ledger, format!("{EXCLUDE_POPOVER}-hints")).as_deref(),
+        Some("↵ exclude · esc")
+    );
+    assert_eq!(
+        label(&mut ledger, "option-other".to_owned()).as_deref(),
+        Some("Other… · needs details")
+    );
+}
+
+/// Pablo, point 2: on the last row in view the reason popover is brought
+/// above the footer, as the combobox is.
+#[gpui_kit::test]
+fn a_reason_popover_at_the_bottom_stays_above_the_footer(cx: &mut TestAppContext) {
+    let (mut ledger, _) = focus_the_last_visible_row(cx);
+    ledger.press("e");
+    assert_in_register(&mut ledger, EXCLUDE_POPOVER.to_owned());
+}

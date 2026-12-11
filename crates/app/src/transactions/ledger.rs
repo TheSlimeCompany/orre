@@ -282,6 +282,9 @@ impl TransactionsView {
             .select_box(selected)
             .account_column(self.account_column())
             .when_some(editor, |this, editor| this.category_editor(editor))
+            .when_some(self.render_exclude_popover(id, cx), |this, popover| {
+                this.cell_popover(popover)
+            })
             .on_click(
                 cx.listener(move |this, event, window, cx| this.click_row(id, event, window, cx)),
             )
@@ -293,7 +296,6 @@ impl TransactionsView {
                 }))
             })
             .into_any_element();
-        let row_element = self.with_exclude_popover(id, row_element, cx);
         if !opened {
             return row_element;
         }
@@ -580,9 +582,17 @@ impl TransactionsView {
             return;
         };
         let mut bottom = item.bottom();
-        if self.editing_row() == Some(id) {
-            // The editor is centred in the row; the combobox opens 4px under it.
-            let combobox = self.category_combobox(cx).height();
+        let popover = if self.editing_row() == Some(id) {
+            Some(self.category_combobox(cx).height())
+        } else {
+            self.exclude_popover
+                .as_ref()
+                .filter(|popover| popover.row == id)
+                .map(|_| Self::exclude_popover_height())
+        };
+        if let Some(combobox) = popover {
+            // The cell's box is centred in the row; the combobox, or the
+            // reason popover, opens 4px under it.
             let editor_top = item.top() + (size::ROW - size::CELL_EDITOR) / 2.;
             bottom = bottom.max(editor_top + size::CELL_EDITOR + spacing::S1 + combobox);
         }

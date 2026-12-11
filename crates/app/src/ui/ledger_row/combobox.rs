@@ -91,9 +91,17 @@ impl RenderOnce for CategoryCellEditor {
             ])
             .child(div().flex_1().min_w_0().child(self.field))
             .when_some(self.combobox, |this, combobox| {
-                this.child(menu::below(size::CELL_EDITOR + spacing::S1, combobox))
+                this.child(under_cell(combobox))
             })
     }
+}
+
+/// Anchors `popover` where the combobox opens: 4px under the category
+/// cell's box (26 tall), at its left, drawn over the rows below and kept
+/// inside the window. The cell's box (or the editor) must be `relative`.
+/// The E reason popover opens here too.
+pub(crate) fn under_cell(popover: impl IntoElement) -> gpui_kit::Div {
+    menu::below(size::CELL_EDITOR + spacing::S1, popover)
 }
 
 /// One category the combobox offers.
@@ -310,7 +318,7 @@ fn name_text(name: &SharedString, typed: &str) -> StyledText {
 
 /// A 30px item of the combobox: 8px inline padding and gap, `radius-sm`.
 /// Callers add `.test_support()`.
-fn item(id: SharedString, active: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
+pub(crate) fn item(id: SharedString, active: bool) -> gpui_kit::Stateful<gpui_kit::Div> {
     div()
         .id(id)
         .flex()
@@ -379,22 +387,8 @@ impl RenderOnce for CategoryCombobox {
             })
         });
 
-        div()
-            .id(id.clone())
+        popover_frame(id.clone())
             .test_support()
-            // Drawn over the rows below: a click on it is its own, not theirs.
-            .occlude()
-            .flex()
-            .flex_col()
-            .w(size::POPOVER)
-            .p(spacing::S1)
-            .rounded(radius::LG)
-            .bg(color::SURFACE)
-            .shadow(vec![
-                shadow::HIGHLIGHT.box_shadow(),
-                shadow::HAIRLINE_STRONG.box_shadow(),
-                shadow::POPOVER.box_shadow(),
-            ])
             .when_some(self.top_line, |this, line| {
                 this.child(
                     div()
@@ -459,24 +453,52 @@ impl RenderOnce for CategoryCombobox {
                         }),
                 )
             })
-            .child(
-                div()
-                    .id(part("hints"))
-                    .test_support()
-                    .flex()
-                    .items_center()
-                    .mt(spacing::S1)
-                    .pt(spacing::S1)
-                    .px(spacing::S2)
-                    .h(size::CONTROL)
-                    .border_t_1()
-                    .border_color(color::HAIRLINE)
-                    .whitespace_nowrap()
-                    .text_role(typography::META)
-                    .text_color(HINT_COLOR)
-                    .child(HINTS),
-            )
+            .child(hint_strip(part("hints"), HINTS).test_support())
     }
+}
+
+/// The combobox's popover: `container-popover` 272, `surface`,
+/// `radius-lg`, 4px padding, the hairline-strong ring and popover shadow.
+/// It occludes: a click on it is its own, not the rows' below.
+/// Callers add `.test_support()`.
+pub(crate) fn popover_frame(id: SharedString) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .occlude()
+        .flex()
+        .flex_col()
+        .w(size::POPOVER)
+        .p(spacing::S1)
+        .rounded(radius::LG)
+        .bg(color::SURFACE)
+        .shadow(vec![
+            shadow::HIGHLIGHT.box_shadow(),
+            shadow::HAIRLINE_STRONG.box_shadow(),
+            shadow::POPOVER.box_shadow(),
+        ])
+}
+
+/// The faint meta strip that closes a popover, hairline above: `text`.
+/// Callers add `.test_support()`.
+pub(crate) fn hint_strip(
+    id: SharedString,
+    text: &'static str,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .aria_label(text)
+        .flex()
+        .items_center()
+        .mt(spacing::S1)
+        .pt(spacing::S1)
+        .px(spacing::S2)
+        .h(size::CONTROL)
+        .border_t_1()
+        .border_color(color::HAIRLINE)
+        .whitespace_nowrap()
+        .text_role(typography::META)
+        .text_color(HINT_COLOR)
+        .child(text)
 }
 
 #[cfg(test)]

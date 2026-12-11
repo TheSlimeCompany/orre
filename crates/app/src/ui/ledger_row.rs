@@ -23,7 +23,7 @@ use crate::theme::tokens::v0_2::{color, radius, shadow, size, spacing, typograph
 use crate::ui::icon::Glyph;
 use crate::ui::text::TextRoleExt as _;
 
-mod combobox;
+pub(crate) mod combobox;
 mod frame;
 mod opened;
 
@@ -350,6 +350,7 @@ pub struct LedgerRow {
     selected: bool,
     account_column: bool,
     category_editor: Option<AnyElement>,
+    cell_popover: Option<AnyElement>,
     on_click: Option<ClickHandler>,
     on_select: Option<ClickHandler>,
     on_category_click: Option<ClickHandler>,
@@ -369,6 +370,7 @@ impl LedgerRow {
             selected: false,
             account_column: true,
             category_editor: None,
+            cell_popover: None,
             on_click: None,
             on_select: None,
             on_category_click: None,
@@ -399,6 +401,13 @@ impl LedgerRow {
     /// [`RowState::Editing`]).
     pub fn category_editor(mut self, editor: impl IntoElement) -> Self {
         self.category_editor = Some(editor.into_any_element());
+        self
+    }
+
+    /// Opens `popover` under the category cell, where the combobox opens
+    /// (the E reason popover).
+    pub fn cell_popover(mut self, popover: impl IntoElement) -> Self {
+        self.cell_popover = Some(popover.into_any_element());
         self
     }
 
@@ -565,6 +574,10 @@ impl RenderOnce for LedgerRow {
                     cell_box()
                         .id(lane("cell"))
                         .test_support()
+                        .relative()
+                        .when_some(self.cell_popover, |this, popover| {
+                            this.child(combobox::under_cell(popover))
+                        })
                         .when(look.cell_box, |this| {
                             this.shadow(vec![shadow::HAIRLINE.box_shadow()])
                         })

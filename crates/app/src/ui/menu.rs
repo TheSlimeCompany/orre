@@ -67,11 +67,12 @@ use crate::ui::muted_for;
 use crate::ui::text::TextRoleExt as _;
 use crate::ui::tracked::Tracked;
 
-/// The key context of a [`MenuList`] that handles its own keys.
-const MENU_CONTEXT: &str = "OrreMenu";
+/// The key context of a [`MenuList`] that handles its own keys, and of
+/// the Ledger's reason popover, which takes the same keys.
+pub(crate) const MENU_CONTEXT: &str = "OrreMenu";
 
 /// A [`MenuList`]'s movement keys: ↑↓ only.
-const KEYS: Keys = Keys::new(MENU_CONTEXT);
+pub(crate) const KEYS: Keys = Keys::new(MENU_CONTEXT);
 
 /// Binds a [`MenuList`]'s keys. Call once, before the first menu.
 pub fn init(cx: &mut App) {
