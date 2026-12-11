@@ -1839,6 +1839,16 @@ fn snapshot_then(
     cx.run_until_parked();
     cx.update_window(window.into(), |_, window, cx| then(window, cx))?;
     cx.run_until_parked();
+    // Let passes that run after layout settle first (the Ledger keeps an
+    // opened row or a popover in view, then may flip it): each capture
+    // draws a frame.
+    for _ in 0..3 {
+        cx.update_window(window.into(), |_, window, _| window.refresh())?;
+        cx.run_until_parked();
+        cx.capture_screenshot(window.into())
+            .context("draw the window")?;
+        cx.run_until_parked();
+    }
 
     for scale in [1.0_f32, 2.0] {
         // The headless window's backing is always 2x. A 1x scene fills its
