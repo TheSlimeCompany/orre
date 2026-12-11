@@ -1244,6 +1244,30 @@ fn a_deleted_tag_fails_the_save_and_keeps_the_drafts(cx: &mut TestAppContext) {
     assert_eq!(ledger.batches(), batches, "nothing written");
 }
 
+/// Aris's nit: a tag the user added, deleted (and gone from the register)
+/// while the row is open, drops out of the draft, so Save still saves.
+#[gpui_kit::test]
+fn a_tag_deleted_while_the_row_is_open_drops_out_of_the_draft(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 2);
+    let first = ledger.order()[0];
+    let work = make_tag(&ledger.path, "Work");
+    ledger.reload();
+    ledger.press("space");
+    ledger.type_into("name", "Corner shop");
+    ledger.pick_tag(work);
+    {
+        let mut db = Database::open(&ledger.path).unwrap();
+        orre_core::tag::delete(&mut db, work).unwrap();
+    }
+    ledger.reload();
+    assert_eq!(ledger.opened(), Some(first), "the row stays open");
+    ledger.click(format!("txn-{first}-opened-save"));
+    assert_eq!(ledger.opened(), None, "saved");
+    let row = stored_row(&ledger.path, first);
+    assert_eq!(row.merchant, "Corner shop");
+    assert!(row.tags.is_empty());
+}
+
 #[gpui_kit::test]
 fn every_way_of_leaving_the_opened_row_writes_nothing(cx: &mut TestAppContext) {
     let mut ledger = Ledger::open(cx, 3);

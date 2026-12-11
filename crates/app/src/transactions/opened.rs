@@ -136,20 +136,20 @@ impl Changed {
 
     /// "Name and note changed": what the foot and the undo offer say.
     fn said(&self) -> Option<String> {
-        let fields: Vec<&str> = [
+        let fields = [
             self.name.is_some().then_some("name"),
             self.tags.then_some("tags"),
             self.note.is_some().then_some("note"),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        let list = match fields.as_slice() {
-            [] => return None,
-            [one] => (*one).to_owned(),
-            [first, last] => format!("{first} and {last}"),
-            [first, second, last] => format!("{first}, {second} and {last}"),
-            _ => unreachable!("three fields at most"),
+        ];
+        let list = match fields {
+            [None, None, None] => return None,
+            [Some(one), None, None] | [None, Some(one), None] | [None, None, Some(one)] => {
+                one.to_owned()
+            }
+            [Some(first), Some(last), None]
+            | [Some(first), None, Some(last)]
+            | [None, Some(first), Some(last)] => format!("{first} and {last}"),
+            [Some(first), Some(second), Some(last)] => format!("{first}, {second} and {last}"),
         };
         let mut said = format!("{list} changed");
         said[..1].make_ascii_uppercase();
@@ -317,6 +317,12 @@ impl TransactionsView {
     /// `edit::save_details`. Saved, the row closes and the footer offers
     /// Undo; refused, the drafts stay and the footer says so.
     pub(super) fn save_opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A tag added here and since deleted (gone from the register, its
+        // pill with it) drops out, so it can't refuse every Save.
+        let register = &self.register;
+        if let Some(opened) = &mut self.opened {
+            opened.added.retain(|tag| register.tag(*tag).is_some());
+        }
         let Some(opened) = &self.opened else {
             return;
         };
