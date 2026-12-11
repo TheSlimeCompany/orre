@@ -529,7 +529,11 @@ const LOG_WRITERS: &[(&str, &str, &str)] = &[
         "clear",
         "only change::write_field calls it",
     ),
-    ("core/src/exclusion.rs", "exclude", "change_log::track"),
+    (
+        "core/src/exclusion.rs",
+        "exclude_in",
+        "change_log::track (exclude) or a change batch (exclude_with_batch)",
+    ),
     (
         "core/src/exclusion.rs",
         "include_again",
@@ -537,8 +541,8 @@ const LOG_WRITERS: &[(&str, &str, &str)] = &[
     ),
     (
         "core/src/manual.rs",
-        "update",
-        "change_log::append: details and category",
+        "replace",
+        "change_log::append: details and category (for update and update_in)",
     ),
     (
         "core/src/manual.rs",

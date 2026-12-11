@@ -28,23 +28,26 @@
 //!   this module, and change batches (rule applies, merges, their undo;
 //!   [`crate::change`]).
 //! - The reason of an excluded row can change; each [`exclude`] records a
-//!   new `excluded_at`. [`include_again`] clears the reason, the note and
-//!   the date together.
+//!   new `excluded_at`, always later than the one it replaces.
+//!   [`include_again`] clears the reason, the note and the date together.
 //!
 //! The note is the user's text, like `user_note`: it is never logged and
 //! never quoted in an error. It is at most [`MAX_EXCLUSION_NOTE_LEN`]
 //! characters. Each [`exclude`] and [`include_again`] that changes the
 //! exclusion is an entry in the transaction's change log
-//! ([`crate::change_log`]).
+//! ([`crate::change_log`]). [`exclude_with_batch`] is [`exclude`] recorded
+//! as a change batch, so it can be undone ([`crate::change::undo`]).
+
+use std::fmt;
 
 use chrono::NaiveDate;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::account;
-use crate::change::Field;
-use crate::change_log;
+use crate::change::{self, ChangeKind, Field, Recorder};
+use crate::change_log::{self, Source};
 use crate::db::Database;
-use crate::id::TransactionId;
+use crate::id::{ChangeBatchId, TransactionId};
 
 /// The longest exclusion note, in characters (Unicode scalar values), as
 /// stored: the same limit as a user note
@@ -134,8 +137,9 @@ pub fn moves_balance(old: Option<ExclusionReason>, new: Option<ExclusionReason>)
         != new.is_some_and(ExclusionReason::leaves_balance)
 }
 
-/// A stored exclusion.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A stored exclusion. Its `Debug` leaves the note out (user text): only
+/// its length shows.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Exclusion {
     pub reason: ExclusionReason,
     /// The user's text; `None` when there is none.
@@ -145,6 +149,17 @@ pub struct Exclusion {
     /// The row that replaced it, when it is
     /// [`ExclusionReason::Superseded`].
     pub superseded_by: Option<TransactionId>,
+}
+
+impl fmt::Debug for Exclusion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Exclusion")
+            .field("reason", &self.reason)
+            .field("note_len", &self.note.as_ref().map(String::len))
+            .field("excluded_at", &self.excluded_at)
+            .field("superseded_by", &self.superseded_by)
+            .finish()
+    }
 }
 
 /// Why excluding or including a transaction failed. Messages never contain
@@ -186,18 +201,86 @@ pub enum Error {
         through: NaiveDate,
     },
 
+    /// Recording the change batch of [`exclude_with_batch`] failed in a way
+    /// none of the above describes.
+    #[error("recording the exclusion's change batch failed: {0}")]
+    Change(change::Error),
+
     #[error("database error: {0}")]
     Database(#[from] rusqlite::Error),
 }
 
 /// Excludes transaction `id` for `reason`, or changes the reason and note of
 /// an excluded one. `note` is the user's; a blank one counts as none, and
-/// [`ExclusionReason::Other`] needs one.
+/// [`ExclusionReason::Other`] needs one. Logged with no change batch; for
+/// one the user can undo, [`exclude_with_batch`].
 pub fn exclude(
     db: &mut Database,
     id: TransactionId,
     reason: ExclusionReason,
     note: Option<&str>,
+) -> Result<Exclusion, Error> {
+    let source = db.source();
+    let tx = db.conn_mut().transaction()?;
+    let exclusion = exclude_in(&tx, id, reason, note, Log::Unbatched(source))?;
+    tx.commit()?;
+    tracing::info!(transaction = %id, reason = reason.as_str(), "excluded a transaction");
+    Ok(exclusion)
+}
+
+/// [`exclude`], recorded as a change batch ([`ChangeKind::BulkEdit`]) that
+/// [`change::undo`] reverses. There is always one: every exclude changes
+/// the stored exclusion, since `excluded_at` always moves on (module
+/// docs).
+pub fn exclude_with_batch(
+    db: &mut Database,
+    id: TransactionId,
+    reason: ExclusionReason,
+    note: Option<&str>,
+) -> Result<(Exclusion, ChangeBatchId), Error> {
+    let source = db.source();
+    let tx = db
+        .conn_mut()
+        .transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut recorder = Recorder::new(ChangeKind::BulkEdit);
+    let exclusion = exclude_in(&tx, id, reason, note, Log::Batch(&mut recorder))?;
+    let batch = recorder
+        .finish(&tx, source)
+        .map_err(from_change)?
+        .expect("an exclude always moves excluded_at on, so the recorder has a change");
+    tx.commit()?;
+    tracing::info!(
+        transaction = %id,
+        reason = reason.as_str(),
+        batch = %batch,
+        "excluded a transaction"
+    );
+    Ok((exclusion, batch))
+}
+
+/// How [`exclude_in`] records its write.
+enum Log<'a> {
+    /// In the change log, with no batch.
+    Unbatched(Source),
+    /// In the recorder, whose batch logs it when finished.
+    Batch(&'a mut Recorder),
+}
+
+/// [`exclude`]'s checks and write, inside the caller's DB transaction.
+///
+/// `excluded_at` is now or, when the row is already excluded and that is
+/// later, one millisecond after the stored one (a re-exclude within the
+/// same millisecond, or the clock gone back). So every exclude changes the
+/// stored exclusion, even for the same reason and note. The one exception
+/// is a stored `9999-12-31T23:59:59.999Z`, which only a tampered database
+/// holds: one millisecond on is out of range, so it becomes now: earlier,
+/// but still a change.
+fn exclude_in(
+    conn: &Connection,
+    id: TransactionId,
+    reason: ExclusionReason,
+    note: Option<&str>,
+    log: Log<'_>,
 ) -> Result<Exclusion, Error> {
     let note = note.filter(|note| !note.trim().is_empty());
     if !reason.is_choosable() {
@@ -211,22 +294,51 @@ pub fn exclude(
             max: MAX_EXCLUSION_NOTE_LEN,
         });
     }
-    let source = db.source();
-    let tx = db.conn_mut().transaction()?;
-    let stored = load(&tx, id)?;
+    let stored = load(conn, id)?;
     stored.check_not_superseded(id)?;
     check_lock(&stored, id, moves_balance(stored.reason, Some(reason)))?;
-    change_log::track(&tx, source, &[(id, Field::Exclusion)], || {
-        tx.execute(
+    let fields = [(id, Field::Exclusion)];
+    let write = || {
+        conn.execute(
             "UPDATE \"transaction\" SET excluded_reason = ?1, excluded_note = ?2, \
-             excluded_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?3",
+             excluded_at = max(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), \
+             coalesce(strftime('%Y-%m-%dT%H:%M:%fZ', excluded_at, '+0.001 seconds'), '')) \
+             WHERE id = ?3",
             params![reason.as_str(), note, id],
         )
-    })?;
-    let exclusion = exclusion_of(&tx, id)?.ok_or(Error::NotExcluded(id))?;
-    tx.commit()?;
-    tracing::info!(transaction = %id, reason = reason.as_str(), "excluded a transaction");
-    Ok(exclusion)
+    };
+    match log {
+        Log::Unbatched(source) => change_log::track(conn, source, &fields, write)?,
+        Log::Batch(recorder) => recorder
+            .track(conn, &fields, || write().map_err(change::Error::from))
+            .map_err(from_change)?,
+    };
+    exclusion_of(conn, id)?.ok_or(Error::NotExcluded(id))
+}
+
+/// An error from recording an exclusion in a change batch, as this
+/// module's own where it has one.
+fn from_change(error: change::Error) -> Error {
+    match error {
+        change::Error::Database(error) => Error::Database(error),
+        change::Error::TransactionNotFound(id) => Error::TransactionNotFound(id),
+        change::Error::Locked {
+            transaction,
+            date,
+            through,
+        } => Error::Locked {
+            id: transaction,
+            date,
+            through,
+        },
+        error @ (change::Error::BatchNotFound(_)
+        | change::Error::AlreadyUndone(_)
+        | change::Error::NoteRequired
+        | change::Error::Unwritable { .. }
+        | change::Error::Corrupt { .. }
+        | change::Error::Split(_)
+        | change::Error::Merchant(_)) => Error::Change(error),
+    }
 }
 
 /// Includes excluded transaction `id` again: clears its reason, note and
