@@ -58,13 +58,19 @@
 //!   [`crate::link::owed::ClaimMatch`]).
 //!
 //! An item is counted once: when one action on the sheet clears two
-//! entries, they are one item. So a row in an open pair (either side), or
-//! named by a pending AI client's categorisation of a transaction (approving
-//! it categorises the row), is left out of the uncategorised part; a row
-//! both ways is left out once. Other suggestion kinds, Orre's own
-//! suggestions and decided ones leave the row counted, and a payment
-//! suggested against a claim counts as a match and, uncategorised, as a
-//! row. So the uncategorised part can be lower than [`to_review`].
+//! entries, they are one item. So these rows are left out of the
+//! uncategorised part, once however many apply: either side of an open
+//! pair, and the rows a pending AI client's suggestion would take out of
+//! [`to_review`] when approved: a categorisation's transactions, both legs
+//! of a transfer pair (it confirms the transfer) and a refund's money in
+//! (it confirms the refund, any amount). A suggested reimbursement's money
+//! in stays counted, as approving it doesn't take the row out; so do the
+//! rows of names, rules, Orre's own suggestions and decided ones, and a
+//! payment Orre suggested against a claim counts as a match and,
+//! uncategorised, as a row. So the uncategorised part can be lower than
+//! [`to_review`]. A suggestion whose payload doesn't parse, or is over
+//! [`crate::change_log::MAX_VALUE_BYTES`], still counts as a suggestion;
+//! its rows stay counted too.
 //!
 //! # The combined reads
 //!
@@ -83,11 +89,12 @@ use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use crate::budget;
 use crate::cancel::Cancel;
 use crate::category::{CategoryKey, CategoryKind, CategoryTree};
+use crate::change_log::MAX_VALUE_BYTES;
 use crate::db::Reader;
 use crate::duplicate;
 use crate::id::TransactionId;
 use crate::inbox::{self, Payload, SuggestionKind, payload::Target};
-use crate::link::owed;
+use crate::link::{LinkKind, owed};
 use crate::money::Money;
 use crate::reconciliation;
 use crate::setting;
@@ -193,7 +200,7 @@ pub fn targets(reader: &Reader, month: Period) -> Result<Vec<CategoryTarget>, Er
 pub fn to_review(reader: &Reader, month: Period) -> Result<usize, Error> {
     let tx = Transaction::new_unchecked(reader.conn(), TransactionBehavior::Deferred)?;
     let start = setting::month_start(reader)?;
-    let count = to_review_in_transaction(reader, month.range(start))?;
+    let count = rows_to_review(reader.conn(), month.range(start))?.len();
     drop(tx);
     Ok(count)
 }
@@ -203,7 +210,8 @@ pub fn to_review(reader: &Reader, month: Period) -> Result<usize, Error> {
 pub fn review_count(reader: &Reader, month: Period) -> Result<ReviewCount, Error> {
     let tx = Transaction::new_unchecked(reader.conn(), TransactionBehavior::Deferred)?;
     let start = setting::month_start(reader)?;
-    let count = review_in_transaction(reader.conn(), month.range(start))?;
+    let rows = rows_to_review(reader.conn(), month.range(start))?;
+    let count = review_in_transaction(reader.conn(), &rows)?;
     drop(tx);
     Ok(count)
 }
@@ -277,13 +285,13 @@ fn home_in_transaction(
             })?;
     let earliest = earliest.as_deref().map(parse_date).transpose()?;
     let targets = targets_in_transaction(reader, period)?;
-    let to_review = to_review_in_transaction(reader, overview.selected.range)?;
-    let review = review_in_transaction(reader.conn(), overview.selected.range)?;
+    let rows = rows_to_review(reader.conn(), overview.selected.range)?;
+    let review = review_in_transaction(reader.conn(), &rows)?;
     Ok(Home {
         period,
         state: state(today, period, earliest, overview.month_start),
         targets,
-        to_review,
+        to_review: rows.len(),
         review,
     })
 }
@@ -306,46 +314,40 @@ fn targets_in_transaction(reader: &Reader, month: Period) -> Result<Vec<Category
         .collect())
 }
 
-/// The rows [`to_review`] counts, dated `?1` to `?2`.
-const TO_REVIEW_ROWS: &str = "FROM \"transaction\" t \
-           LEFT JOIN transfer_group g ON g.id = t.transfer_group_id \
-          WHERE t.date BETWEEN ?1 AND ?2 \
-            AND t.category_id IS NULL \
-            AND t.excluded_reason IS NULL \
-            AND coalesce(g.status, '') <> 'confirmed' \
-            AND NOT EXISTS (SELECT 1 FROM transaction_split s WHERE s.transaction_id = t.id) \
-            AND NOT EXISTS (SELECT 1 FROM transaction_link k \
-                             WHERE k.inflow_id = t.id AND k.kind = 'refund' \
-                               AND k.status = 'confirmed')";
-
-/// [`to_review`] over the days `range`, inside a read transaction the
-/// caller holds.
-fn to_review_in_transaction(reader: &Reader, range: DateRange) -> Result<usize, Error> {
-    let count: i64 = reader
-        .conn()
-        .prepare_cached(&format!("SELECT count(*) {TO_REVIEW_ROWS}"))?
-        .query_row([range.from().to_string(), range.to().to_string()], |row| {
+/// The rows [`to_review`] counts over the days `range`, inside a read
+/// transaction the caller holds.
+fn rows_to_review(conn: &Connection, range: DateRange) -> Result<Vec<TransactionId>, Error> {
+    let rows = conn
+        .prepare_cached(
+            "SELECT t.id FROM \"transaction\" t \
+               LEFT JOIN transfer_group g ON g.id = t.transfer_group_id \
+              WHERE t.date BETWEEN ?1 AND ?2 \
+                AND t.category_id IS NULL \
+                AND t.excluded_reason IS NULL \
+                AND coalesce(g.status, '') <> 'confirmed' \
+                AND NOT EXISTS (SELECT 1 FROM transaction_split s \
+                                 WHERE s.transaction_id = t.id) \
+                AND NOT EXISTS (SELECT 1 FROM transaction_link k \
+                                 WHERE k.inflow_id = t.id AND k.kind = 'refund' \
+                                   AND k.status = 'confirmed')",
+        )?
+        .query_map([range.from().to_string(), range.to().to_string()], |row| {
             row.get(0)
-        })?;
-    Ok(usize::try_from(count).unwrap_or_default())
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(rows)
 }
 
-/// [`review_count`] over the days `range`, inside a read transaction the
-/// caller holds.
-fn review_in_transaction(conn: &Connection, range: DateRange) -> Result<ReviewCount, Error> {
+/// [`review_count`] given the period's [`rows_to_review`], inside a read
+/// transaction the caller holds.
+fn review_in_transaction(conn: &Connection, rows: &[TransactionId]) -> Result<ReviewCount, Error> {
     let pairs = duplicate::pending_in(conn, None)?;
-    let mut covered: HashSet<TransactionId> = ai_categorised(conn)?;
+    let mut covered: HashSet<TransactionId> = ai_covered(conn)?;
     covered.extend(
         pairs
             .iter()
             .flat_map(|pair| [pair.transaction_a, pair.transaction_b]),
     );
-    let rows: Vec<TransactionId> = conn
-        .prepare_cached(&format!("SELECT t.id {TO_REVIEW_ROWS}"))?
-        .query_map([range.from().to_string(), range.to().to_string()], |row| {
-            row.get(0)
-        })?
-        .collect::<Result<_, _>>()?;
     let suggestions: i64 = conn.query_row(
         "SELECT count(*) FROM suggestion WHERE status = 'pending' AND source_client <> ?1",
         [inbox::ORRE_SOURCE],
@@ -363,26 +365,48 @@ fn review_in_transaction(conn: &Connection, range: DateRange) -> Result<ReviewCo
     })
 }
 
-/// The transactions that pending categorisations from AI clients name:
-/// approving one categorises them. Payloads are read with core's own
-/// parser; one that no longer parses can't be approved, so its rows stay
-/// counted.
-fn ai_categorised(conn: &Connection) -> Result<HashSet<TransactionId>, Error> {
-    let kind = SuggestionKind::Categorization;
-    let payloads: Vec<String> = conn
+/// The rows that approving a pending AI client's suggestion would take out
+/// of [`to_review`] (module docs, "N to review"). Payloads are read with
+/// core's own parser. One that doesn't parse, or is over
+/// [`MAX_VALUE_BYTES`] (read as NULL, never loaded: a file Orre didn't
+/// write can hold any size; a filed one is a few KB at most), can't be
+/// approved as it stands, so its rows stay counted.
+fn ai_covered(conn: &Connection) -> Result<HashSet<TransactionId>, Error> {
+    let payloads: Vec<(String, Option<String>)> = conn
         .prepare_cached(
-            "SELECT payload_json FROM suggestion \
-             WHERE status = 'pending' AND kind = ?1 AND source_client <> ?2",
+            "SELECT kind, CASE WHEN octet_length(payload_json) > ?5 THEN NULL \
+                    ELSE payload_json END \
+               FROM suggestion \
+              WHERE status = 'pending' AND source_client <> ?1 AND kind IN (?2, ?3, ?4)",
         )?
-        .query_map(params![kind.as_str(), inbox::ORRE_SOURCE], |row| row.get(0))?
+        .query_map(
+            params![
+                inbox::ORRE_SOURCE,
+                SuggestionKind::Categorization.as_str(),
+                SuggestionKind::TransferPair.as_str(),
+                SuggestionKind::RefundLink.as_str(),
+                i64::try_from(MAX_VALUE_BYTES).unwrap_or(i64::MAX),
+            ],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?
         .collect::<Result<_, _>>()?;
     let mut rows = HashSet::new();
-    for json in payloads {
-        if let Ok(Payload::Categorization(items)) = Payload::from_stored(kind, &json) {
-            rows.extend(items.iter().filter_map(|item| match item.target {
-                Target::Transaction(row) => Some(row),
-                Target::SplitLine(_) => None,
-            }));
+    for (kind, json) in payloads {
+        let (Ok(kind), Some(json)) = (kind.parse::<SuggestionKind>(), json) else {
+            continue;
+        };
+        match Payload::from_stored(kind, &json) {
+            Ok(Payload::Categorization(items)) => {
+                rows.extend(items.iter().filter_map(|item| match item.target {
+                    Target::Transaction(row) => Some(row),
+                    Target::SplitLine(_) => None,
+                }));
+            }
+            Ok(Payload::TransferPair(pair)) => rows.extend([pair.outflow, pair.inflow]),
+            Ok(Payload::RefundLink(link)) if link.kind == LinkKind::Refund => {
+                rows.insert(link.refund);
+            }
+            _ => {}
         }
     }
     Ok(rows)

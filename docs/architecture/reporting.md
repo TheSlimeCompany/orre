@@ -137,9 +137,12 @@ in the same read transaction (`home_overview`, `opening_home_overview`):
   (`ReviewCount`): pending AI-client suggestions (not Orre's own), the rows to review
   for the period, open duplicate pairs, failing balance checks, and suggested
   reimbursement payments (one per payment). Only the rows are per period; the rest are
-  all time. An item is counted once: a row in an open pair, or named by a pending
-  AI-client categorisation, leaves the rows part, so that part can be lower than
-  `to_review`. An owed payment counts as a match and, uncategorised, as a row.
+  all time. An item is counted once: a row leaves the rows part (once) when it is in an
+  open pair, or when approving a pending AI-client suggestion would take it out of
+  `to_review`: a categorisation's transactions, both legs of a transfer pair, a refund's
+  money in (not a reimbursement's). So that part can be lower than `to_review`. An owed
+  payment counts as a match and, uncategorised, as a row. A payload that doesn't parse,
+  or is over `change_log::MAX_VALUE_BYTES` (never loaded), covers no row.
 
 ### Schedules and the forecast
 

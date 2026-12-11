@@ -817,11 +817,16 @@ fn ai_category(ledger: &mut TestLedger, row: TransactionId, category: &str) -> S
 
 /// The same, filed by Orre itself.
 fn own_category(ledger: &TestLedger, row: TransactionId, category: &str) -> SuggestionId {
-    let payload = Payload::parse(
+    own(
+        ledger,
         SuggestionKind::Categorization,
-        &categorisation(row, category),
+        categorisation(row, category),
     )
-    .unwrap();
+}
+
+/// A pending suggestion filed by Orre itself.
+fn own(ledger: &TestLedger, kind: SuggestionKind, payload: serde_json::Value) -> SuggestionId {
+    let payload = Payload::parse(kind, &payload).unwrap();
     inbox::file_in(ledger.db.conn(), inbox::ORRE_SOURCE, &payload, None)
         .unwrap()
         .id
@@ -1298,7 +1303,6 @@ fn a_row_in_an_open_pair_is_counted_once() {
 fn a_row_with_a_pending_ai_category_is_counted_once() {
     let mut ledger = TestLedger::new();
     let current = ledger.account("Current", Currency::GBP);
-    let savings = ledger.account("Savings", Currency::GBP);
     let row = ledger.row(current, "2026-11-03", -1_000, None);
     ai_category(&mut ledger, row, "food");
     assert_eq!(
@@ -1310,21 +1314,8 @@ fn a_row_with_a_pending_ai_category_is_counted_once() {
     );
     assert_eq!(to_review_in(&ledger, "2026-11"), 1);
 
-    // Other kinds name rows without categorising them.
-    let out = ledger.row(current, "2026-11-05", -5_000, None);
-    let into = ledger.row(savings, "2026-11-05", 5_000, None);
-    ai(
-        &mut ledger,
-        SuggestionKind::TransferPair,
-        serde_json::json!({"outflow_id": out, "inflow_id": into}),
-    );
-    let purchase = ledger.row(current, "2026-11-06", -4_000, Some("shopping"));
-    let inflow = ledger.row(current, "2026-11-12", 4_000, None);
-    ai(
-        &mut ledger,
-        SuggestionKind::RefundLink,
-        serde_json::json!({"refund_id": inflow, "purchase_id": purchase, "link_kind": "refund"}),
-    );
+    // A name or a rule leaves the rows it matches counted.
+    ledger.row(current, "2026-11-05", -5_000, None);
     ai(
         &mut ledger,
         SuggestionKind::MerchantAlias,
@@ -1339,8 +1330,255 @@ fn a_row_with_a_pending_ai_category_is_counted_once() {
     assert_eq!(
         review(&ledger, "2026-11"),
         ReviewCount {
-            suggestions: 5,
+            suggestions: 3,
+            uncategorised: 1,
+            ..ReviewCount::default()
+        }
+    );
+}
+
+fn transfer_pair(out: TransactionId, into: TransactionId) -> serde_json::Value {
+    serde_json::json!({"outflow_id": out, "inflow_id": into})
+}
+
+fn refund_link(inflow: TransactionId, purchase: TransactionId, kind: &str) -> serde_json::Value {
+    serde_json::json!({"refund_id": inflow, "purchase_id": purchase, "link_kind": kind})
+}
+
+#[test]
+fn a_pending_ai_transfer_covers_both_legs() {
+    let mut ledger = TestLedger::new();
+    let current = ledger.account("Current", Currency::GBP);
+    let savings = ledger.account("Savings", Currency::GBP);
+    let out = ledger.row(current, "2026-11-05", -5_000, None);
+    let into = ledger.row(savings, "2026-11-05", 5_000, None);
+    ledger.row(current, "2026-11-20", -50, None);
+    assert_eq!(review(&ledger, "2026-11").uncategorised, 3);
+    let id = ai(
+        &mut ledger,
+        SuggestionKind::TransferPair,
+        transfer_pair(out, into),
+    );
+    let pending = review(&ledger, "2026-11");
+    assert_eq!(
+        pending,
+        ReviewCount {
+            suggestions: 1,
+            uncategorised: 1,
+            ..ReviewCount::default()
+        }
+    );
+    // Approving it confirms the transfer: only the suggestion goes.
+    inbox::approve(&mut ledger.db, id, ApproveOptions::default()).unwrap();
+    assert_eq!(
+        review(&ledger, "2026-11"),
+        ReviewCount {
+            suggestions: 0,
+            ..pending
+        }
+    );
+    assert_eq!(to_review_in(&ledger, "2026-11"), 1);
+}
+
+#[test]
+fn a_pending_ai_refund_covers_its_money_in_only() {
+    let mut ledger = TestLedger::new();
+    let account = ledger.account("Current", Currency::GBP);
+    // The purchase in October, the refund in November: each month shows
+    // which row is covered.
+    let purchase = ledger.row(account, "2026-10-28", -4_000, None);
+    let inflow = ledger.row(account, "2026-11-10", 4_000, None);
+    // A partial refund: less than the money in.
+    let mut payload = refund_link(inflow, purchase, "refund");
+    payload["amount_minor"] = 1_500.into();
+    let id = ai(&mut ledger, SuggestionKind::RefundLink, payload);
+    let pending = review(&ledger, "2026-11");
+    assert_eq!(
+        pending,
+        ReviewCount {
+            suggestions: 1,
+            ..ReviewCount::default()
+        }
+    );
+    assert_eq!(review(&ledger, "2026-10").uncategorised, 1);
+    inbox::approve(&mut ledger.db, id, ApproveOptions::default()).unwrap();
+    assert_eq!(review(&ledger, "2026-11"), ReviewCount::default());
+    assert_eq!(to_review_in(&ledger, "2026-11"), 0);
+    assert_eq!(review(&ledger, "2026-10").uncategorised, 1);
+}
+
+#[test]
+fn a_pending_ai_reimbursement_leaves_its_money_in_counted() {
+    let mut ledger = TestLedger::new();
+    let account = ledger.account("Current", Currency::GBP);
+    let claimed = claim(&mut ledger, account, "2026-11-03", -2_000);
+    let inflow = payment(&mut ledger, account, "2026-11-10", 2_000, None);
+    let id = ai(
+        &mut ledger,
+        SuggestionKind::RefundLink,
+        refund_link(inflow, claimed, "reimbursement"),
+    );
+    let pending = review(&ledger, "2026-11");
+    assert_eq!(
+        pending,
+        ReviewCount {
+            suggestions: 1,
+            uncategorised: 1,
+            ..ReviewCount::default()
+        }
+    );
+    // Approved, a reimbursement leaves its money in to review.
+    inbox::approve(&mut ledger.db, id, ApproveOptions::default()).unwrap();
+    assert_eq!(
+        review(&ledger, "2026-11"),
+        ReviewCount {
+            suggestions: 0,
+            ..pending
+        }
+    );
+    assert_eq!(to_review_in(&ledger, "2026-11"), 1);
+}
+
+#[test]
+fn own_or_decided_transfers_and_refunds_leave_rows_counted() {
+    let mut ledger = TestLedger::new();
+    let current = ledger.account("Current", Currency::GBP);
+    let savings = ledger.account("Savings", Currency::GBP);
+    // Each case: two transfer legs, and a purchase with its refund.
+    let rows = |ledger: &mut TestLedger, day: &str, minor: i64| {
+        let pair = transfer_pair(
+            ledger.row(current, day, -minor, None),
+            ledger.row(savings, day, minor, None),
+        );
+        let purchase = ledger.row(current, day, -minor - 1, None);
+        let refund = refund_link(
+            ledger.row(current, day, minor + 1, None),
+            purchase,
+            "refund",
+        );
+        (pair, refund)
+    };
+    // Orre's own.
+    let (pair, refund) = rows(&mut ledger, "2026-11-02", 1_000);
+    own(&ledger, SuggestionKind::TransferPair, pair);
+    own(&ledger, SuggestionKind::RefundLink, refund);
+    // Rejected.
+    let (pair, refund) = rows(&mut ledger, "2026-11-03", 2_000);
+    for (kind, payload) in [
+        (SuggestionKind::TransferPair, pair),
+        (SuggestionKind::RefundLink, refund),
+    ] {
+        let id = ai(&mut ledger, kind, payload);
+        inbox::reject(&mut ledger.db, id, None).unwrap();
+    }
+    // Approved, then undone: the rows are back, the suggestions approved.
+    let (pair, refund) = rows(&mut ledger, "2026-11-04", 3_000);
+    for (kind, payload) in [
+        (SuggestionKind::TransferPair, pair),
+        (SuggestionKind::RefundLink, refund),
+    ] {
+        let id = ai(&mut ledger, kind, payload);
+        inbox::approve(&mut ledger.db, id, ApproveOptions::default()).unwrap();
+        inbox::undo_approval(&mut ledger.db, id).unwrap();
+    }
+    assert_eq!(
+        review(&ledger, "2026-11"),
+        ReviewCount {
+            uncategorised: 12,
+            ..ReviewCount::default()
+        }
+    );
+}
+
+/// A pending suggestion from an AI client, stored as given, past filing's
+/// checks: what a file Orre didn't write can hold.
+fn stored(ledger: &TestLedger, kind: SuggestionKind, payload_json: &str) {
+    ledger
+        .db
+        .conn()
+        .execute(
+            "INSERT INTO suggestion (kind, payload_json, source_client) \
+             VALUES (?1, ?2, 'claude-code')",
+            rusqlite::params![kind.as_str(), payload_json],
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_malformed_ai_category_leaves_the_row_counted() {
+    let mut ledger = TestLedger::new();
+    let account = ledger.account("Current", Currency::GBP);
+    let row = ledger.row(account, "2026-11-03", -1_000, None);
+    // Valid JSON (the schema checks that), but no category.
+    stored(
+        &ledger,
+        SuggestionKind::Categorization,
+        &format!(r#"{{"items": [{{"transaction_id": {row}}}]}}"#),
+    );
+    assert_eq!(
+        review(&ledger, "2026-11"),
+        ReviewCount {
+            suggestions: 1,
+            uncategorised: 1,
+            ..ReviewCount::default()
+        }
+    );
+}
+
+#[test]
+fn an_oversize_ai_payload_leaves_its_rows_counted() {
+    let mut ledger = TestLedger::new();
+    let current = ledger.account("Current", Currency::GBP);
+    let savings = ledger.account("Savings", Currency::GBP);
+    let row = ledger.row(current, "2026-11-03", -1_000, None);
+    let out = ledger.row(current, "2026-11-05", -5_000, None);
+    let into = ledger.row(savings, "2026-11-05", 5_000, None);
+    // Payloads that would parse, padded past the cap with whitespace.
+    let padded = |json: serde_json::Value| {
+        format!("{json}{}", " ".repeat(crate::change_log::MAX_VALUE_BYTES))
+    };
+    stored(
+        &ledger,
+        SuggestionKind::Categorization,
+        &padded(categorisation(row, "food")),
+    );
+    stored(
+        &ledger,
+        SuggestionKind::TransferPair,
+        &padded(transfer_pair(out, into)),
+    );
+    assert_eq!(
+        review(&ledger, "2026-11"),
+        ReviewCount {
+            suggestions: 2,
             uncategorised: 3,
+            ..ReviewCount::default()
+        }
+    );
+}
+
+#[test]
+fn one_categorisation_of_several_rows_is_one_suggestion() {
+    let mut ledger = TestLedger::new();
+    let account = ledger.account("Current", Currency::GBP);
+    let rows: Vec<TransactionId> = [-1_000, -2_000, -3_000]
+        .into_iter()
+        .map(|minor| ledger.row(account, "2026-11-03", minor, None))
+        .collect();
+    ledger.row(account, "2026-11-20", -50, None);
+    ai(
+        &mut ledger,
+        SuggestionKind::Categorization,
+        serde_json::json!({"items": rows
+            .iter()
+            .map(|row| serde_json::json!({"transaction_id": row, "category": "food"}))
+            .collect::<Vec<_>>()}),
+    );
+    assert_eq!(
+        review(&ledger, "2026-11"),
+        ReviewCount {
+            suggestions: 1,
+            uncategorised: 1,
             ..ReviewCount::default()
         }
     );
