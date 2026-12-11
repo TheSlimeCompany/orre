@@ -14,8 +14,9 @@
 //!
 //! The window controls are drawn on Linux only, where the window is
 //! client-decorated. macOS draws its own traffic lights at the window's
-//! top left, over the sidebar (not yet laid out: `DESIGN.md` gives them a
-//! row above the wordmark).
+//! top left, over the sidebar, which keeps a strip clear for them at its
+//! top on macOS (`MACOS_TRAFFIC_LIGHT_INSET` in `crate::shell::sidebar`;
+//! SLI-181).
 
 use gpui_kit::base::InteractiveElementExt as _;
 use gpui_kit::prelude::FluentBuilder as _;

@@ -4,8 +4,10 @@
 //! count (plain `ink-2`, hidden at zero; SLI-184), and at the
 //! foot "Import a file" and Settings, then under a hairline the "AI access
 //! is off" row (SLI-175) while the kill switch is off, and the storage
-//! line. Settings and the AI row open the Settings dialog over the open
-//! view ([`ShellView::open_settings`]), and focus goes into it.
+//! line. On macOS the top keeps a strip clear for the window's traffic
+//! lights, which drags the window (SLI-181). Settings and the AI row open
+//! the Settings dialog over the open view ([`ShellView::open_settings`]),
+//! and focus goes into it.
 //!
 //! Keys: every item is a Tab stop, in the order drawn; ↑ and ↓ move focus
 //! between them and stop at the ends; ↵ opens the focused one, as a click
@@ -20,11 +22,12 @@
 //! reloads the clients, which flushes refused calls into the access log.
 //! Nothing touches the switch.
 
+use gpui_kit::base::InteractiveElementExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Context, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding,
-    ParentElement as _, Pixels, Rgba, Role, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window, div,
+    App, Context, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, MouseButton,
+    ParentElement as _, Pixels, RenderOnce, Rgba, Role, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _, Window, WindowControlArea, div,
 };
 
 use crate::theme::tokens::size::HAIRLINE;
@@ -85,6 +88,74 @@ pub(crate) const BLOCK_PADDING: Pixels = spacing::S4;
 pub(crate) const INLINE_PADDING: Pixels = spacing::S3;
 /// 24px between the wordmark, the places and the foot.
 pub(crate) const GROUP_GAP: Pixels = spacing::S6;
+/// The strip over the window's traffic lights (macOS only).
+pub const TOP_INSET_ID: &str = "sidebar-top-inset";
+/// The height kept clear at the sidebar's top on macOS, where the system
+/// draws the window's traffic lights (`traffic_light_position` is `None`,
+/// so they sit at the default position). The default title band is 28px
+/// and AppKit centres the 14px lights in it, 7px above and 7px below, so
+/// their bottom edge is at about 21px: 28px is the lights' frame plus 7px
+/// of clearance. No spacing token is 28px. Pablo or Argus to confirm on a
+/// Mac.
+pub(crate) const MACOS_TRAFFIC_LIGHT_INSET: Pixels = gpui_kit::px(28.);
+
+/// The sidebar's top padding: the traffic lights' inset on macOS, the
+/// block padding elsewhere.
+fn top_padding(mac: bool) -> Pixels {
+    if mac {
+        MACOS_TRAFFIC_LIGHT_INSET
+    } else {
+        BLOCK_PADDING
+    }
+}
+
+/// Whether a press on the strip may still become a window move.
+struct DragState {
+    pressed: bool,
+}
+
+/// The strip over the traffic lights, across the sidebar's top: the
+/// window's drag area there, as the title bar is
+/// ([`TitleBar`](crate::ui::title_bar::TitleBar)): a press-and-move moves
+/// the window and a double click zooms it. It holds nothing focusable.
+#[derive(IntoElement)]
+struct TopInset;
+
+impl RenderOnce for TopInset {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let drag = window.use_keyed_state("orre-sidebar-top-inset-drag", cx, |_, _| DragState {
+            pressed: false,
+        });
+        div()
+            .id(TOP_INSET_ID)
+            // Before `test_support`, whose wrapper doesn't have it.
+            .on_double_click(|_, window, _| window.zoom_window())
+            // Lets UI tests find it; a no-op outside them.
+            .test_support()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(MACOS_TRAFFIC_LIGHT_INSET)
+            .window_control_area(WindowControlArea::Drag)
+            .on_mouse_down(
+                MouseButton::Left,
+                window.listener_for(&drag, |state, _, _, _| state.pressed = true),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                window.listener_for(&drag, |state, _, _, _| state.pressed = false),
+            )
+            .on_mouse_down_out(window.listener_for(&drag, |state, _, _, _| state.pressed = false))
+            .on_mouse_move(window.listener_for(&drag, |state, _, window, _| {
+                if state.pressed {
+                    state.pressed = false;
+                    window.start_window_move();
+                }
+            }))
+    }
+}
+
 /// The mark's side (`DESIGN.md` → "Nav", "Wordmark": 18px; no size token
 /// has that value).
 const MARK: Pixels = gpui_kit::px(18.);
@@ -304,6 +375,8 @@ impl ShellView {
 
     /// The sidebar, drawn with the 0.2 tokens.
     pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        // macOS draws the traffic lights over the sidebar's top (SLI-181).
+        let mac = cfg!(target_os = "macos");
         let os = cx.platform_info().os;
         let keys = |binding: &str| shortcut_label(binding, os).unwrap_or_default();
         let item = |nav: NavItem, item: Item, cx: &mut Context<Self>| {
@@ -421,7 +494,8 @@ impl ShellView {
             .gap(GROUP_GAP)
             .w(size::SIDEBAR)
             .h_full()
-            .py(BLOCK_PADDING)
+            .pt(top_padding(mac))
+            .pb(BLOCK_PADDING)
             .px(INLINE_PADDING)
             .bg(color::SIDEBAR)
             .border_r(HAIRLINE)
@@ -444,6 +518,8 @@ impl ShellView {
                     )
                     .child(status),
             )
+            // Last, so it is drawn over the padding it sits in.
+            .when(mac, |this| this.child(TopInset))
     }
 }
 
