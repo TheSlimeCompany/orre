@@ -117,7 +117,7 @@ the balance (`duplicate`, `superseded`) and the other doesn't. Refused there:
   undoing an import that touches the period;
 - creating or deleting a manual row, or changing its account, date, amount or currency
   (`manual`);
-- an exclusion that `moves_balance`, whether single-row (`exclusion::exclude`,
+- an exclusion that `moves_balance`, whether single-row (`exclusion::exclude_with_batch`,
   `include_again`) or in a change batch or its undo (`Recorder::set`, `track`, `undo`;
   previews ask `change::locked_for`): a rule's `duplicate` exclusion, a merge, undoing
   either;
@@ -225,7 +225,7 @@ Points 2 and 3 were decided by the user on 2026-11-12.
    exclusion change made through a change batch on a row dated on or before its
    account's `reconciled_through` is refused, and so is undoing one there: rule applies,
    merges and their undos all need an unlock first. This amends rules decision point 8
-   (which flagged only `duplicate`). Single-row exclusions (`exclusion::exclude`) still
+   (which flagged only `duplicate`). Single-row exclusions (`exclusion::exclude_with_batch`) still
    meet the lock only into or out of `duplicate`. *Amended 2026-11-19 by the user:* a
    lock guards balances only, so in a change batch too only an exclusion into or out of
    a reason that leaves the balance (`duplicate`, `superseded`) meets it; a rule's
@@ -541,7 +541,7 @@ Each guard follows from it:
    or currency of a row on or before the lock (old or new date, old or new account) is
    refused. **Changed:** the merchant, the description and the time within the day are
    now editable there, like the category already was.
-3. **A single-row exclusion** (`exclusion::exclude`, `include_again`): refused only when
+3. **A single-row exclusion** (`exclusion::exclude_with_batch`, `include_again`): refused only when
    it moves the row into or out of the balance (`moves_balance`). Unchanged in effect;
    it now calls the shared predicate.
 4. **Change batches** (`change`: rule applies, duplicate merges, bulk edits, and their

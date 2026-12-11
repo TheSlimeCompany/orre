@@ -383,7 +383,7 @@ fn excluded_and_transfer_rows_never_match() {
         paid(date(2026, 4, 15), -1000, MERCHANT),
     ]);
     let excluded = f.transaction(date(2026, 1, 15), -1000);
-    exclusion::exclude(&mut f.db, excluded, ExclusionReason::Disputed, None).unwrap();
+    exclusion::with_batch(&mut f.db, excluded, ExclusionReason::Disputed, None).unwrap();
     let conn = f.db.conn();
     for (status, day) in [("suggested", 2), ("confirmed", 3), ("rejected", 4)] {
         conn.execute("INSERT INTO transfer_group (status) VALUES (?1)", [status])

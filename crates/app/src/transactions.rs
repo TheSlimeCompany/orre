@@ -534,11 +534,9 @@ enum BarText {
 /// What the undo bar's Undo does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum UndoAction {
-    /// Reverts a change batch.
+    /// Reverts a change batch: an edit to several rows, a link, an
+    /// exclude (SLI-231).
     Batch(ChangeBatchId),
-    /// Includes an excluded row again: exclusion isn't a change batch
-    /// ("Decision record: Transactions additions", point 1).
-    Include(TransactionId),
     /// Reverses a transfer-pair decision: a status change, not a change
     /// batch (M3.8).
     Transfer(core_transfer::Decision),
@@ -555,6 +553,9 @@ enum UndoAction {
 struct Undo {
     action: UndoAction,
     message: SharedString,
+    /// The row Undo brings back selected, where the user left it: an
+    /// excluded row, which left the table with the Excluded chip off.
+    reveal: Option<TransactionId>,
 }
 
 /// An edit that didn't save on a row the user had already left (its
@@ -1951,12 +1952,10 @@ impl TransactionsView {
                     .log("couldn't undo the change")
                     .emit(TransactionsEvent::Changed)
                     .always();
-                self.write(policy, cx, |db| change::undo(db, batch)).ok();
-            }
-            UndoAction::Include(id) => {
-                // The row comes back selected, where the user left it.
-                self.reveal = Some(id);
-                self.include(id, true, cx);
+                if self.write(policy, cx, |db| change::undo(db, batch)).is_ok() {
+                    // The read the write started shows the row again.
+                    self.reveal = undo.reveal.or(self.reveal);
+                }
             }
             UndoAction::Transfer(decision) => self.undo_transfer(decision, cx),
             UndoAction::Marked(marked) => self.unmark_transfer(marked, cx),
@@ -1968,9 +1967,12 @@ impl TransactionsView {
     // Exclusions, imports and manual rows (M3.10) --------------------------
 
     /// Excludes `id` for `reason` (or changes the reason and details of an
-    /// excluded row) through core. Newly excluded, the undo bar offers to
-    /// include it again: with the Excluded chip off, the row leaves the
-    /// table.
+    /// excluded row) through core, as one change batch
+    /// ([`exclusion::exclude_with_batch`]): a refusal writes nothing. The
+    /// undo bar (the Ledger's footer) says "Excluded Pret · Duplicate" and
+    /// its Undo (⌘Z) reverts the batch ([`change::undo`]), which brings the
+    /// row back selected: with the Excluded chip off, an excluded row leaves
+    /// the table. Including again is its own call ([`Self::include_again`]).
     pub fn exclude(
         &mut self,
         id: TransactionId,
@@ -1978,52 +1980,41 @@ impl TransactionsView {
         note: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Result<(), SharedString> {
-        let was_excluded = self
+        let name = self
             .register
             .row(id)
-            .is_some_and(|row| row.excluded.is_some());
-        let message = format!(
-            "Excluded as {}",
-            source::reason_label(reason).to_lowercase()
-        );
-        let policy = Policy::ledger().undo(move |_| {
-            if was_excluded {
-                Offer::Keep
-            } else {
-                Offer::Show(UndoAction::Include(id), message.into())
-            }
-        });
+            .map(|row| linking::name(&row.merchant));
+        let message = present::excluded_message(name.as_deref(), reason);
+        let policy = Policy::ledger()
+            .undo(move |batch: &ChangeBatchId| Offer::Show(UndoAction::Batch(*batch), message));
         self.write(policy, cx, |db| {
-            exclusion::exclude(db, id, reason, note).map(drop)
-        })
+            exclusion::exclude_with_batch(db, id, reason, note).map(|(_, batch)| batch)
+        })?;
+        if let Some(undo) = &mut self.undo {
+            undo.reveal = Some(id);
+        }
+        Ok(())
     }
 
-    /// "Include again": the undo of excluding. A refusal (a lock) is said
-    /// in the exclusion card.
+    /// "Include again", the exclusion card's own button: its own call
+    /// ([`exclusion::include_again`]), not a change batch. An undo bar still
+    /// offering the row's exclude goes: there is nothing left to undo. A
+    /// refusal (a lock) is said in the exclusion card.
     pub fn include_again(&mut self, id: TransactionId, cx: &mut Context<Self>) {
-        self.include(id, false, cx);
-    }
-
-    /// Includes `id` again; `from_bar` when it's the undo bar's Undo, which
-    /// offers it again if it fails.
-    fn include(&mut self, id: TransactionId, from_bar: bool, cx: &mut Context<Self>) {
-        let action = UndoAction::Include(id);
-        let mut policy = Policy::new(Said::Inspector(editor::EditPlace::Exclusion))
+        let policy = Policy::new(Said::Inspector(editor::EditPlace::Exclusion))
             .sentence()
             .log("couldn't include a transaction again")
-            .undo({
-                let action = action.clone();
-                move |_| Offer::ClearIf(action)
-            })
             .emit(TransactionsEvent::LedgerChanged);
-        if from_bar {
-            policy = policy.retry(action);
-        }
-        if self
+        let included = self
             .write(policy, cx, |db| exclusion::include_again(db, id))
-            .is_err()
+            .is_ok();
+        if included
+            && self
+                .undo
+                .as_ref()
+                .is_some_and(|undo| undo.reveal == Some(id))
         {
-            self.reveal = None;
+            self.undo = None;
         }
     }
 

@@ -264,13 +264,13 @@ fn only_duplicates_leave_the_balance() {
     assert!(fixture.checks().checks[1].outcome.is_failed());
 
     // A double charge excluded as the bank's error really moved: still in.
-    exclusion::exclude(&mut fixture.db, twice, ExclusionReason::BankError, None).unwrap();
+    exclusion::with_batch(&mut fixture.db, twice, ExclusionReason::BankError, None).unwrap();
     assert!(fixture.checks().checks[1].outcome.is_failed());
     // As a duplicate it never happened at the bank: out.
-    exclusion::exclude(&mut fixture.db, twice, ExclusionReason::Duplicate, None).unwrap();
+    exclusion::with_batch(&mut fixture.db, twice, ExclusionReason::Duplicate, None).unwrap();
     assert_eq!(fixture.checks().status(), Status::Reconciled);
     // Other exclusions stay in, whatever the reason.
-    exclusion::exclude(&mut fixture.db, charge, ExclusionReason::Disputed, None).unwrap();
+    exclusion::with_batch(&mut fixture.db, charge, ExclusionReason::Disputed, None).unwrap();
     assert_eq!(fixture.checks().status(), Status::Reconciled);
 }
 
@@ -452,7 +452,7 @@ fn a_locked_period_refuses_what_would_change_its_checks() {
         )
         .unwrap();
     assert!(matches!(
-        exclusion::exclude(&mut fixture.db, inside, ExclusionReason::Duplicate, None),
+        exclusion::with_batch(&mut fixture.db, inside, ExclusionReason::Duplicate, None),
         Err(exclusion::Error::Locked { .. })
     ));
     // The checks it rests on are as they were.

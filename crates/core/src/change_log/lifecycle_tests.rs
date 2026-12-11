@@ -92,7 +92,7 @@ fn undoing_an_import_takes_its_rows_logs() {
         )
         .unwrap();
     edit::set_note(&mut f.db, row, "coffee").unwrap();
-    exclusion::exclude(&mut f.db, row, ExclusionReason::Duplicate, None).unwrap();
+    exclusion::with_batch(&mut f.db, row, ExclusionReason::Duplicate, None).unwrap();
     assert_eq!(logged_for(f.conn(), row), 2);
 
     import::undo(&mut f.db, summary.batch).unwrap();
@@ -102,10 +102,14 @@ fn undoing_an_import_takes_its_rows_logs() {
 #[test]
 fn a_raw_delete_cascades_to_the_log() {
     let mut f = Fixture::new();
-    let row = f.row(day(2), -1000, "Pret", None);
-    // Entries with no batch, so nothing else points at the row.
-    exclusion::exclude(&mut f.db, row, ExclusionReason::Duplicate, None).unwrap();
-    exclusion::include_again(&mut f.db, row).unwrap();
+    // Entries with no batch, so nothing else points at the row: a manual
+    // row's edits (an exclude has a batch).
+    let mut entry = ManualTransaction::new(f.account, day(2), gbp(-1000), "Pret");
+    let row = manual::create(&mut f.db, &entry).unwrap();
+    entry.description = "Pret A Manger".into();
+    manual::update(&mut f.db, row, &entry).unwrap();
+    entry.amount = gbp(-1100);
+    manual::update(&mut f.db, row, &entry).unwrap();
     assert_eq!(logged_for(f.conn(), row), 2);
     let on: i64 = f
         .conn()

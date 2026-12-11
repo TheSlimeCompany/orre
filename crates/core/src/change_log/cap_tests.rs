@@ -45,13 +45,14 @@ fn an_exclusion_note_is_capped() {
     let mut f = Fixture::new();
     let row = f.row(day(2), -1000, "Pret", None);
     let over = text(MAX_EXCLUSION_NOTE_LEN + 1);
-    let err = exclusion::exclude(&mut f.db, row, ExclusionReason::Other, Some(&over)).unwrap_err();
+    let err =
+        exclusion::with_batch(&mut f.db, row, ExclusionReason::Other, Some(&over)).unwrap_err();
     assert!(matches!(err, exclusion::Error::NoteTooLong { max: 2_000 }));
     assert_names_no_text(&err);
     assert_eq!(f.count("transaction_log"), 0);
 
     let at_cap = text(MAX_EXCLUSION_NOTE_LEN);
-    exclusion::exclude(&mut f.db, row, ExclusionReason::Other, Some(&at_cap)).unwrap();
+    exclusion::with_batch(&mut f.db, row, ExclusionReason::Other, Some(&at_cap)).unwrap();
 }
 
 #[test]

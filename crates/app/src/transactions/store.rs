@@ -22,8 +22,8 @@
 //! rename a person). Nothing touches an imported source field.
 //!
 //! M3.10 adds what the Source section and the dialogs do: excluding and
-//! including again ([`exclusion`]: fields on the row, not a change batch;
-//! "Include again" is the undo), undoing an import ([`import::undo`], after
+//! including again ([`exclusion`]: fields on the row; an exclude is one
+//! undoable change batch (SLI-231), "Include again" its own call), undoing an import ([`import::undo`], after
 //! [`import::undo_preview`] said what goes), and manual rows ([`manual`]:
 //! create, edit, delete).
 //!

@@ -34,14 +34,15 @@ below are the history; this section is the rule in force.
 |---|---|---|---|
 | Category | `inbox::own::recategorize` | `bulk_edit` change batch | allowed |
 | Split, tags, note, display merchant | `edit::set_split`, `remove_split`, `add_tag`, `remove_tag`, `add_new_tag`, `set_note`, `set_merchant` | one `bulk_edit` batch each | allowed |
-| Exclude, include again | `exclusion::exclude`, `include_again` | the opposite call, no batch | only if `exclusion::moves_balance` is false |
+| Exclude | `exclusion::exclude_with_batch` | its `bulk_edit` change batch, by `change::undo` | only if `exclusion::moves_balance` is false (the undo too) |
+| Include again | `exclusion::include_again`, its own call | none (exclude again) | only if `exclusion::moves_balance` is false |
 | Transfer decisions, marking | `transfer::confirm`, `reject`, `unpair`; `inbox::mark_transfer` | `transfer::undo`, `unmark`, no batch | allowed |
 | Manual rows | `manual::create`, `update`, `delete` | none | see "Manual rows" |
 | Rule applies, merges, bulk edits | `change::Recorder` | `change::undo` | refused only where `Value::moves_balance` holds |
 
 An edit that changes nothing records nothing. A single-row edit shows no undo bar (it is
-undone from the change history); link edits, changes to several rows, a new exclusion
-(`UndoAction::Include`, since the row leaves the table) and transfer decisions
+undone from the change history); link edits, changes to several rows, an exclusion
+(`UndoAction::Batch` of its change batch, since the row leaves the table; SLI-231) and transfer decisions
 (`UndoAction::Transfer`) do (`app.md` → "The app" → "Applying edits"). A lock guards balances only ("Decision record: a lock guards
 balances only"): on or before `reconciled_through` nothing may change which rows count in
 the balance, or such a row's account, date or amount.
@@ -90,7 +91,7 @@ the balance, or such a row's account, date or amount.
 
 ### Exclusion
 
-`exclusion::exclude` works on any row, with a reason, an optional note (required for
+`exclusion::exclude_with_batch` works on any row, with a reason, an optional note (required for
 `other`) and a date; excluding again changes the reason and resets the date. Every
 excluded row leaves spending, income, budgets and reports; only `duplicate` and
 `superseded` also leave the account's balance (`ExclusionReason::leaves_balance`).
@@ -428,7 +429,12 @@ from existing specs (review). **No migration.**
 1. **Exclusion stays fields on the row**, as "Transactions additions" point 1 decided.
    "Include again" is its undo, and after a new exclusion the undo bar offers it
    (`UndoAction::Include`): the one single-row edit with an undo bar, because the row
-   leaves the table while the Excluded chip is off (composed).
+   leaves the table while the Excluded chip is off (composed). *Amended 2026-12-11
+   (SLI-231):* an exclude is recorded as a change batch (`exclusion::exclude_with_batch`)
+   and the undo bar's Undo (⌘Z) reverts that batch through `change::undo`, which meets
+   the lock by the same `moves_balance` rule; `UndoAction::Include` is gone. "Include
+   again" stays the exclusion card's own button and its own call
+   (`exclusion::include_again`), with no batch.
 2. **The register says where each row came from and why it's excluded.**
    `RowSource::Import { batch, file, imported_on, origin }` or `Manual { created_on }`,
    plus `excluded_note` and `excluded_on`; days are local, read through SQLite's

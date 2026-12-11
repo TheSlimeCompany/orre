@@ -271,7 +271,7 @@ mod tests {
     #[test]
     fn an_excluded_side_blocks_confirming_only() {
         let mut f = fixture();
-        exclusion::exclude(&mut f.db, f.inn, ExclusionReason::Other, Some("Test")).unwrap();
+        exclusion::with_batch(&mut f.db, f.inn, ExclusionReason::Other, Some("Test")).unwrap();
         let register = register(&f.db);
         let pair = pair(&register, register.row(f.out).unwrap()).unwrap();
         assert_eq!(pair.confirm, Err(Blocked::Excluded(f.inn)));
@@ -368,7 +368,7 @@ mod tests {
     #[test]
     fn agrees_with_pair_of() {
         let mut f = fixture();
-        exclusion::exclude(&mut f.db, f.out, ExclusionReason::BankError, None).unwrap();
+        exclusion::with_batch(&mut f.db, f.out, ExclusionReason::BankError, None).unwrap();
         let read = register(&f.db);
         let ours = pair(&read, read.row(f.out).unwrap()).unwrap();
         let theirs = transfer::pair_of(&f.db, f.out).unwrap().unwrap();

@@ -367,15 +367,17 @@ fn imported_rows_are_excluded_and_included_without_touching_source_fields() {
         Err(manual::Error::NotManual { .. })
     ));
     assert!(matches!(
-        exclusion::exclude(&mut scratch.db, shop, ExclusionReason::Other, None),
+        exclusion::exclude_with_batch(&mut scratch.db, shop, ExclusionReason::Other, None)
+            .map(|(e, _)| e),
         Err(exclusion::Error::NoteRequired)
     ));
-    exclusion::exclude(
+    exclusion::exclude_with_batch(
         &mut scratch.db,
         shop,
         ExclusionReason::BankError,
         Some("charged twice"),
     )
+    .map(|(e, _)| e)
     .unwrap();
     assert_eq!(
         scratch.count("SELECT COUNT(*) FROM ledger_line WHERE excluded_reason = 'bank_error'"),

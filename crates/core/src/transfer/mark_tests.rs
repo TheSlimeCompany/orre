@@ -236,7 +236,7 @@ fn marking_refuses_a_row_in_a_pair_excluded_split_or_linked() {
     );
 
     let (out, into) = far_apart(&mut fx);
-    exclusion::exclude(&mut fx.db, into, ExclusionReason::Other, Some("n")).unwrap();
+    exclusion::with_batch(&mut fx.db, into, ExclusionReason::Other, Some("n")).unwrap();
     assert_eq!(
         not_markable(mark(&mut fx.db, out, into)),
         NotMarkable::Excluded(into)

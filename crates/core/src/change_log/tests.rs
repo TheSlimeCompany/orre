@@ -173,7 +173,9 @@ fn history_is_oldest_first_by_id_with_source_and_batch() {
 
     let first = edit::set_note(&mut f.db, row, "first").unwrap();
     edit::set_note(&mut f.db, other, "elsewhere").unwrap();
-    crate::exclusion::exclude(&mut f.db, row, ExclusionReason::Duplicate, None).unwrap();
+    let (_, excluded) =
+        crate::exclusion::exclude_with_batch(&mut f.db, row, ExclusionReason::Duplicate, None)
+            .unwrap();
     // An entry with an earlier time still comes after: the ID orders.
     insert_at(
         f.conn(),
@@ -191,7 +193,11 @@ fn history_is_oldest_first_by_id_with_source_and_batch() {
             .collect::<Vec<_>>(),
         [
             (LogField::Tracked(Field::UserNote), Source::App, first),
-            (LogField::Tracked(Field::Exclusion), Source::App, None),
+            (
+                LogField::Tracked(Field::Exclusion),
+                Source::App,
+                Some(excluded)
+            ),
             (LogField::Tracked(Field::UserNote), Source::App, None),
         ]
     );

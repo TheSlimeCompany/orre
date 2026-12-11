@@ -341,10 +341,11 @@ fn linking_a_pair_as_a_refund_and_undoing_it_logs_the_links() {
 fn excluding_and_including_again_log_the_exclusion() {
     let mut f = Fixture::new();
     let row = f.row(day(2), -1000, "Pret", None);
-    let (_, log) = logged(&mut f, |db| {
-        exclusion::exclude(db, row, ExclusionReason::Other, Some("paid twice")).unwrap()
+    let ((_, batch), log) = logged(&mut f, |db| {
+        exclusion::exclude_with_batch(db, row, ExclusionReason::Other, Some("paid twice")).unwrap()
     });
-    assert_eq!(log, entries(&[(row, "exclusion")], None));
+    assert_eq!(log, entries(&[(row, "exclusion")], Some(batch)));
+    // Including again is its own call, with no batch.
     let (_, log) = logged(&mut f, |db| exclusion::include_again(db, row).unwrap());
     assert_eq!(log, entries(&[(row, "exclusion")], None));
     // Refused: nothing logged.
@@ -388,7 +389,7 @@ fn the_source_is_the_handles() {
         .with_source(Source::Cli);
     assert_eq!(cli.source(), Source::Cli);
     let batch = edit::set_note(&mut cli, row, "from a terminal").unwrap();
-    exclusion::exclude(&mut cli, row, ExclusionReason::Duplicate, None).unwrap();
+    exclusion::with_batch(&mut cli, row, ExclusionReason::Duplicate, None).unwrap();
     drop(cli);
     edit::set_note(&mut f.db, row, "from the app").unwrap();
     assert_eq!(
@@ -400,7 +401,7 @@ fn the_source_is_the_handles() {
             .collect::<Vec<_>>(),
         [
             (Source::Cli, true),
-            (Source::Cli, false),
+            (Source::Cli, true),
             (Source::App, true)
         ]
     );
@@ -420,7 +421,7 @@ fn a_failed_log_write_fails_the_change() {
     let before = (f.count("change_batch"), f.count("change_item"));
 
     assert!(edit::set_note(&mut f.db, row, "lost").is_err());
-    assert!(exclusion::exclude(&mut f.db, row, ExclusionReason::Duplicate, None).is_err());
+    assert!(exclusion::with_batch(&mut f.db, row, ExclusionReason::Duplicate, None).is_err());
     let note: Option<String> = f
         .conn()
         .query_row(

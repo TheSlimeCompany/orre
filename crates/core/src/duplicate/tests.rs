@@ -516,7 +516,7 @@ fn other_accounts_amounts_imports_and_manual_pairs_dont_pair() {
 fn excluded_rows_are_skipped() {
     let mut f = Fixture::new();
     let (_, rows) = f.import(SourceFormat::Csv, &[line(5, -500, "SHOP A")]);
-    exclusion::exclude(&mut f.db, rows[0], ExclusionReason::Disputed, None).unwrap();
+    exclusion::with_batch(&mut f.db, rows[0], ExclusionReason::Disputed, None).unwrap();
     let (_, found) = f.import_and_detect(SourceFormat::Ofx, &[with_id(5, -500, "Shop a ltd", "F")]);
     assert!(found.is_empty());
 }
@@ -1013,7 +1013,7 @@ fn a_merge_refuses_excluded_rows_and_rows_that_no_longer_match() {
     let mut f = Fixture::new();
     let cash = f.manual(5, -500, "Shop");
     let (rows, found) = f.import_and_detect(SourceFormat::Csv, &[line(5, -500, "SHOP A")]);
-    exclusion::exclude(&mut f.db, rows[0], ExclusionReason::Disputed, None).unwrap();
+    exclusion::with_batch(&mut f.db, rows[0], ExclusionReason::Disputed, None).unwrap();
     assert!(matches!(
         merge_preview(&f.db, &[MergeRequest::new(found[0].id)]),
         Err(Error::Excluded { transaction, .. }) if transaction == rows[0]
@@ -1106,7 +1106,7 @@ fn undo_skips_a_duplicate_changed_since_and_the_candidate_is_pending_again() {
     let (_, found) = f.import_and_detect(SourceFormat::Ofx, &[with_id(5, -500, "Shop a ltd", "F")]);
     let merged = f.merge(&[MergeRequest::new(found[0].id)]);
     let duplicate = merged.merges[0].duplicate;
-    exclusion::exclude(
+    exclusion::with_batch(
         &mut f.db,
         duplicate,
         ExclusionReason::Other,

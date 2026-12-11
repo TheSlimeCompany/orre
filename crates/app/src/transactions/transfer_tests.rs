@@ -337,12 +337,13 @@ fn a_pair_that_cannot_be_a_refund_keeps_the_two_button_card(cx: &mut TestAppCont
     scratch.spend();
     // The savings side is a duplicate, which takes no link; the purchase is
     // still listed, with the pair suggested.
-    exclusion::exclude(
+    exclusion::exclude_with_batch(
         &mut Database::open(&scratch.path).unwrap(),
         scratch.inn,
         ExclusionReason::Duplicate,
         None,
     )
+    .map(|(e, _)| e)
     .unwrap();
     let (_view, cx) = open(cx, &scratch);
     click(format!("txn-{}", scratch.out), cx);

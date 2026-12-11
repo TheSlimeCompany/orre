@@ -459,7 +459,7 @@ fn a_linked_inflow_isnt_split() {
 fn a_refund_of_an_excluded_charge_leaves_reports_with_it() {
     let mut fixture = Fixture::new();
     let charge = fixture.row(day(11, 1), -2500, "Shop", Some("shopping"));
-    exclusion::exclude(&mut fixture.db, charge, ExclusionReason::BankError, None).unwrap();
+    exclusion::with_batch(&mut fixture.db, charge, ExclusionReason::BankError, None).unwrap();
     let refund = fixture.row(day(11, 5), 2500, "Shop", Some("income"));
     fixture.refund(refund, charge, 2500);
 
@@ -1032,12 +1032,12 @@ fn a_rejected_pair_is_never_suggested_again() {
 fn a_duplicate_is_never_a_refunds_purchase_but_a_bank_error_is() {
     let mut fixture = Fixture::new();
     let duplicate = fixture.row(day(11, 2), -2500, "Shop", None);
-    exclusion::exclude(&mut fixture.db, duplicate, ExclusionReason::Duplicate, None).unwrap();
+    exclusion::with_batch(&mut fixture.db, duplicate, ExclusionReason::Duplicate, None).unwrap();
     let refund = fixture.row(day(11, 5), 2500, "Shop", None);
     assert_eq!(suggest_all(fixture.conn()).unwrap(), 0);
 
     let charge = fixture.row(day(11, 1), -2500, "Shop", None);
-    exclusion::exclude(&mut fixture.db, charge, ExclusionReason::BankError, None).unwrap();
+    exclusion::with_batch(&mut fixture.db, charge, ExclusionReason::BankError, None).unwrap();
     assert_eq!(suggest_all(fixture.conn()).unwrap(), 1);
     assert_eq!(
         links_of(&fixture.db, refund).unwrap()[0].target,

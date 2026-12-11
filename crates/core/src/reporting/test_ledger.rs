@@ -267,7 +267,7 @@ impl TestLedger {
     /// Excludes `transaction` (`Other` gets a note).
     pub fn exclude(&mut self, transaction: TransactionId, reason: ExclusionReason) {
         let note = reason.needs_note().then_some("test");
-        exclusion::exclude(&mut self.db, transaction, reason, note).unwrap();
+        exclusion::with_batch(&mut self.db, transaction, reason, note).unwrap();
     }
 
     /// Pairs `a` and `b` as a confirmed transfer.

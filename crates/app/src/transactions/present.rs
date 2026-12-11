@@ -7,6 +7,7 @@
 use chrono::{Datelike as _, NaiveDate};
 use gpui_kit::SharedString;
 use orre_core::account::AccountKind;
+use orre_core::exclusion::ExclusionReason;
 use orre_core::id::{AccountId, TagId};
 use orre_core::money::Money;
 use orre_core::reporting::period::MonthStart;
@@ -361,6 +362,18 @@ pub fn date_preset(key: &str) -> Option<DatePreset> {
         .find(|preset| date_key(*preset) == key)
 }
 
+/// The undo bar's message after an exclude: the row as the table names
+/// it, then the reason ("Excluded Pret · Duplicate"); "Excluded ·
+/// Duplicate" for a row the register doesn't hold. The bar adds Undo ⌘Z.
+pub fn excluded_message(name: Option<&str>, reason: ExclusionReason) -> SharedString {
+    let reason = super::source::reason_label(reason);
+    match name {
+        Some(name) => format!("Excluded {name} · {reason}"),
+        None => format!("Excluded · {reason}"),
+    }
+    .into()
+}
+
 /// What joins the count and the category in the undo bar's message.
 const SET_TO: &str = " set to ";
 
@@ -378,8 +391,8 @@ pub fn categorised_message(count: usize, label: &str) -> SharedString {
 }
 
 /// The parts of a stored undo message that [`categorised_message`] wrote
-/// ([`categorised_parts`]), or `None` for any other message ("Excluded as
-/// bank error"): the undo offer keeps only the whole string.
+/// ([`categorised_parts`]), or `None` for any other message ("Excluded
+/// Pret · Bank error"): the undo offer keeps only the whole string.
 pub fn categorised_message_parts(message: &str) -> Option<(SharedString, SharedString)> {
     let (count, label) = message.split_once(SET_TO)?;
     let counted = !count.is_empty() && count.bytes().all(|b| b.is_ascii_digit());
@@ -765,7 +778,7 @@ mod tests {
             Some(categorised_parts(3, "Clothing"))
         );
         for other in [
-            "Excluded as bank error",
+            "Excluded Pret · Bank error",
             "Couldn't undo: 3 set to x",
             "12 set to ",
             " set to Bills",

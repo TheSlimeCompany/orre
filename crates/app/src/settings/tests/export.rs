@@ -104,12 +104,13 @@ fn seed(scratch: &Scratch) {
         &ManualTransaction::new(card, day(5), gbp(-999), "SHOP, \"THE\" LTD"),
     )
     .unwrap();
-    exclusion::exclude(
+    exclusion::exclude_with_batch(
         &mut db,
         refund,
         ExclusionReason::Other,
         Some("excluded note text"),
     )
+    .map(|(e, _)| e)
     .unwrap();
     drop(db);
 
