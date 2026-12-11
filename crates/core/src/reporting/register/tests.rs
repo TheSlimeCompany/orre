@@ -807,7 +807,7 @@ fn rows_say_where_they_came_from_and_why_they_are_excluded() {
             |row| row.get(0),
         )
         .unwrap();
-    exclusion::exclude(
+    exclusion::with_batch(
         &mut ledger.db,
         imported,
         ExclusionReason::BankError,

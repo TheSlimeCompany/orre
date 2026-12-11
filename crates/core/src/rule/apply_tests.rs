@@ -836,7 +836,7 @@ fn apply_changes_rule_and_preset_values_and_lists_user_values_separately() {
     );
     crate::edit::set_merchant(&mut f.db, rows[5], "Mine").unwrap();
     crate::edit::set_note(&mut f.db, rows[5], "my note").unwrap();
-    exclusion::exclude(&mut f.db, rows[5], ExclusionReason::Duplicate, None).unwrap();
+    exclusion::with_batch(&mut f.db, rows[5], ExclusionReason::Duplicate, None).unwrap();
     f.sql(
         "UPDATE \"transaction\" SET my_share_minor = -100, share_label = 'Sam' WHERE id = ?1",
         rows[5],
@@ -1001,8 +1001,8 @@ fn an_exclusion_that_keeps_the_balance_is_applied_and_undone_inside_a_lock() {
 fn a_locked_user_exclusion_left_out_doesnt_block_the_apply() {
     let mut f = Fixture::new();
     let rows = f.import(&[(3, -1_000, "ACME"), (4, -1_000, "ACME")]);
-    exclusion::exclude(&mut f.db, rows[0], ExclusionReason::Duplicate, None).unwrap();
-    exclusion::exclude(&mut f.db, rows[1], ExclusionReason::BankError, None).unwrap();
+    exclusion::with_batch(&mut f.db, rows[0], ExclusionReason::Duplicate, None).unwrap();
+    exclusion::with_batch(&mut f.db, rows[1], ExclusionReason::BankError, None).unwrap();
     let rule = f.rule(
         "acme",
         vec![exclude(ExcludeReason::Disputed), set_category("shopping")],

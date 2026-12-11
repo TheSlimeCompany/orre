@@ -1994,7 +1994,7 @@ impl TransactionsView {
             }
         });
         self.write(policy, cx, |db| {
-            exclusion::exclude(db, id, reason, note).map(drop)
+            exclusion::exclude_with_batch(db, id, reason, note).map(drop)
         })
     }
 

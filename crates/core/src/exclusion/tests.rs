@@ -140,7 +140,7 @@ fn reason_keys_match_the_schema() {
     let account = f.account(AccountKind::Cash);
     let id = f.manual(account, 3, -100);
     for reason in ExclusionReason::CHOOSABLE {
-        exclude(&mut f.db, id, reason, Some("why")).unwrap();
+        with_batch(&mut f.db, id, reason, Some("why")).unwrap();
         assert_eq!(get(&f.db, id).unwrap().unwrap().reason, reason);
     }
     let refused = f.db.conn().execute(
@@ -158,7 +158,7 @@ fn excludes_with_a_reason_and_includes_again() {
     let id = f.imported(account, 3, -999);
     assert_eq!(get(&f.db, id).unwrap(), None);
 
-    let excluded = exclude(&mut f.db, id, ExclusionReason::BankError, None).unwrap();
+    let excluded = with_batch(&mut f.db, id, ExclusionReason::BankError, None).unwrap();
     assert_eq!(excluded.reason, ExclusionReason::BankError);
     assert_eq!(excluded.note, None);
     // A UTC timestamp in the schema's form.
@@ -167,12 +167,12 @@ fn excludes_with_a_reason_and_includes_again() {
     assert_eq!(get(&f.db, id).unwrap(), Some(excluded));
 
     // The reason can change; a blank note counts as none.
-    let changed = exclude(&mut f.db, id, ExclusionReason::Disputed, Some("   ")).unwrap();
+    let changed = with_batch(&mut f.db, id, ExclusionReason::Disputed, Some("   ")).unwrap();
     assert_eq!(
         (changed.reason, changed.note),
         (ExclusionReason::Disputed, None)
     );
-    let changed = exclude(
+    let changed = with_batch(
         &mut f.db,
         id,
         ExclusionReason::Duplicate,
@@ -200,7 +200,7 @@ fn excludes_with_a_reason_and_includes_again() {
 
     let missing = TransactionId::new(99);
     assert!(matches!(
-        exclude(&mut f.db, missing, ExclusionReason::Duplicate, None),
+        with_batch(&mut f.db, missing, ExclusionReason::Duplicate, None),
         Err(Error::TransactionNotFound(_))
     ));
     assert!(matches!(
@@ -219,17 +219,17 @@ fn other_needs_a_note_that_errors_never_quote() {
     let account = f.account(AccountKind::Cash);
     let id = f.manual(account, 3, -100);
     for note in [None, Some(""), Some(" \n ")] {
-        let error = exclude(&mut f.db, id, ExclusionReason::Other, note).unwrap_err();
+        let error = with_batch(&mut f.db, id, ExclusionReason::Other, note).unwrap_err();
         assert!(matches!(error, Error::NoteRequired));
     }
     assert_eq!(get(&f.db, id).unwrap(), None);
 
     let note = "Paid back by Sam";
-    let excluded = exclude(&mut f.db, id, ExclusionReason::Other, Some(note)).unwrap();
+    let excluded = with_batch(&mut f.db, id, ExclusionReason::Other, Some(note)).unwrap();
     assert_eq!(excluded.note.as_deref(), Some(note));
 
     f.lock(account, 5);
-    let error = exclude(&mut f.db, id, ExclusionReason::Duplicate, Some(note)).unwrap_err();
+    let error = with_batch(&mut f.db, id, ExclusionReason::Duplicate, Some(note)).unwrap_err();
     assert!(!error.to_string().contains("Sam"));
 }
 
@@ -250,34 +250,34 @@ fn only_duplicate_changes_meet_the_lock() {
 
     // Disputed money really moved, so excluding it in a locked window is
     // fine, and so is including it again.
-    exclude(&mut f.db, id, ExclusionReason::Disputed, None).unwrap();
+    with_batch(&mut f.db, id, ExclusionReason::Disputed, None).unwrap();
     include_again(&mut f.db, id).unwrap();
-    exclude(&mut f.db, id, ExclusionReason::Disputed, None).unwrap();
+    with_batch(&mut f.db, id, ExclusionReason::Disputed, None).unwrap();
     // Turning it into a duplicate would change the locked balance.
-    locked(exclude(&mut f.db, id, ExclusionReason::Duplicate, None).map(|_| ()));
+    locked(with_batch(&mut f.db, id, ExclusionReason::Duplicate, None).map(|_| ()));
     assert_eq!(
         get(&f.db, id).unwrap().unwrap().reason,
         ExclusionReason::Disputed
     );
     include_again(&mut f.db, id).unwrap();
-    locked(exclude(&mut f.db, id, ExclusionReason::Duplicate, None).map(|_| ()));
+    locked(with_batch(&mut f.db, id, ExclusionReason::Duplicate, None).map(|_| ()));
     assert_eq!(get(&f.db, id).unwrap(), None);
 
     // A duplicate excluded before the lock stays one: its note can change,
     // but including it again or giving it another reason can't.
     f.unlock(account);
-    exclude(&mut f.db, id, ExclusionReason::Duplicate, None).unwrap();
+    with_batch(&mut f.db, id, ExclusionReason::Duplicate, None).unwrap();
     f.lock(account, 3);
-    exclude(&mut f.db, id, ExclusionReason::Duplicate, Some("same as 7")).unwrap();
+    with_batch(&mut f.db, id, ExclusionReason::Duplicate, Some("same as 7")).unwrap();
     locked(include_again(&mut f.db, id));
-    locked(exclude(&mut f.db, id, ExclusionReason::BankError, None).map(|_| ()));
+    locked(with_batch(&mut f.db, id, ExclusionReason::BankError, None).map(|_| ()));
     assert_eq!(
         get(&f.db, id).unwrap().unwrap().reason,
         ExclusionReason::Duplicate
     );
 
     // After the lock date nothing is refused.
-    exclude(&mut f.db, after, ExclusionReason::Duplicate, None).unwrap();
+    with_batch(&mut f.db, after, ExclusionReason::Duplicate, None).unwrap();
     include_again(&mut f.db, after).unwrap();
 }
 
@@ -305,11 +305,11 @@ fn a_manual_row_counts_in_the_balance_until_excluded_as_a_duplicate() {
         ExclusionReason::Disputed,
         ExclusionReason::Other,
     ] {
-        exclude(&mut f.db, id, reason, Some("why")).unwrap();
+        with_batch(&mut f.db, id, reason, Some("why")).unwrap();
         assert_eq!(f.check(account, 5, 7_500), passed, "{reason:?}");
     }
 
-    exclude(&mut f.db, id, ExclusionReason::Duplicate, None).unwrap();
+    with_batch(&mut f.db, id, ExclusionReason::Duplicate, None).unwrap();
     assert_eq!(f.check(account, 5, 10_000), passed);
     include_again(&mut f.db, id).unwrap();
     assert_eq!(f.check(account, 5, 7_500), passed);
@@ -469,7 +469,7 @@ fn including_again_after_an_exclude_with_a_batch_keeps_it_on_undo() {
 fn a_later_reason_is_kept_on_undo() {
     let (mut f, _, id) = one_row();
     let (_, batch) = exclude_with_batch(&mut f.db, id, ExclusionReason::BankError, None).unwrap();
-    let later = exclude(
+    let later = with_batch(
         &mut f.db,
         id,
         ExclusionReason::Disputed,
@@ -513,8 +513,8 @@ fn a_re_exclude_always_records_a_later_excluded_at() {
     // carried into the next year.
     store_excluded_at(&f.db, id, "'2999-12-31T23:59:59.999Z'");
     assert_eq!(same(&mut f.db).0.excluded_at, "3000-01-01T00:00:00.000Z");
-    // The plain exclude shares the writer.
-    let excluded = exclude(&mut f.db, id, ExclusionReason::Disputed, Some("why")).unwrap();
+    // And on again from there.
+    let excluded = with_batch(&mut f.db, id, ExclusionReason::Disputed, Some("why")).unwrap();
     assert_eq!(excluded.excluded_at, "3000-01-01T00:00:00.001Z");
 
     // A few milliseconds ahead of the clock.
@@ -549,7 +549,7 @@ fn a_re_exclude_always_records_a_later_excluded_at() {
 #[test]
 fn undoing_an_exclude_with_a_batch_brings_the_previous_exclusion_back() {
     let (mut f, _, id) = one_row();
-    let previous = exclude(
+    let previous = with_batch(
         &mut f.db,
         id,
         ExclusionReason::Disputed,
@@ -564,27 +564,15 @@ fn undoing_an_exclude_with_a_batch_brings_the_previous_exclusion_back() {
     assert_eq!(get(&f.db, id).unwrap(), Some(previous));
 }
 
-type Writer =
-    fn(&mut Database, TransactionId, ExclusionReason, Option<&str>) -> Result<Exclusion, Error>;
-
-fn with_batch(
-    db: &mut Database,
-    id: TransactionId,
-    reason: ExclusionReason,
-    note: Option<&str>,
-) -> Result<Exclusion, Error> {
-    exclude_with_batch(db, id, reason, note).map(|(exclusion, _)| exclusion)
-}
-
-/// The same calls through `writer` on a new database: what each gave, and
-/// the row's reason, note and whether it has a date after it (`None` for
-/// a row that isn't there).
-fn exclude_script(writer: Writer) -> Vec<String> {
+/// A script of excludes on a new database: what each gave, the row's
+/// reason, note and whether it has a date after it (`None` for a row that
+/// isn't there), and how many change batches there are.
+fn exclude_script() -> Vec<String> {
     let (mut f, account, id) = one_row();
     let long = "x".repeat(MAX_EXCLUSION_NOTE_LEN + 1);
     let mut seen = Vec::new();
     let mut call = |f: &mut Fixture, row: TransactionId, reason, note: Option<&str>| {
-        let result = writer(&mut f.db, row, reason, note)
+        let result = with_batch(&mut f.db, row, reason, note)
             .map(|exclusion| (exclusion.reason, exclusion.note, exclusion.superseded_by));
         let after: Option<(Option<String>, Option<String>, bool)> =
             f.db.conn()
@@ -596,7 +584,8 @@ fn exclude_script(writer: Writer) -> Vec<String> {
                 )
                 .optional()
                 .unwrap();
-        seen.push(format!("{result:?} -> {after:?}"));
+        let batches = batches(&f.db).len();
+        seen.push(format!("{result:?} -> {after:?}, {batches} batches"));
     };
     call(&mut f, id, ExclusionReason::BankError, None);
     call(&mut f, id, ExclusionReason::Other, None);
@@ -621,10 +610,43 @@ fn exclude_script(writer: Writer) -> Vec<String> {
     seen
 }
 
+/// What every exclude stores and refuses, pinned: before the plain exclude
+/// was removed (SLI-231) this compared it with [`exclude_with_batch`]; the
+/// lines are what both gave. Each refusal leaves the row and the batch
+/// count as they were; each exclude adds one batch.
 #[test]
-fn exclude_with_batch_stores_and_refuses_as_exclude_does() {
-    let plain = exclude_script(exclude);
-    assert_eq!(exclude_script(with_batch), plain);
+fn an_exclude_stores_and_refuses_as_pinned() {
+    let script = exclude_script();
+    let row = |reason: &str, note: &str| format!("Some((Some(\"{reason}\"), {note}, true))");
+    let (bank_error, paid_back) = (
+        row("bank_error", "None"),
+        row("other", "Some(\"paid back\")"),
+    );
+    assert_eq!(
+        script,
+        [
+            format!("Ok((BankError, None, None)) -> {bank_error}, 1 batches"),
+            format!("Err(NoteRequired) -> {bank_error}, 1 batches"),
+            format!("Err(NoteRequired) -> {bank_error}, 1 batches"),
+            format!("Err(NotChoosable) -> {bank_error}, 1 batches"),
+            format!("Err(NoteTooLong {{ max: 2000 }}) -> {bank_error}, 1 batches"),
+            format!("Ok((Other, Some(\"paid back\"), None)) -> {paid_back}, 2 batches"),
+            "Err(TransactionNotFound(TransactionId(99))) -> None, 2 batches".to_owned(),
+            format!(
+                "Err(Locked {{ id: TransactionId(1), date: 2026-11-03, through: 2026-11-03 }}) \
+                 -> {paid_back}, 2 batches"
+            ),
+            format!(
+                "Ok((Disputed, None, None)) -> {}, 3 batches",
+                row("disputed", "None")
+            ),
+            format!(
+                "Err(Superseded {{ id: TransactionId(2), by: TransactionId(3) }}) -> {}, 3 batches",
+                row("superseded", "None")
+            ),
+        ],
+        "{script:#?}"
+    );
     for refusal in [
         "NoteRequired",
         "NotChoosable",
@@ -634,19 +656,19 @@ fn exclude_with_batch_stores_and_refuses_as_exclude_does() {
         "Superseded {",
     ] {
         assert!(
-            plain
+            script
                 .iter()
                 .any(|call| call.starts_with(&format!("Err({refusal}"))),
-            "{refusal}: {plain:#?}"
+            "{refusal}: {script:#?}"
         );
     }
 
-    // Only the log differs: the plain exclude has no batch.
+    // Every exclude logs its entry under its own batch.
     let (mut f, _, id) = one_row();
-    exclude(&mut f.db, id, ExclusionReason::BankError, None).unwrap();
-    assert_eq!(log(&f.db).last().unwrap().2, None);
-    let (_, batch) = exclude_with_batch(&mut f.db, id, ExclusionReason::Disputed, None).unwrap();
-    assert_eq!(log(&f.db).last().unwrap().2, Some(batch.get()));
+    for reason in [ExclusionReason::BankError, ExclusionReason::Disputed] {
+        let (_, batch) = exclude_with_batch(&mut f.db, id, reason, None).unwrap();
+        assert_eq!(log(&f.db).last().unwrap().2, Some(batch.get()));
+    }
 }
 
 #[test]
@@ -857,7 +879,7 @@ fn an_exclusions_debug_shows_the_notes_length_only() {
 #[test]
 fn the_last_excluded_at_falls_back_to_now() {
     let (mut f, _, id) = one_row();
-    exclude(&mut f.db, id, ExclusionReason::Disputed, None).unwrap();
+    with_batch(&mut f.db, id, ExclusionReason::Disputed, None).unwrap();
     store_excluded_at(&f.db, id, "'9999-12-31T23:59:59.999Z'");
 
     let (excluded, _) = exclude_with_batch(&mut f.db, id, ExclusionReason::Disputed, None).unwrap();

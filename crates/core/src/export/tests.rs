@@ -106,7 +106,8 @@ impl Fixture {
             &ManualTransaction::new(card, day(5), gbp(-999), "SHOP, \"THE\" LTD"),
         )
         .unwrap();
-        exclusion::exclude(&mut db, refund, ExclusionReason::Other, Some(EXCLUDED_NOTE)).unwrap();
+        exclusion::with_batch(&mut db, refund, ExclusionReason::Other, Some(EXCLUDED_NOTE))
+            .unwrap();
 
         Fixture {
             db,

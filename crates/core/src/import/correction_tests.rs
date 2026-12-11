@@ -316,7 +316,7 @@ fn a_stored_row_that_cant_be_replaced_stays_flagged_with_the_reason() {
         (3, 400, "refund"),
     ]);
     let excluded = f.live("excluded");
-    exclusion::exclude(&mut f.db, excluded, ExclusionReason::Disputed, None).unwrap();
+    exclusion::with_batch(&mut f.db, excluded, ExclusionReason::Disputed, None).unwrap();
     let transfer = f.live("transfer");
     let other_side = crate::manual::create(
         &mut f.db,
@@ -1171,11 +1171,11 @@ fn the_user_cant_set_change_or_clear_superseded() {
         Err(exclusion::Error::Superseded { id, .. }) if id == old
     ));
     assert!(matches!(
-        exclusion::exclude(&mut f.db, old, ExclusionReason::Disputed, None),
+        exclusion::with_batch(&mut f.db, old, ExclusionReason::Disputed, None),
         Err(exclusion::Error::Superseded { .. })
     ));
     assert!(matches!(
-        exclusion::exclude(&mut f.db, other, ExclusionReason::Superseded, None),
+        exclusion::with_batch(&mut f.db, other, ExclusionReason::Superseded, None),
         Err(exclusion::Error::NotChoosable)
     ));
     let tx = f.db.conn_mut().transaction().unwrap();

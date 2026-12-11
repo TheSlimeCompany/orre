@@ -118,7 +118,7 @@ fn confirming_refuses_an_unknown_group() {
 fn confirming_refuses_an_excluded_row() {
     let mut fx = Fixture::new();
     let p = suggested(&mut fx);
-    exclusion::exclude(&mut fx.db, p.pair.inflow, ExclusionReason::Other, Some("n")).unwrap();
+    exclusion::with_batch(&mut fx.db, p.pair.inflow, ExclusionReason::Other, Some("n")).unwrap();
 
     assert_eq!(
         blocked(confirm(&mut fx.db, p.pair.group)),
@@ -503,7 +503,7 @@ fn undoing_an_unpair_refuses_a_row_excluded_since_but_undoing_a_confirm_does_not
     let p = suggested(&mut fx);
     confirm(&mut fx.db, p.pair.group).unwrap();
     let unpaired = unpair(&mut fx.db, p.pair.group).unwrap();
-    exclusion::exclude(
+    exclusion::with_batch(
         &mut fx.db,
         p.pair.outflow,
         ExclusionReason::Other,
@@ -518,7 +518,7 @@ fn undoing_an_unpair_refuses_a_row_excluded_since_but_undoing_a_confirm_does_not
     let mut fx = Fixture::new();
     let p = suggested(&mut fx);
     let confirmed = confirm(&mut fx.db, p.pair.group).unwrap();
-    exclusion::exclude(
+    exclusion::with_batch(
         &mut fx.db,
         p.pair.outflow,
         ExclusionReason::Other,
@@ -591,7 +591,7 @@ fn the_pair_view_names_the_other_side_and_what_is_allowed() {
 fn the_pair_view_says_why_confirming_is_blocked() {
     let mut fx = Fixture::new();
     let p = suggested(&mut fx);
-    exclusion::exclude(
+    exclusion::with_batch(
         &mut fx.db,
         p.pair.outflow,
         ExclusionReason::Other,

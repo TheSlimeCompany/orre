@@ -16,7 +16,7 @@
 //!   ([`ExclusionReason::CHOOSABLE`] leaves it out): an import that takes a
 //!   bank's correction sets it, with the row that replaced it
 //!   ([`Exclusion::superseded_by`]), and only undoing that import clears it.
-//!   [`exclude`] and [`include_again`] refuse a superseded row
+//!   [`exclude_with_batch`] and [`include_again`] refuse a superseded row
 //!   ([`Error::Superseded`]).
 //! - A lock guards balances only (`docs/architecture/links-and-checks.md` →
 //!   "Decision record: a lock guards balances only"), so only a change to
@@ -27,16 +27,17 @@
 //!   [`moves_balance`] is the one rule for every writer of an exclusion:
 //!   this module, and change batches (rule applies, merges, their undo;
 //!   [`crate::change`]).
-//! - The reason of an excluded row can change; each [`exclude`] records a
+//! - The reason of an excluded row can change; each [`exclude_with_batch`] records a
 //!   new `excluded_at`, always later than the one it replaces.
 //!   [`include_again`] clears the reason, the note and the date together.
 //!
 //! The note is the user's text, like `user_note`: it is never logged and
 //! never quoted in an error. It is at most [`MAX_EXCLUSION_NOTE_LEN`]
-//! characters. Each [`exclude`] and [`include_again`] that changes the
-//! exclusion is an entry in the transaction's change log
-//! ([`crate::change_log`]). [`exclude_with_batch`] is [`exclude`] recorded
-//! as a change batch, so it can be undone ([`crate::change::undo`]).
+//! characters. Each [`exclude_with_batch`] and [`include_again`] that
+//! changes the exclusion is an entry in the transaction's change log
+//! ([`crate::change_log`]). An exclude is recorded as a change batch, so it
+//! is undone by [`crate::change::undo`]; including again is its own call,
+//! logged with no batch.
 
 use std::fmt;
 
@@ -45,7 +46,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::account;
 use crate::change::{self, ChangeKind, Field, Recorder};
-use crate::change_log::{self, Source};
+use crate::change_log;
 use crate::db::Database;
 use crate::id::{ChangeBatchId, TransactionId};
 
@@ -211,27 +212,13 @@ pub enum Error {
 }
 
 /// Excludes transaction `id` for `reason`, or changes the reason and note of
-/// an excluded one. `note` is the user's; a blank one counts as none, and
-/// [`ExclusionReason::Other`] needs one. Logged with no change batch; for
-/// one the user can undo, [`exclude_with_batch`].
-pub fn exclude(
-    db: &mut Database,
-    id: TransactionId,
-    reason: ExclusionReason,
-    note: Option<&str>,
-) -> Result<Exclusion, Error> {
-    let source = db.source();
-    let tx = db.conn_mut().transaction()?;
-    let exclusion = exclude_in(&tx, id, reason, note, Log::Unbatched(source))?;
-    tx.commit()?;
-    tracing::info!(transaction = %id, reason = reason.as_str(), "excluded a transaction");
-    Ok(exclusion)
-}
-
-/// [`exclude`], recorded as a change batch ([`ChangeKind::BulkEdit`]) that
-/// [`change::undo`] reverses. There is always one: every exclude changes
-/// the stored exclusion, since `excluded_at` always moves on (module
-/// docs).
+/// an excluded one, recorded as a change batch ([`ChangeKind::BulkEdit`])
+/// that [`change::undo`] reverses. `note` is the user's; a blank one counts
+/// as none, and [`ExclusionReason::Other`] needs one. There is always a
+/// batch: every exclude changes the stored exclusion, since `excluded_at`
+/// always moves on (module docs). A refusal, or a failure to record the
+/// batch, writes nothing: the checks, the write and the batch are one
+/// `IMMEDIATE` DB transaction.
 pub fn exclude_with_batch(
     db: &mut Database,
     id: TransactionId,
@@ -243,7 +230,7 @@ pub fn exclude_with_batch(
         .conn_mut()
         .transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut recorder = Recorder::new(ChangeKind::BulkEdit);
-    let exclusion = exclude_in(&tx, id, reason, note, Log::Batch(&mut recorder))?;
+    let exclusion = exclude_in(&tx, id, reason, note, &mut recorder)?;
     let batch = recorder
         .finish(&tx, source)
         .map_err(from_change)?
@@ -258,15 +245,20 @@ pub fn exclude_with_batch(
     Ok((exclusion, batch))
 }
 
-/// How [`exclude_in`] records its write.
-enum Log<'a> {
-    /// In the change log, with no batch.
-    Unbatched(Source),
-    /// In the recorder, whose batch logs it when finished.
-    Batch(&'a mut Recorder),
+/// [`exclude_with_batch`] with only the exclusion: for tests that exclude
+/// a row on the way to what they test.
+#[cfg(test)]
+pub(crate) fn with_batch(
+    db: &mut Database,
+    id: TransactionId,
+    reason: ExclusionReason,
+    note: Option<&str>,
+) -> Result<Exclusion, Error> {
+    exclude_with_batch(db, id, reason, note).map(|(exclusion, _)| exclusion)
 }
 
-/// [`exclude`]'s checks and write, inside the caller's DB transaction.
+/// [`exclude_with_batch`]'s checks and write, inside the caller's DB
+/// transaction, tracked in `recorder`, whose batch logs it when finished.
 ///
 /// `excluded_at` is now or, when the row is already excluded and that is
 /// later, one millisecond after the stored one (a re-exclude within the
@@ -280,7 +272,7 @@ fn exclude_in(
     id: TransactionId,
     reason: ExclusionReason,
     note: Option<&str>,
-    log: Log<'_>,
+    recorder: &mut Recorder,
 ) -> Result<Exclusion, Error> {
     let note = note.filter(|note| !note.trim().is_empty());
     if !reason.is_choosable() {
@@ -307,12 +299,9 @@ fn exclude_in(
             params![reason.as_str(), note, id],
         )
     };
-    match log {
-        Log::Unbatched(source) => change_log::track(conn, source, &fields, write)?,
-        Log::Batch(recorder) => recorder
-            .track(conn, &fields, || write().map_err(change::Error::from))
-            .map_err(from_change)?,
-    };
+    recorder
+        .track(conn, &fields, || write().map_err(change::Error::from))
+        .map_err(from_change)?;
     exclusion_of(conn, id)?.ok_or(Error::NotExcluded(id))
 }
 

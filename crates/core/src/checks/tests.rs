@@ -393,7 +393,7 @@ fn accounts_with_nothing_to_check_are_named_and_failing_ones_come_first() {
 #[test]
 fn an_excluded_row_makes_the_pair_unmergeable_and_says_why() {
     let (mut fixture, _, typed, candidate) = Fixture::ocado();
-    crate::exclusion::exclude(&mut fixture.db, typed, ExclusionReason::Duplicate, None).unwrap();
+    crate::exclusion::with_batch(&mut fixture.db, typed, ExclusionReason::Duplicate, None).unwrap();
     let review = review(&fixture.db).unwrap();
     let pair = review.pair(candidate).unwrap();
     let message = pair.effect.as_ref().unwrap_err();
