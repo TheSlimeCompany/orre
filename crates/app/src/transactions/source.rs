@@ -23,8 +23,9 @@
 //!   clears it. Text only, in the card's existing styles.
 //!
 //! The buttons ask the shell for their dialogs ([`super::TransactionsEvent`]);
-//! "Include again" is the undo of excluding and runs at once. The user's
-//! details are their own text, shown plain and never acted on.
+//! "Include again" runs at once, its own call (an exclude's Undo reverts
+//! its change batch instead). The user's details are their own text, shown
+//! plain and never acted on.
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{

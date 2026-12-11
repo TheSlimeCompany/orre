@@ -1877,3 +1877,172 @@ fn on_the_last_row_the_combobox_and_the_reasons_open_above(cx: &mut TestAppConte
         "above the row: {popover:?} {row:?}"
     );
 }
+
+// Quick exclude as a change batch (SLI-231) -------------------------------
+
+/// What the footer says once `id` is excluded for `reason`: the row as the
+/// table names it, then the reason.
+fn excluded_footer(ledger: &mut Ledger, id: TransactionId, reason: &str) -> String {
+    let merchant = ledger.cx.update(|_, cx| {
+        ledger
+            .view
+            .read(cx)
+            .register
+            .row(id)
+            .unwrap()
+            .merchant
+            .clone()
+    });
+    format!("Excluded {merchant} · {reason}")
+}
+
+/// Locks every account through the end of November, so each scratch row is
+/// in a locked period; `false` unlocks them.
+fn lock_all(path: &std::path::Path, locked: bool) {
+    let through = locked.then_some("2026-11-30");
+    rusqlite::Connection::open(path)
+        .unwrap()
+        .execute("UPDATE account SET reconciled_through = ?1", [through])
+        .unwrap();
+}
+
+#[gpui_kit::test]
+fn a_quick_exclude_records_a_batch_that_undo_and_secondary_z_revert(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open(cx, 3);
+    let first = ledger.order()[0];
+    let batches = ledger.batches();
+    let said = excluded_footer(&mut ledger, first, "Duplicate");
+
+    // E, Duplicate, ↵: excluded at once, as one change batch.
+    ledger.press("e");
+    ledger.press("down");
+    ledger.press("enter");
+    assert_eq!(
+        exclusion(&ledger.path, first),
+        Some(ExclusionReason::Duplicate)
+    );
+    assert_eq!(ledger.batches(), batches + 1, "one change batch");
+    assert_eq!(footer_says(&mut ledger.cx), Some(said));
+    assert!(shows(format!("{FOOTER_ID}-undo"), &mut ledger.cx));
+    assert!(!ledger.order().contains(&first), "the chip is off");
+
+    // The footer's Undo reverts the batch: the row is back.
+    ledger.click(format!("{FOOTER_ID}-undo"));
+    assert_eq!(exclusion(&ledger.path, first), None);
+    assert!(ledger.order().contains(&first));
+    assert!(!shows(format!("{FOOTER_ID}-undo"), &mut ledger.cx));
+
+    // Bank error, then ⌘Z.
+    let said = excluded_footer(&mut ledger, first, "Bank error");
+    update(&ledger.view, &mut ledger.cx, |view, cx| {
+        view.select([first], cx)
+    });
+    ledger.press("e");
+    ledger.press("down down");
+    ledger.press("enter");
+    assert_eq!(
+        exclusion(&ledger.path, first),
+        Some(ExclusionReason::BankError)
+    );
+    assert_eq!(footer_says(&mut ledger.cx), Some(said));
+    ledger.press(&secondary("z"));
+    assert_eq!(exclusion(&ledger.path, first), None, "⌘Z reverts it too");
+    assert_eq!(ledger.batches(), batches + 2, "each exclude its own batch");
+    let db = Database::open(&ledger.path).unwrap();
+    let undone = orre_core::change::list(&db)
+        .unwrap()
+        .into_iter()
+        .filter(|batch| batch.status == orre_core::change::BatchStatus::Undone)
+        .count();
+    assert_eq!(undone, 2, "both undone through their batch");
+}
+
+#[gpui_kit::test]
+fn a_quick_duplicate_in_a_locked_period_is_refused_as_before(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open_with(cx, |path| {
+        scratch(path, 3);
+        lock_all(path, true);
+    });
+    let first = ledger.order()[0];
+    let batches = ledger.batches();
+    // A duplicate leaves the balance: the lock refuses it, nothing written.
+    ledger.press("e");
+    ledger.press("down");
+    ledger.press("enter");
+    assert_failed(super::ledger_actions::EXCLUDE_FAILED, &mut ledger.cx);
+    assert_eq!(exclusion(&ledger.path, first), None);
+    assert_eq!(ledger.batches(), batches, "no change batch");
+    assert!(!shows(format!("{FOOTER_ID}-undo"), &mut ledger.cx));
+
+    // Excluded before the lock, its undo meets the lock as including again
+    // did: refused, the row stays excluded.
+    lock_all(&ledger.path, false);
+    ledger.press("e");
+    ledger.press("down");
+    ledger.press("enter");
+    assert_eq!(
+        exclusion(&ledger.path, first),
+        Some(ExclusionReason::Duplicate)
+    );
+    lock_all(&ledger.path, true);
+    ledger.press(&secondary("z"));
+    assert_eq!(
+        exclusion(&ledger.path, first),
+        Some(ExclusionReason::Duplicate),
+        "the undo is refused in the locked period"
+    );
+}
+
+#[gpui_kit::test]
+fn a_quick_exclude_whose_batch_cant_be_recorded_changes_nothing(cx: &mut TestAppContext) {
+    let mut ledger = Ledger::open_with(cx, |path| {
+        scratch(path, 3);
+        // Recording the batch fails after the row was written.
+        rusqlite::Connection::open(path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER refuse_item BEFORE INSERT ON change_item \
+                 BEGIN SELECT RAISE(ABORT, 'secret reason'); END;",
+            )
+            .unwrap();
+    });
+    let first = ledger.order()[0];
+    let batches = ledger.batches();
+    ledger.press("e");
+    ledger.press("down");
+    ledger.press("enter");
+    assert_failed(super::ledger_actions::EXCLUDE_FAILED, &mut ledger.cx);
+    let said = footer_says(&mut ledger.cx).unwrap();
+    assert!(!said.contains("secret"), "never the error's text: {said}");
+    assert_eq!(exclusion(&ledger.path, first), None, "nothing excluded");
+    assert_eq!(ledger.batches(), batches);
+    assert!(ledger.order().contains(&first));
+}
+
+#[gpui_kit::test]
+fn a_refused_quick_exclude_then_an_allowed_reason_clears_the_failed_footer(
+    cx: &mut TestAppContext,
+) {
+    let mut ledger = Ledger::open_with(cx, |path| {
+        scratch(path, 3);
+        lock_all(path, true);
+    });
+    let first = ledger.order()[0];
+    ledger.press("e");
+    ledger.press("down");
+    ledger.press("enter");
+    assert_failed(super::ledger_actions::EXCLUDE_FAILED, &mut ledger.cx);
+
+    // Disputed leaves the balance alone, so the lock allows it.
+    let said = excluded_footer(&mut ledger, first, "Disputed");
+    ledger.press("e");
+    ledger.press("down down down");
+    ledger.press("enter");
+    assert_eq!(
+        exclusion(&ledger.path, first),
+        Some(ExclusionReason::Disputed)
+    );
+    assert_eq!(footer_says(&mut ledger.cx), Some(said));
+    assert!(!shows(format!("{FOOTER_ID}-failed-text"), &mut ledger.cx));
+    assert!(shows(format!("{FOOTER_ID}-undo"), &mut ledger.cx));
+}

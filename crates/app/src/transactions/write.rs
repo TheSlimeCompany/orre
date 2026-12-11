@@ -252,7 +252,13 @@ impl TransactionsView {
                             self.undo = None;
                         }
                     }
-                    Offer::Show(action, message) => self.undo = Some(Undo { action, message }),
+                    Offer::Show(action, message) => {
+                        self.undo = Some(Undo {
+                            action,
+                            message,
+                            reveal: None,
+                        });
+                    }
                 }
                 self.after_write(&policy.event, policy.reload, cx);
                 Ok(value)
@@ -267,6 +273,7 @@ impl TransactionsView {
                     self.undo = Some(Undo {
                         action,
                         message: format!("Couldn't undo: {error}").into(),
+                        reveal: None,
                     });
                 }
                 if policy.always {

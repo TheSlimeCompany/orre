@@ -326,6 +326,7 @@ fn excluding_hides_the_row_and_undo_includes_it_again(cx: &mut TestAppContext) {
     let odeon = scratch.odeon();
     let (view, cx) = open_database(cx, &scratch);
     click(row_id(odeon), cx);
+    let merchant = cx.update(|_, cx| view.read(cx).register.row(odeon).unwrap().merchant.clone());
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.exclude(odeon, ExclusionReason::BankError, None, cx)
@@ -338,10 +339,8 @@ fn excluding_hides_the_row_and_undo_includes_it_again(cx: &mut TestAppContext) {
         Some(ExclusionReason::BankError)
     );
     assert!(!listed(&view, cx).contains(&odeon), "the chip is off");
-    assert_eq!(
-        describe(&view, cx).undo_message(),
-        Some("Excluded as bank error")
-    );
+    let said = format!("Excluded {merchant} · Bank error");
+    assert_eq!(describe(&view, cx).undo_message(), Some(said.as_str()));
     assert_eq!(cx.update(|_, cx| view.read(cx).counts().excluded), 1);
 
     click("ledger-footer-undo", cx);
@@ -361,6 +360,21 @@ fn excluding_hides_the_row_and_undo_includes_it_again(cx: &mut TestAppContext) {
     click(row_id(odeon), cx);
     click("include-again", cx);
     assert_eq!(scratch.excluded(odeon), None);
+
+    // Included again while its exclude's Undo is offered: the offer goes,
+    // with nothing left to undo.
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.exclude(odeon, ExclusionReason::Disputed, None, cx)
+        })
+    })
+    .unwrap();
+    redraw(cx);
+    assert!(describe(&view, cx).undo_message().is_some());
+    cx.update(|_, cx| view.update(cx, |view, cx| view.include_again(odeon, cx)));
+    redraw(cx);
+    assert_eq!(scratch.excluded(odeon), None);
+    assert_eq!(describe(&view, cx).undo_message(), None);
 }
 
 #[gpui_kit::test]

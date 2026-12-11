@@ -159,14 +159,16 @@ fn set_bar(view: &Entity<TransactionsView>, cx: &mut VisualTestContext, action: 
         view.update(cx, |view, _| {
             view.undo = Some(Undo {
                 action,
-                message: "Excluded as a bank error".into(),
+                message: "Excluded Amazon · Bank error".into(),
+                reveal: None,
             });
         });
     });
 }
 
-fn include(name: &str) -> UndoAction {
-    UndoAction::Include(fixture::id(name))
+/// An undo bar's action: reverting change batch `id`.
+fn batch(id: i64) -> UndoAction {
+    UndoAction::Batch(ChangeBatchId::new(id))
 }
 
 // Sample data ----------------------------------------------------------------
@@ -250,7 +252,7 @@ fn sample_data_refused_from_the_bar_is_offered_again(cx: &mut TestAppContext) {
     let policy = Policy::new(Said::Inspector(EditPlace::Exclusion))
         .sentence()
         .emit(TransactionsEvent::Changed)
-        .retry(include("txn-odeon-07"))
+        .retry(batch(3))
         .always();
     assert!(write(&view, cx, policy, save).is_err());
     let description = describe(&view, cx);
@@ -408,9 +410,9 @@ fn a_save_takes_away_the_error_the_policy_clears(cx: &mut TestAppContext) {
 fn the_undo_bar_follows_the_offer(cx: &mut TestAppContext) {
     let dir = TempDir::new().unwrap();
     let (view, cx) = database_view(cx, &dir);
-    let amazon = include("txn-amazon-09");
-    let pret = include("txn-pret-09");
-    let showing = Some("Excluded as a bank error".to_owned());
+    let amazon = batch(1);
+    let pret = batch(2);
+    let showing = Some("Excluded Amazon · Bank error".to_owned());
 
     // Single-row edits leave it as it is (the M3.3 rule).
     set_bar(&view, cx, amazon.clone());
@@ -427,12 +429,8 @@ fn the_undo_bar_follows_the_offer(cx: &mut TestAppContext) {
     assert_eq!(undo_bar(&view, cx), None);
 
     // From what the store returned.
-    let policy = Policy::link(EditPlace::Links).undo(|count: &usize| {
-        Offer::Show(
-            include("txn-pret-09"),
-            format!("Linked {count} payments").into(),
-        )
-    });
+    let policy = Policy::link(EditPlace::Links)
+        .undo(|count: &usize| Offer::Show(batch(2), format!("Linked {count} payments").into()));
     write(&view, cx, policy, |_| Ok(2)).unwrap();
     assert_eq!(undo_bar(&view, cx).as_deref(), Some("Linked 2 payments"));
 
@@ -552,7 +550,7 @@ fn nothing_happens_when_nothing_was_written(cx: &mut TestAppContext) {
     let (view, cx) = database_view(cx, &dir);
     let events = events(&view, cx);
     let start = generation(&view, cx);
-    set_bar(&view, cx, include("txn-amazon-09"));
+    set_bar(&view, cx, batch(1));
     cx.update(|_, cx| view.update(cx, |view, _| view.edit_error = Some("before".into())));
 
     let policy = Policy::new(Said::Category)
@@ -564,7 +562,10 @@ fn nothing_happens_when_nothing_was_written(cx: &mut TestAppContext) {
     let one = description.one().unwrap();
     assert_eq!(one.category_error.as_deref(), Some("before"));
     assert_eq!(one.error, None);
-    assert_eq!(description.undo_message(), Some("Excluded as a bank error"));
+    assert_eq!(
+        description.undo_message(),
+        Some("Excluded Amazon · Bank error")
+    );
     assert!(events.borrow().is_empty());
     assert_eq!(generation(&view, cx), start);
 
@@ -583,7 +584,7 @@ fn nothing_happens_when_nothing_was_written(cx: &mut TestAppContext) {
 fn an_error_on_a_row_left_goes_to_the_failure_bar(cx: &mut TestAppContext) {
     let (view, cx) = fixture_view(cx);
     let amazon = fixture::id("txn-amazon-09");
-    set_bar(&view, cx, include("txn-pret-09"));
+    set_bar(&view, cx, batch(2));
 
     // Nothing failed: nothing moves.
     cx.update(|_, cx| view.update(cx, |view, _| view.say_on_failure_bar(amazon)));
