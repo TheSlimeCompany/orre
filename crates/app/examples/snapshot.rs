@@ -335,6 +335,26 @@ fn main() -> Result<()> {
             "transactions-opened-save-failed",
             TableStep::OpenedSaveFailed,
         ),
+        // SLI-153 fix round 1 (Pablo's reshoots).
+        ("transactions-row-hover", TableStep::RowHover),
+        ("transactions-opened-save-disabled", TableStep::Opened),
+        (
+            "transactions-opened-focus-exclude",
+            TableStep::OpenedFocus(3),
+        ),
+        (
+            "transactions-opened-focus-cancel",
+            TableStep::OpenedFocus(5),
+        ),
+        (
+            "transactions-opened-focus-save",
+            TableStep::OpenedChangedFocus(6),
+        ),
+        (
+            "transactions-category-menu-bottom",
+            TableStep::CategoryMenuBottom,
+        ),
+        ("transactions-suggested-pair", TableStep::SuggestedPair),
     ] {
         let built: Rc<RefCell<Option<Entity<ShellView>>>> = Rc::default();
         let keep = built.clone();
@@ -394,15 +414,52 @@ fn main() -> Result<()> {
                     let id = fixture::id("txn-bluebottle-09");
                     view.assign_typed_category(id, "groc", window, cx);
                 }
-                TableStep::Opened => view.show_opened(fixture::id("txn-vinted-06"), window, cx),
+                TableStep::Opened | TableStep::OpenedFocus(_) => {
+                    view.show_opened(fixture::id("txn-vinted-06"), window, cx)
+                }
+                // A name typed, so Save can take the focus.
+                TableStep::OpenedChangedFocus(_) => {
+                    let id = fixture::id("txn-vinted-06");
+                    view.type_opened_name(id, "Vinted (jacket)", window, cx);
+                }
                 TableStep::OpenedSaveFailed => {
                     let id = fixture::id("txn-vinted-06");
                     view.save_opened_name(id, "Vinted (jacket)", window, cx);
                 }
+                TableStep::RowHover => {}
+                TableStep::CategoryMenuBottom => {
+                    // The oldest row: the list scrolls the combobox into view.
+                    let id = fixture::id("txn-vinted-06");
+                    view.select([id], cx);
+                    view.show_menu(Menu::Row(id), window, cx);
+                }
+                TableStep::SuggestedPair => {
+                    view.show_fixture(
+                        fixture::transfer_register(orre_core::transfer::TransferStatus::Suggested),
+                        cx,
+                    );
+                }
             });
+            // Keyboard focus on the opened row's foot: Tab from Name.
+            if let TableStep::OpenedFocus(tabs) | TableStep::OpenedChangedFocus(tabs) = step {
+                for _ in 0..tabs {
+                    let tab = gpui_kit::Keystroke::parse("tab").expect("a keystroke");
+                    window.dispatch_keystroke(tab, cx);
+                }
+            }
+            // The pointer over the third row.
+            if matches!(step, TableStep::RowHover) {
+                let over = gpui_kit::MouseMoveEvent {
+                    position: gpui_kit::point(gpui_kit::px(760.), gpui_kit::px(196.)),
+                    pressed_button: None,
+                    modifiers: gpui_kit::Modifiers::default(),
+                };
+                window.dispatch_event(gpui_kit::PlatformInput::MouseMove(over), cx);
+            }
         };
         snapshot_then(&mut cx, &out, name, build, then)?;
     }
+    refused_name_snapshot(&mut cx, &out)?;
     snapshot(&mut cx, &out, "settings", |window, cx| {
         cx.new(|cx| with_settings_open(ShellView::new(View::Home, window, cx), window, cx))
             .into()
@@ -661,6 +718,69 @@ enum TableStep {
     SaveFailed,
     Opened,
     OpenedSaveFailed,
+    RowHover,
+    /// The opened row with Tab pressed this many times from Name.
+    OpenedFocus(usize),
+    /// [`TableStep::OpenedFocus`] after a name is typed.
+    OpenedChangedFocus(usize),
+    CategoryMenuBottom,
+    SuggestedPair,
+}
+
+/// The opened row after core refused a 201-character name, on a scratch
+/// database (the sample data refuses every write before core sees it).
+/// The Ledger alone, without the shell.
+fn refused_name_snapshot(cx: &mut HeadlessAppContext, out: &Path) -> Result<()> {
+    use orre_app::transactions::store::TransactionStore;
+    use orre_app::transactions::{Source, TransactionsView};
+    use orre_core::account::{self, AccountKind, NewAccount};
+    use orre_core::manual::{self, ManualTransaction};
+    use orre_core::money::{Currency, Money};
+
+    let dir = tempfile::TempDir::new()?;
+    let database = dir.path().join("orre.db");
+    let vinted = {
+        let mut db = Database::open(&database)?;
+        let current = account::create(
+            &mut db,
+            &NewAccount::new("Current account", AccountKind::Current, Currency::GBP),
+        )?;
+        let today = chrono::Local::now().date_naive();
+        let mut last = None;
+        for (pence, text) in [
+            (-560, "GAILS BAKERY"),
+            (-1240, "TFL TRAVEL CH"),
+            (-1675, "VINTED *KX8F2Q"),
+        ] {
+            let row =
+                ManualTransaction::new(current, today, Money::new(pence, Currency::GBP), text);
+            last = Some(manual::create(&mut db, &row)?);
+        }
+        last.context("a row")?
+    };
+    let built: Rc<RefCell<Option<Entity<TransactionsView>>>> = Rc::default();
+    let keep = built.clone();
+    let path = database.clone();
+    snapshot_then(
+        cx,
+        out,
+        "transactions-opened-refused-name",
+        move |window, cx| {
+            let view = cx.new(|cx| {
+                TransactionsView::new(Source::Database(TransactionStore::new(path)), window, cx)
+            });
+            *keep.borrow_mut() = Some(view.clone());
+            view.into()
+        },
+        move |window, cx| {
+            let view = built.borrow().clone().expect("the view was built");
+            view.update(cx, |view, cx| {
+                view.save_opened_name(vinted, &"a".repeat(201), window, cx)
+            });
+        },
+    )?;
+    drop(dir);
+    Ok(())
 }
 
 /// Which suggestion an Inbox snapshot opens.

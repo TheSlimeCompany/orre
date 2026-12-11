@@ -794,6 +794,25 @@ impl TransactionsView {
         self.open_row(id, window, cx);
     }
 
+    /// Space on row `id`, `name` typed in its Name field, not saved.
+    pub fn type_opened_name(
+        &mut self,
+        id: TransactionId,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.selection.set([id]);
+        self.open_row(id, window, cx);
+        if let Some(opened) = &self.opened {
+            let name = SharedString::from(name.to_owned());
+            opened
+                .name
+                .update(cx, |field, cx| field.set_value(name, window, cx));
+        }
+        cx.notify();
+    }
+
     /// Space on row `id`, `name` typed in its Name field, then Save.
     pub fn save_opened_name(
         &mut self,
