@@ -434,20 +434,6 @@ fn the_undo_bar_follows_the_offer(cx: &mut TestAppContext) {
     write(&view, cx, policy, |_| Ok(2)).unwrap();
     assert_eq!(undo_bar(&view, cx).as_deref(), Some("Linked 2 payments"));
 
-    set_bar(&view, cx, amazon.clone());
-    let policy = Policy::ledger().undo({
-        let pret = pret.clone();
-        move |_| Offer::ClearIf(pret)
-    });
-    write(&view, cx, policy, save).unwrap();
-    assert_eq!(undo_bar(&view, cx), showing, "it offers something else");
-    let policy = Policy::ledger().undo({
-        let amazon = amazon.clone();
-        move |_| Offer::ClearIf(amazon)
-    });
-    write(&view, cx, policy, save).unwrap();
-    assert_eq!(undo_bar(&view, cx), None);
-
     // A failure offers nothing new, unless it was the bar's own Undo.
     set_bar(&view, cx, amazon.clone());
     let policy = Policy::link(EditPlace::Links).undo({

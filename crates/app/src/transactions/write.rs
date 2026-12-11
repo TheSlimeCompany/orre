@@ -77,8 +77,6 @@ pub(super) enum Offer {
     Keep,
     /// Goes away.
     Clear,
-    /// Goes away if it offers this.
-    ClearIf(UndoAction),
     /// Offers to revert `action`, saying the message.
     Show(UndoAction, SharedString),
 }
@@ -247,11 +245,6 @@ impl TransactionsView {
                 match (policy.offer)(&value) {
                     Offer::Keep => {}
                     Offer::Clear => self.undo = None,
-                    Offer::ClearIf(action) => {
-                        if self.undo.as_ref().map(|undo| &undo.action) == Some(&action) {
-                            self.undo = None;
-                        }
-                    }
                     Offer::Show(action, message) => {
                         self.undo = Some(Undo {
                             action,
