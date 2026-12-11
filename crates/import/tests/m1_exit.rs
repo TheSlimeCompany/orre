@@ -10,7 +10,7 @@
 //! The data is synthetic (`fixtures/ofx/bank-sgml*.ofx`, plus rows typed in
 //! here).
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 

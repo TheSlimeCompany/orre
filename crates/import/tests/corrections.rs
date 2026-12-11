@@ -8,7 +8,7 @@
 //! `fixtures/ofx/corrections-first.ofx` and `corrections-next.ofx` are
 //! synthetic.
 
-mod common;
+use crate::common;
 
 use chrono::NaiveDate;
 use common::{Scratch, outcome_kinds, read_ofx};

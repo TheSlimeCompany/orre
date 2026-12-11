@@ -859,8 +859,21 @@ fn the_sample_clients_are_described_in_full(cx: &mut TestAppContext) {
 
 /// A call another process logged.
 fn log_outside(scratch: &Scratch, client: &str, purpose: &str) {
+    log_entry(&mut scratch.db(), client, purpose);
+}
+
+/// `count` calls by `client`, "Call 0" first, through one connection:
+/// opening one per call made the paging tests slow.
+fn log_calls(scratch: &Scratch, client: &str, count: u32) {
+    let mut db = scratch.db();
+    for index in 0..count {
+        log_entry(&mut db, client, &format!("Call {index}"));
+    }
+}
+
+fn log_entry(db: &mut Database, client: &str, purpose: &str) {
     access_log::append(
-        &mut scratch.db(),
+        db,
         &NewEntry {
             client: name(client),
             tool: "search_transactions".into(),
@@ -1024,9 +1037,7 @@ fn a_write_drops_the_clients_read_in_flight(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn an_unasked_reload_keeps_the_log_selection_and_its_pages(cx: &mut TestAppContext) {
     let scratch = Scratch::new();
-    for index in 0..store::LOG_PAGE {
-        log_outside(&scratch, "claude-code", &format!("Call {index}"));
-    }
+    log_calls(&scratch, "claude-code", store::LOG_PAGE);
     let (shell, settings, cx) = open(cx, &scratch);
     click("settings-log", cx);
     cx.update(|_, cx| settings.update(cx, |settings, cx| settings.load_more_log(cx)));
@@ -1062,9 +1073,7 @@ fn an_unasked_reload_keeps_the_log_selection_and_its_pages(cx: &mut TestAppConte
 #[gpui_kit::test]
 fn an_unasked_reload_reads_on_until_the_selected_call_is_listed(cx: &mut TestAppContext) {
     let scratch = Scratch::new();
-    for index in 0..2 * store::LOG_PAGE + 5 {
-        log_outside(&scratch, "claude-code", &format!("Call {index}"));
-    }
+    log_calls(&scratch, "claude-code", 2 * store::LOG_PAGE + 5);
     let (shell, settings, cx) = open(cx, &scratch);
     click("settings-log", cx);
     cx.update(|_, cx| settings.update(cx, |settings, cx| settings.load_more_log(cx)));
@@ -1104,9 +1113,7 @@ fn a_selected_call_far_down_is_not_chased_page_after_page(cx: &mut TestAppContex
     let selected = cx.update(|_, cx| settings.read(cx).selected_call);
     assert!(selected.is_some(), "the newest call is selected by default");
 
-    for index in 0..3 * store::LOG_PAGE {
-        log_outside(&scratch, "claude-code", &format!("Call {index}"));
-    }
+    log_calls(&scratch, "claude-code", 3 * store::LOG_PAGE);
     cx.update(|_, cx| settings.update(cx, |settings, cx| settings.reload(cx)));
     redraw(cx);
 
@@ -1156,9 +1163,7 @@ fn failed_chases_in_a_row_do_not_grow_the_log(cx: &mut TestAppContext) {
     let old = cx
         .update(|_, cx| settings.read(cx).selected_call)
         .expect("the newest call is selected by default");
-    for index in 0..3 * store::LOG_PAGE {
-        log_outside(&scratch, "claude-code", &format!("Call {index}"));
-    }
+    log_calls(&scratch, "claude-code", 3 * store::LOG_PAGE);
     for _ in 0..3 {
         let (len, more) = cx.update(|_, cx| {
             settings.update(cx, |settings, cx| {

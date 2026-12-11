@@ -7,7 +7,7 @@
 //! access log's pending file and go into the log afterwards, at their own
 //! times (F.8).
 
-mod support;
+use crate::support;
 
 use std::fs::{File, OpenOptions};
 use std::path::Path;

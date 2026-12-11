@@ -207,7 +207,7 @@ fn every_bundled_preset_keeps_its_dedupe_identity() {
             assert!(
                 bless,
                 "{id} has no golden file at {}. Create it with \
-                 `{BLESS}=1 cargo test -p orre-import --test preset_golden`, \
+                 `{BLESS}=1 cargo test -p orre-import --test integration preset_golden`, \
                  check it, and commit it (presets/README.md, \"Changing a preset\").",
                 golden.display()
             );

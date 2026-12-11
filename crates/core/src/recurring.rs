@@ -519,6 +519,16 @@ pub(crate) fn detect_cancellable(
     rows: &[LedgerRow],
     cancel: &Cancel,
 ) -> Result<Vec<RecurringSeries>, Cancelled> {
+    detect_capped(rows, cancel, MAX_GROUP_ROWS)
+}
+
+/// [`detect_cancellable`] reading at most `max_group_rows` of each group:
+/// [`MAX_GROUP_ROWS`] outside tests, which check the cap at a smaller one.
+fn detect_capped(
+    rows: &[LedgerRow],
+    cancel: &Cancel,
+    max_group_rows: usize,
+) -> Result<Vec<RecurringSeries>, Cancelled> {
     // The account's latest row of any kind: what `lapsed` is judged by.
     let mut latest: BTreeMap<AccountId, NaiveDate> = BTreeMap::new();
     for row in rows {
@@ -558,7 +568,7 @@ pub(crate) fn detect_cancellable(
     for (group, mut members) in groups {
         cancel.check()?;
         members.sort_by_key(|row| (row.date, row.transaction));
-        let members = &members[members.len().saturating_sub(MAX_GROUP_ROWS)..];
+        let members = &members[members.len().saturating_sub(max_group_rows)..];
         let account_latest = latest[&group.account];
         let mut series: Vec<RecurringSeries> = find_chains(members, cancel)?
             .into_iter()

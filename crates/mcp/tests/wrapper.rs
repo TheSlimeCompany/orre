@@ -3,7 +3,7 @@
 //! logged, unknown tools aren't, only writing tools reach the inbox, and a
 //! tool above the client's level is neither listed nor callable.
 
-mod support;
+use crate::support;
 
 use orre_core::access_log::Outcome;
 use orre_core::inbox::{NewSuggestion, SuggestionKind};

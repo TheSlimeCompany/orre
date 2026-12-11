@@ -1065,8 +1065,9 @@ fn check_copy(copy: &Path, backup: &Path) -> Result<SchemaVersion, Error> {
 
 /// How long [`restore`] waits for connections to the database to close
 /// once it holds the restore lock: a running MCP call finishes and closes
-/// its connection, and new calls are refused.
-pub const RELEASE_WAIT: Duration = Duration::from_secs(5);
+/// its connection, and new calls are refused. Core's own tests wait a
+/// second: the refusals they check would otherwise each wait out the five.
+pub const RELEASE_WAIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
 
 /// How long [`restore`] retries taking the restore lock before reporting
 /// [`Error::RestoreLocked`]. An MCP server's check holds a shared lock for

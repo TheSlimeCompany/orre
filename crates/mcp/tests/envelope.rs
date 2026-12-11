@@ -7,7 +7,7 @@
 //! pass them to the tools as arguments; what comes back is what a row tool
 //! would send.
 
-mod support;
+use crate::support;
 
 use chrono::NaiveDate;
 use orre_core::access_log::Outcome;

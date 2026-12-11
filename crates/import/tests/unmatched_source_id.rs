@@ -4,7 +4,7 @@
 //! twice, and the import records each pair as an `unmatched_source_id`
 //! duplicate candidate.
 
-mod common;
+use crate::common;
 
 use orre_core::duplicate::{self, Candidate, CandidateReason, CandidateStatus};
 use orre_core::money::Currency;

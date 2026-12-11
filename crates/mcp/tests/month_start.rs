@@ -2,7 +2,7 @@
 //! `monthly_review` prompt: each month result gives its `from` and `to`,
 //! months are cut by the rule, and the dates are the same at every level.
 
-mod support;
+use crate::support;
 
 use orre_core::money::Currency;
 use orre_core::reporting::period::{MonthStart, StartDay, Weekends};

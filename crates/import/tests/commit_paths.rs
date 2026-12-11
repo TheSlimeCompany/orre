@@ -2,7 +2,7 @@
 //! periods, undo (counts, balances, flags, edits, later imports) and
 //! transfer pairs across files, CSV and OFX alike.
 
-mod common;
+use crate::common;
 
 use chrono::NaiveDate;
 use orre_core::account::AccountKind;

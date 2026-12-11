@@ -2,7 +2,7 @@
 //! the order they run, with what their actions do, never a private tag,
 //! note text or share label; one access-log row per call.
 
-mod support;
+use crate::support;
 
 use orre_core::access_log::Outcome;
 use orre_core::category::CategoryKey;

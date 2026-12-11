@@ -1,7 +1,7 @@
 //! The harness's own checks: the fixture database holds the personal data
 //! `assert_no_pii` looks for, and the helper catches each piece of it.
 
-mod support;
+use crate::support;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 

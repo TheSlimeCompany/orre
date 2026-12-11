@@ -772,7 +772,7 @@ fn dense_merchant() -> TestLedger {
     let mut ledger = TestLedger::new();
     let account = ledger.account("Current", Currency::GBP);
     let first = date("2026-10-02");
-    for n in 0..600_i64 {
+    for n in 0..200_i64 {
         let day = (first + chrono::Days::new((n % 50) as u64)).to_string();
         let minor = -(98 + n % 5);
         ledger.row_at(account, &day, minor, None, Some("Bench merchant"), "BENCH");

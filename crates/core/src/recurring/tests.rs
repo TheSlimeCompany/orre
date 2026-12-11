@@ -857,18 +857,22 @@ fn dense_group(count: usize) -> Vec<LedgerRow> {
 
 /// SLI-36: the search is quadratic in a group's rows, so a merchant with
 /// tens of thousands of rows never finished. Past the cap, more rows must
-/// not mean more work.
+/// not mean more work. Checked at a cap a tenth of [`MAX_GROUP_ROWS`]: the
+/// same truncation, without a quadratic search over 2,000 rows twice.
 #[test]
 fn a_huge_group_costs_no_more_than_one_at_the_cap() {
+    let cap = MAX_GROUP_ROWS / 10;
+    let never = Cancel::never();
     work::take();
-    detect(&dense_group(2_500));
+    detect_capped(&dense_group(cap * 5 / 4), &never, cap).unwrap();
     let at_cap = work::take();
-    detect(&dense_group(10_000));
+    detect_capped(&dense_group(cap * 5), &never, cap).unwrap();
     let huge = work::take();
-    eprintln!("rows examined: 2,500 rows {at_cap}, 10,000 rows {huge}");
     assert!(
         huge * 10 <= at_cap * 11,
-        "rows examined: 2,500 rows {at_cap}, 10,000 rows {huge} ({}x)",
+        "rows examined: {} rows {at_cap}, {} rows {huge} ({}x)",
+        cap * 5 / 4,
+        cap * 5,
         huge / at_cap.max(1)
     );
 }

@@ -24,7 +24,7 @@
 //! [`the_matrix_lists_every_registered_tool`] until it is added here with
 //! its level and valid arguments.
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 use std::hash::{DefaultHasher, Hash, Hasher};

@@ -4,7 +4,7 @@
 //! `ai_authored`, capped with `truncated` (counting only those); one
 //! access-log row per call.
 
-mod support;
+use crate::support;
 
 use orre_core::access_log::Outcome;
 use serde_json::json;

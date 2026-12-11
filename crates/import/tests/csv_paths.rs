@@ -6,7 +6,7 @@
 //! these check the same quirks survive the whole way into the database.
 //! Monzo's preset has its own (`preset_uk_monzo.rs`, `commit_uk_monzo.rs`).
 
-mod common;
+use crate::common;
 
 use chrono::NaiveDate;
 use orre_core::balance::CheckResult;

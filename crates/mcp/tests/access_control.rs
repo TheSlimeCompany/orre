@@ -4,7 +4,7 @@
 //! `notifications/tools/list_changed` when its level changes, and the
 //! server never enables a client, changes a level or writes a setting.
 
-mod support;
+use crate::support;
 
 use std::time::Duration;
 
