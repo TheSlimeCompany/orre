@@ -7,8 +7,17 @@
 //!
 //! Uses GPUI's headless platform with the real text system (cosmic-text on
 //! Linux, so the bundled fonts shape as in the app) and the wgpu headless
-//! renderer, so no window or display is needed. Each screen is written at
-//! 1x and 2x:
+//! renderer, so no window or display is needed.
+//!
+//! Two optional environment variables:
+//!
+//! - `ORRE_SNAPSHOT_SIZE=<W>x<H>`: the window's logical size (default
+//!   `1440x900`), e.g. `1100x800` to check a narrow layout;
+//! - `ORRE_SNAPSHOT_ONLY=<prefix>[,<prefix>…]`: take only the snapshots
+//!   whose name starts with one of the prefixes (default: all), e.g.
+//!   `transactions,account`.
+//!
+//! Each screen is written at 1x and 2x:
 //!
 //! - `transactions`: Paper `18E-0`, one AI-suggested transaction selected;
 //! - `transactions-multi`: Paper `1NP-0`, three uncategorised rows selected;
@@ -36,6 +45,15 @@
 //! - `transactions-edit-failed`: a name typed on Vinted, then another row
 //!   clicked: the sample data refuses it and the failure bar says so
 //!   (composed, M3.10 review follow-up);
+//! - `transactions-exclude-reason`: E on the Deliveroo row, the reason
+//!   popover open with Duplicate highlighted (SLI-153);
+//! - `transactions-save-failed`: "groc" typed in Blue Bottle's category cell
+//!   and ↵: the sample data refuses it, the editor keeps the typing and the
+//!   footer says so (SLI-153);
+//! - `transactions-opened`: Vinted opened, near the bottom of the list,
+//!   scrolled so its panel and Save are in view (SLI-153);
+//! - `transactions-opened-save-failed`: Vinted opened, a name typed and
+//!   saved: refused, the drafts stay and the footer says so (SLI-153);
 //! - `sidebar-ai-on` and `sidebar-ai-off`: the whole window on Home with
 //!   the 0.2 sidebar: the wordmark, the three places, the foot,
 //!   and the storage line; `-off` with AI access off, so the foot's "AI
@@ -171,8 +189,33 @@ use orre_core::db::Database;
 use orre_core::inbox::{ORRE_SOURCE, Payload};
 use orre_core::reporting::register::{Sort, SortColumn};
 
+/// The default window size, logical pixels; `ORRE_SNAPSHOT_SIZE` overrides it.
 const WIDTH: f32 = 1440.;
 const HEIGHT: f32 = 900.;
+
+/// The window size: `ORRE_SNAPSHOT_SIZE=<W>x<H>`, else 1440×900.
+fn window_size() -> Result<(f32, f32)> {
+    let Ok(value) = std::env::var("ORRE_SNAPSHOT_SIZE") else {
+        return Ok((WIDTH, HEIGHT));
+    };
+    let parsed = value
+        .split_once('x')
+        .and_then(|(w, h)| Some((w.trim().parse().ok()?, h.trim().parse().ok()?)))
+        .filter(|&(w, h): &(f32, f32)| w > 0. && h > 0.);
+    parsed.with_context(|| format!("ORRE_SNAPSHOT_SIZE={value:?} is not <W>x<H>"))
+}
+
+/// Whether `name` is wanted: it starts with one of `ORRE_SNAPSHOT_ONLY`'s
+/// comma-separated prefixes, or the variable is unset.
+fn wanted(name: &str) -> bool {
+    let Ok(only) = std::env::var("ORRE_SNAPSHOT_ONLY") else {
+        return true;
+    };
+    only.split(',')
+        .map(str::trim)
+        .filter(|prefix| !prefix.is_empty())
+        .any(|prefix| name.starts_with(prefix))
+}
 
 fn main() -> Result<()> {
     let out = PathBuf::from(
@@ -285,6 +328,33 @@ fn main() -> Result<()> {
         ("transactions-split-start", TableStep::SplitStart),
         ("transactions-tag-menu", TableStep::TagMenu),
         ("transactions-edit-failed", TableStep::EditFailed),
+        ("transactions-exclude-reason", TableStep::ExcludeReason),
+        ("transactions-save-failed", TableStep::SaveFailed),
+        ("transactions-opened", TableStep::Opened),
+        (
+            "transactions-opened-save-failed",
+            TableStep::OpenedSaveFailed,
+        ),
+        // SLI-153 fix round 1 (Pablo's reshoots).
+        ("transactions-row-hover", TableStep::RowHover),
+        ("transactions-opened-save-disabled", TableStep::Opened),
+        (
+            "transactions-opened-focus-exclude",
+            TableStep::OpenedFocus(3),
+        ),
+        (
+            "transactions-opened-focus-cancel",
+            TableStep::OpenedFocus(5),
+        ),
+        (
+            "transactions-opened-focus-save",
+            TableStep::OpenedChangedFocus(6),
+        ),
+        (
+            "transactions-category-menu-bottom",
+            TableStep::CategoryMenuBottom,
+        ),
+        ("transactions-suggested-pair", TableStep::SuggestedPair),
     ] {
         let built: Rc<RefCell<Option<Entity<ShellView>>>> = Rc::default();
         let keep = built.clone();
@@ -337,10 +407,59 @@ fn main() -> Result<()> {
                     view.type_merchant("Vinted (jacket)", window, cx);
                     view.select([fixture::id("txn-bluebottle-09")], cx);
                 }
+                TableStep::ExcludeReason => {
+                    view.show_exclude_reasons(fixture::id("txn-deliveroo-08"), window, cx);
+                }
+                TableStep::SaveFailed => {
+                    let id = fixture::id("txn-bluebottle-09");
+                    view.assign_typed_category(id, "groc", window, cx);
+                }
+                TableStep::Opened | TableStep::OpenedFocus(_) => {
+                    view.show_opened(fixture::id("txn-vinted-06"), window, cx)
+                }
+                // A name typed, so Save can take the focus.
+                TableStep::OpenedChangedFocus(_) => {
+                    let id = fixture::id("txn-vinted-06");
+                    view.type_opened_name(id, "Vinted (jacket)", window, cx);
+                }
+                TableStep::OpenedSaveFailed => {
+                    let id = fixture::id("txn-vinted-06");
+                    view.save_opened_name(id, "Vinted (jacket)", window, cx);
+                }
+                TableStep::RowHover => {}
+                TableStep::CategoryMenuBottom => {
+                    // The oldest row: the list scrolls the combobox into view.
+                    let id = fixture::id("txn-vinted-06");
+                    view.select([id], cx);
+                    view.show_menu(Menu::Row(id), window, cx);
+                }
+                TableStep::SuggestedPair => {
+                    view.show_fixture(
+                        fixture::transfer_register(orre_core::transfer::TransferStatus::Suggested),
+                        cx,
+                    );
+                }
             });
+            // Keyboard focus on the opened row's foot: Tab from Name.
+            if let TableStep::OpenedFocus(tabs) | TableStep::OpenedChangedFocus(tabs) = step {
+                for _ in 0..tabs {
+                    let tab = gpui_kit::Keystroke::parse("tab").expect("a keystroke");
+                    window.dispatch_keystroke(tab, cx);
+                }
+            }
+            // The pointer over the third row.
+            if matches!(step, TableStep::RowHover) {
+                let over = gpui_kit::MouseMoveEvent {
+                    position: gpui_kit::point(gpui_kit::px(760.), gpui_kit::px(196.)),
+                    pressed_button: None,
+                    modifiers: gpui_kit::Modifiers::default(),
+                };
+                window.dispatch_event(gpui_kit::PlatformInput::MouseMove(over), cx);
+            }
         };
         snapshot_then(&mut cx, &out, name, build, then)?;
     }
+    refused_name_snapshot(&mut cx, &out)?;
     snapshot(&mut cx, &out, "settings", |window, cx| {
         cx.new(|cx| with_settings_open(ShellView::new(View::Home, window, cx), window, cx))
             .into()
@@ -595,6 +714,73 @@ enum TableStep {
     SplitStart,
     TagMenu,
     EditFailed,
+    ExcludeReason,
+    SaveFailed,
+    Opened,
+    OpenedSaveFailed,
+    RowHover,
+    /// The opened row with Tab pressed this many times from Name.
+    OpenedFocus(usize),
+    /// [`TableStep::OpenedFocus`] after a name is typed.
+    OpenedChangedFocus(usize),
+    CategoryMenuBottom,
+    SuggestedPair,
+}
+
+/// The opened row after core refused a 201-character name, on a scratch
+/// database (the sample data refuses every write before core sees it).
+/// The Ledger alone, without the shell.
+fn refused_name_snapshot(cx: &mut HeadlessAppContext, out: &Path) -> Result<()> {
+    use orre_app::transactions::store::TransactionStore;
+    use orre_app::transactions::{Source, TransactionsView};
+    use orre_core::account::{self, AccountKind, NewAccount};
+    use orre_core::manual::{self, ManualTransaction};
+    use orre_core::money::{Currency, Money};
+
+    let dir = tempfile::TempDir::new()?;
+    let database = dir.path().join("orre.db");
+    let vinted = {
+        let mut db = Database::open(&database)?;
+        let current = account::create(
+            &mut db,
+            &NewAccount::new("Current account", AccountKind::Current, Currency::GBP),
+        )?;
+        let today = chrono::Local::now().date_naive();
+        let mut last = None;
+        for (pence, text) in [
+            (-560, "GAILS BAKERY"),
+            (-1240, "TFL TRAVEL CH"),
+            (-1675, "VINTED *KX8F2Q"),
+        ] {
+            let row =
+                ManualTransaction::new(current, today, Money::new(pence, Currency::GBP), text);
+            last = Some(manual::create(&mut db, &row)?);
+        }
+        last.context("a row")?
+    };
+    let built: Rc<RefCell<Option<Entity<TransactionsView>>>> = Rc::default();
+    let keep = built.clone();
+    let path = database.clone();
+    snapshot_then(
+        cx,
+        out,
+        "transactions-opened-refused-name",
+        move |window, cx| {
+            let view = cx.new(|cx| {
+                TransactionsView::new(Source::Database(TransactionStore::new(path)), window, cx)
+            });
+            *keep.borrow_mut() = Some(view.clone());
+            view.into()
+        },
+        move |window, cx| {
+            let view = built.borrow().clone().expect("the view was built");
+            view.update(cx, |view, cx| {
+                view.save_opened_name(vinted, &"a".repeat(201), window, cx)
+            });
+        },
+    )?;
+    drop(dir);
+    Ok(())
 }
 
 /// Which suggestion an Inbox snapshot opens.
@@ -1618,8 +1804,9 @@ enum AccountStep {
     EditBalance,
 }
 
-/// Opens `build`'s view in a 1440×900 window and writes it as
-/// `<name>@1x.png` and `<name>@2x.png`.
+/// Opens `build`'s view in a 1440×900 window (or `ORRE_SNAPSHOT_SIZE`) and
+/// writes it as `<name>@1x.png` and `<name>@2x.png`; skipped when
+/// `ORRE_SNAPSHOT_ONLY` doesn't match `name`.
 fn snapshot(
     cx: &mut HeadlessAppContext,
     out: &Path,
@@ -1638,8 +1825,12 @@ fn snapshot_then(
     build: impl FnOnce(&mut Window, &mut App) -> AnyView,
     then: impl FnOnce(&mut Window, &mut App),
 ) -> Result<()> {
+    if !wanted(name) {
+        return Ok(());
+    }
+    let (width, height) = window_size()?;
     let window = cx.open_window(
-        size(gpui_kit::px(WIDTH), gpui_kit::px(HEIGHT)),
+        size(gpui_kit::px(width), gpui_kit::px(height)),
         |window, cx| {
             let view = build(window, cx);
             cx.new(|cx| gpui_kit::base::Root::new(view, window, cx))
@@ -1648,6 +1839,16 @@ fn snapshot_then(
     cx.run_until_parked();
     cx.update_window(window.into(), |_, window, cx| then(window, cx))?;
     cx.run_until_parked();
+    // Let passes that run after layout settle first (the Ledger keeps an
+    // opened row or a popover in view, then may flip it): each capture
+    // draws a frame.
+    for _ in 0..3 {
+        cx.update_window(window.into(), |_, window, _| window.refresh())?;
+        cx.run_until_parked();
+        cx.capture_screenshot(window.into())
+            .context("draw the window")?;
+        cx.run_until_parked();
+    }
 
     for scale in [1.0_f32, 2.0] {
         // The headless window's backing is always 2x. A 1x scene fills its
@@ -1659,7 +1860,7 @@ fn snapshot_then(
         let full = cx
             .capture_screenshot(window.into())
             .context("capture the window")?;
-        let (w, h) = ((WIDTH * scale) as u32, (HEIGHT * scale) as u32);
+        let (w, h) = ((width * scale) as u32, (height * scale) as u32);
         let image = image::imageops::crop_imm(&full, 0, 0, w, h).to_image();
         let path = out.join(format!("{name}@{scale}x.png"));
         image.save(&path)?;

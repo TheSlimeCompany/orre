@@ -644,7 +644,7 @@ fn without_a_data_folder_no_view_shows_sample_data(cx: &mut TestAppContext) {
             shell.overview().read(cx).describe(cx).shown,
         )
     });
-    assert!(transactions.days.is_empty() && transactions.flat.is_empty());
+    assert!(transactions.rows.is_empty());
     assert_eq!(
         transactions.empty.and_then(|empty| empty.body).as_deref(),
         Some(WHY)

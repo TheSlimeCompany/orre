@@ -256,6 +256,22 @@ per call through its own store and changes data only through core.
   (SLI-175). Opt-in 0.2 looks, not yet wired into any screen: `ButtonVariant::V0_2*` and `IconButtonSize::V0_2`, `field::text_input_v0_2`
   with `FieldWell`, and `EmptyState::v0_2`. JetBrains Mono is bundled for 0.2 code and
   the wordmark; the theme's mono stays Geist Mono.
+- `ui::ledger_row` (SLI-153): the 0.2 Ledger register's parts, presentation only.
+  `LedgerRow::new(id, LedgerCells)` draws one 32px row in fixed lanes, its look from
+  `RowState` (Rest, Hover, Focused, Selected, Editing, Opened) and `.select_box(..)`;
+  `.account_column(false)` drops the Account lane; `.category_editor(..)` replaces the
+  category cell. `CategoryCellEditor` (the cell's box as a `ground` well around the view's
+  field) opens `CategoryCombobox` 4px under it: options (`ComboOption`, the typed letters
+  in 500 `ink`), "New category …", "Mark as a transfer…", the hint strip, and an optional
+  top line for a selection; `ComboItem` names the active item. Shared with SLI-165's
+  review row. `OpenedRow` is the `surface` panel under an opened row: slots for the
+  user's fields and (under them) SLI-204's details, the bank's facts (`BankFact`) under
+  "From the bank · not editable" with an optional history child (SLI-174), and the foot
+  (Exclude…, Mark as a transfer…; status, Cancel, Save). `LedgerHeader` is the 32px row
+  of column titles (sortable, the same lanes as the rows), and `LedgerFooter` the 40px
+  `sheet-footer` footer in two lanes that never swap: `FooterLeft` (what's said at rest,
+  what changed with Undo ⌘Z, a failed save with its action, or the selection's count and
+  total) on the left, key hints or actions on the right.
 - Shared 0.2 components A (SLI-200), opt-in beside 0.1 unless noted: `ui::checkbox`
   (0.2 only; skins `gpui-base`'s checkbox; the box on the left, the whole row clickable;
   Space and Enter each toggle once through `toggle::GuardedKeys`, the SLI-157 held-key
@@ -314,6 +330,36 @@ per call through its own store and changes data only through core.
 - `transactions.rs`, opening the database through `transactions::store::TransactionStore`
   (the register on a background thread). Filtered by the accounts panel and its chips,
   sorted within each day, categories set in place.
+- `transactions/ledger.rs` (SLI-153): the Ledger as a full-width register of
+  `ui::ledger_row` rows with no day headers, the Account column dropped below 1120px of
+  register (measured with a `canvas`), and the `LedgerFooter` as its only bar (the
+  floating bulk-action and undo bars aren't drawn on the Ledger). The old side pane
+  (`transactions/inspector.rs`) is drawn only to inspect an account or say rows went,
+  with no row in hand (`TransactionsView::draws_inspector`). Keys (`transactions::init`,
+  never inside a text field): J/K and ↑↓ move the focus, X picks the focused row, ⇧J/⇧K
+  extend the picks (`transactions::selection`: picked rows stay while the focus moves),
+  ↵ edits the category, / searches, ⌘Z undoes. The category is edited in its cell
+  (`CategoryCellEditor` + `CategoryCombobox`, the view's `menu_filter` as the field, its
+  keys caught on the way down): ↵ or a click assigns, ⇥ assigns and edits the next
+  uncategorised row, esc or a click elsewhere leaves writing nothing; picked rows take
+  one category the same way. A save goes through `categorise` (`own::recategorize`) with
+  Undo offered for one row too; a refused one keeps the editor as typed and the footer
+  says so, with Try again.
+- `transactions/ledger_actions.rs` (SLI-153): E and T. E asks for a reason in a popover
+  under the row (a `MenuList` of the Exclude dialog's reasons) and calls
+  `TransactionsView::exclude`; "Other…" needs details, so it opens the Exclude dialog
+  (`ExcludeRequested`); with rows picked it writes nothing and the footer says to exclude
+  one at a time. T marks two picked rows (`mark_selected_as_transfer`) or confirms the
+  row's suggested pair (`decide_transfer`); otherwise the footer says why. The category
+  combobox scrolls past 8 options (`ui::ledger_row::MAX_OPTIONS`) and offers "Mark as a
+  transfer…" (T).
+- `transactions/opened.rs` (SLI-153): the opened row. Space (or a double-click) opens the
+  focused row's Name, Tags and Note under it as drafts in its own `InputState`s (no
+  blur-save); "+ Tag" toggles the draft through the tag menu, which offers no new tag. ↵ or
+  Save is the one write, `edit::save_details`: `Some` only for changed fields, the tags a
+  whole set built from `tag::tags_of` at Save time. esc, Cancel, Space again, J/K or a
+  click on another row write nothing; a refused save keeps the drafts and the footer says
+  so (`ledger::Unsaved`).
 - `transactions/write.rs`, the edit pipeline: `TransactionsView::write`/`query`, a
   policy plus one core call (e.g. `inbox::own::recategorize`, `change::undo`). Every
   change goes through it.

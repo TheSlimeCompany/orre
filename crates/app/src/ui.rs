@@ -24,6 +24,7 @@ pub mod income_chart;
 pub mod inspector;
 pub mod kbd;
 pub mod keys;
+pub mod ledger_row;
 pub mod list;
 pub mod list_row;
 pub mod marker;

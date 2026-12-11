@@ -63,6 +63,8 @@ pub mod exclude_dialog;
 #[cfg(any(test, feature = "dev-samples"))]
 pub mod fixture;
 mod inspector;
+mod ledger;
+mod ledger_actions;
 pub mod link_dialog;
 #[cfg(any(test, feature = "dev-samples"))]
 pub mod link_fixture;
@@ -70,6 +72,7 @@ pub mod linking;
 pub mod links;
 mod manual_edit;
 pub mod new_transaction;
+mod opened;
 pub mod present;
 pub mod rule_prompt;
 pub mod selection;
@@ -84,14 +87,13 @@ use std::time::Instant;
 
 use chrono::NaiveDate;
 use gpui_kit::base::actions::{Cancel, Confirm};
-use gpui_kit::component::Disableable as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, FocusHandle,
     InteractiveElement as _, IntoElement, KeyBinding, KeyBindingContextPredicate, ListAlignment,
-    ListOffset, ListState, MouseButton, MouseDownEvent, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, Task, Window, div, list,
+    ListOffset, ListState, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render,
+    SharedString, Styled as _, Subscription, Task, Window, div,
 };
 use orre_core::account::AccountKind;
 use orre_core::change;
@@ -115,19 +117,13 @@ use crate::accounts::store::StoreError;
 use crate::accounts::{Accounts, AccountsEvent};
 use crate::format::{self, Sign};
 use crate::shell::live::{Reloads, Wrote};
-use crate::theme::tokens::{color, motion, size as token_size, spacing};
-use crate::ui::bulk_action_bar::BulkActionBar;
+use crate::theme::tokens::{motion, size as token_size, spacing};
 use crate::ui::button::{Button, ButtonVariant, Chip};
 use crate::ui::empty_state::EmptyState;
 use crate::ui::field::search_input;
 use crate::ui::list::{Keys, ListKeysExt as _, Move, Reveal as _};
 use crate::ui::menu::{self, MenuGroup, MenuList, SelectState, filter_groups};
-use crate::ui::notification::NotificationBar;
-use crate::ui::transaction_row::{
-    DayHeader, MarkFade, SortedBy, TITLE_CONTEXT, TransactionColumn, TransactionHeader,
-    TransactionRow,
-};
-use crate::ui::undo_bar::UndoBar;
+use crate::ui::transaction_row::{MarkFade, TITLE_CONTEXT, TransactionColumn};
 
 use arrived::{RegisterChange, RemovedNote};
 use selection::{ClickKind, Selection};
@@ -158,9 +154,13 @@ const CURSOR_MOVES: [(&str, Move, &str); 2] = [
     ("secondary-down", Move::DOWN, "Move the keyboard row down"),
 ];
 
-/// Space: what it does to the keyboard row.
+/// X: what it does to the focused row.
 #[cfg(any(test, feature = "dev-driver"))]
-const TOGGLE_ROW: &str = "Add or remove the keyboard row";
+const TOGGLE_ROW: &str = "Select or deselect the focused row";
+
+/// Where the Ledger's own keys are bound: anywhere in it but a text field,
+/// which keeps its letters and ⌘Z for itself (SLI-153).
+const LEDGER_KEYS_CONTEXT: &str = "OrreTransactionsTable && !Input";
 
 /// What Enter or Space does on a focused column title.
 #[cfg(any(test, feature = "dev-driver"))]
@@ -168,7 +168,6 @@ const SORT_BY_TITLE: &str = "Sort by the focused column";
 
 /// The labels of the canvas's own buttons (`describe()` lists them).
 const SHOW: &str = "Show";
-const CATEGORISE: &str = "Categorise";
 const MARK_AS_TRANSFER: &str = "Mark as transfer";
 const CREATE_RULE: &str = "Create rule";
 
@@ -185,9 +184,26 @@ gpui_kit::actions!(
         CursorUp,
         /// ⌘↓: move the keyboard row down, the selection unchanged.
         CursorDown,
-        /// Space: add the keyboard row to the selection, or remove it, as
-        /// ⌘-click does.
+        /// X: pick the focused row, or unpick it (SLI-153; Space before).
         ToggleRow,
+        /// J: move the focus down.
+        FocusDown,
+        /// K: move the focus up.
+        FocusUp,
+        /// ⇧J: extend the picks down.
+        ExtendDown,
+        /// ⇧K: extend the picks up.
+        ExtendUp,
+        /// /: put the keys in the search.
+        FocusSearch,
+        /// ⌘Z: undo the last change the footer offers.
+        UndoLast,
+        /// Space: open the focused row, or close the open one.
+        OpenRow,
+        /// E: ask for a reason and exclude the row.
+        ExcludeRow,
+        /// T: mark a transfer.
+        MarkTransfer,
     ]
 );
 
@@ -199,7 +215,17 @@ pub fn init(cx: &mut App) {
         // In the rows only: Enter on a focused toolbar chip clicks the chip.
         KeyBinding::new("enter", EditCategory, Some(ROWS_CONTEXT)),
         KeyBinding::new("escape", Cancel, Some(TABLE_CONTEXT)),
-        KeyBinding::new("space", ToggleRow, Some(CURSOR_KEYS_CONTEXT)),
+        // Letters are commands, never typing (SLI-153), and only outside a
+        // text field: the search and a row's fields keep them.
+        KeyBinding::new("x", ToggleRow, Some(CURSOR_KEYS_CONTEXT)),
+        KeyBinding::new("space", OpenRow, Some(CURSOR_KEYS_CONTEXT)),
+        KeyBinding::new("e", ExcludeRow, Some(CURSOR_KEYS_CONTEXT)),
+        KeyBinding::new("t", MarkTransfer, Some(CURSOR_KEYS_CONTEXT)),
+        KeyBinding::new("j", FocusDown, Some(CURSOR_KEYS_CONTEXT)),
+        KeyBinding::new("k", FocusUp, Some(CURSOR_KEYS_CONTEXT)),
+        KeyBinding::new("shift-j", ExtendDown, Some(CURSOR_KEYS_CONTEXT)),
+        KeyBinding::new("shift-k", ExtendUp, Some(CURSOR_KEYS_CONTEXT)),
+        KeyBinding::new("/", FocusSearch, Some(LEDGER_KEYS_CONTEXT)),
         KeyBinding::new("enter", Confirm { secondary: false }, Some(TITLE_CONTEXT)),
         KeyBinding::new("space", Confirm { secondary: false }, Some(TITLE_CONTEXT)),
     ]);
@@ -218,6 +244,18 @@ pub fn init(cx: &mut App) {
             .expect("⌘↑ and ⌘↓ parse")
     });
     cx.bind_keys(bindings);
+    let ledger = Rc::new(
+        KeyBindingContextPredicate::parse(LEDGER_KEYS_CONTEXT).expect("the key context parses"),
+    );
+    cx.bind_keys([KeyBinding::load(
+        "secondary-z",
+        Box::new(UndoLast),
+        Some(ledger),
+        false,
+        None,
+        cx,
+    )
+    .expect("⌘Z parses")]);
     menu::init(cx);
 }
 
@@ -341,42 +379,23 @@ struct ScrollAnchor {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ScrolledTo {
     Row(TransactionId),
-    Day(NaiveDate),
 }
 
-/// One entry of the table's list.
+/// One entry of the register's list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TableItem {
-    /// A day's header, by index into [`Listing::days`]; `first` has no
-    /// divider above it.
-    Day { day: usize, first: bool },
     /// A transaction, by index into [`Register::rows`].
     Row(usize),
 }
 
-/// The list's entries: each day's header, then its rows; a flat listing
-/// (sorted by a column) is just its rows.
+/// The list's entries: one line per row, each with its date (SLI-153: the
+/// register has no day headers).
 fn table_items(listing: &Listing) -> Vec<TableItem> {
-    if listing.flat {
-        return listing
-            .rows
-            .iter()
-            .map(|&row| TableItem::Row(row))
-            .collect();
-    }
-    let mut items = Vec::with_capacity(listing.rows.len() + listing.days.len());
-    for (day, entry) in listing.days.iter().enumerate() {
-        items.push(TableItem::Day {
-            day,
-            first: day == 0,
-        });
-        items.extend(
-            listing.rows[entry.rows.clone()]
-                .iter()
-                .map(|&row| TableItem::Row(row)),
-        );
-    }
-    items
+    listing
+        .rows
+        .iter()
+        .map(|&row| TableItem::Row(row))
+        .collect()
 }
 
 /// The register's sort column for a title; `None` for Date, which isn't a
@@ -409,47 +428,19 @@ fn table_column(column: SortColumn) -> TransactionColumn {
 struct RowText {
     /// The merchant, made plain: it may be the bank's text.
     merchant: String,
-    /// An excluded row's category cell says why; its category is set in the
-    /// inspector.
-    cell: present::CellText,
-    /// The Account column, unless the table is filtered to one account.
-    account: Option<String>,
     amount: String,
-    /// The amount in the original currency, unsigned.
-    original: Option<String>,
-    /// Whether the category can be set in place (Enter, a double-click).
+    /// Whether the category can be set in place (Enter, a click on the
+    /// cell).
     editable: bool,
-    /// The row is a leg of a suggested pair: it counts by its own category
-    /// until the pair is confirmed, and the table says so.
-    suggested_transfer: bool,
 }
 
 impl RowText {
-    fn of(view: &TransactionsView, row: &RegisterRow) -> Self {
-        let cell = match row.excluded {
-            Some(reason) => present::CellText::excluded(source::reason_label(reason)),
-            None => linking::cell(&view.register, row),
-        };
+    fn of(_: &TransactionsView, row: &RegisterRow) -> Self {
         Self {
             merchant: linking::name(&row.merchant),
-            cell,
-            account: view.filter.account.is_none().then(|| {
-                view.register
-                    .account(row.account)
-                    .map_or(String::new(), |account| account.name.clone())
-            }),
-            amount: format::money(row.amount, Sign::Always),
-            original: row.original.map(|original| {
-                let unsigned = original.checked_abs().unwrap_or(original);
-                format::money(unsigned, Sign::Negative)
-            }),
+            // No "+" on money in: the 500 weight says it (Pablo, point 7).
+            amount: format::money(row.amount, Sign::Negative),
             editable: row.takes_category() && row.excluded.is_none(),
-            // An excluded leg isn't counted, so the marker's "counted until
-            // you confirm it" wouldn't be true of it.
-            suggested_transfer: row.excluded.is_none()
-                && row
-                    .pair
-                    .is_some_and(|pair| pair.status == core_transfer::TransferStatus::Suggested),
         }
     }
 }
@@ -663,6 +654,26 @@ pub struct TransactionsView {
     /// An edit typed on a row the user then left, which didn't save: the
     /// failure bar says so until it's dismissed or the selection moves.
     edit_failure: Option<EditFailure>,
+    /// An edit the Ledger couldn't save: the footer says so while the
+    /// editor keeps the typing, its own confirm the retry.
+    unsaved: Option<ledger::Unsaved>,
+    /// The opened row and its drafts (SLI-153).
+    opened: Option<opened::Opened>,
+    /// A row to scroll wholly into view once the list is laid out: one
+    /// just opened, or whose category editor just opened (AC9).
+    keep_whole: Option<TransactionId>,
+    /// [`ledger`]'s keep-in-view pass scrolled, and looks once more.
+    reveal_again: bool,
+    /// The combobox or the reason popover opens above its cell: the list
+    /// couldn't scroll it into view (the last rows).
+    popover_above: bool,
+    /// The category combobox's options, scrolled to the active one.
+    combo_scroll: gpui_kit::ScrollHandle,
+    /// E's reason popover, on its row.
+    exclude_popover: Option<ledger_actions::ExcludePopover>,
+    /// Why E or T did nothing, or that their write was refused, in the
+    /// footer until the focus moves.
+    footer_note: Option<ledger::FooterNote>,
     /// Whether a register has been read without error: the next one is
     /// compared with it ([`RegisterChange`]).
     has_register: bool,
@@ -678,6 +689,14 @@ pub struct TransactionsView {
     mark_phase: MarkPhase,
     /// Counts the marks set, so a fade is a new animation.
     marks_set: u64,
+    /// The register's width as last laid out: below 896px it drops the
+    /// Account column.
+    register_width: Option<Pixels>,
+    /// Draws the old side pane whatever the Ledger's state, so tests of its
+    /// sections can still reach them (SLI-153 draws it only to inspect an
+    /// account).
+    #[cfg(test)]
+    inspector_pinned: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -748,12 +767,23 @@ impl TransactionsView {
             reveal: None,
             search_stale: false,
             edit_failure: None,
+            unsaved: None,
+            opened: None,
+            keep_whole: None,
+            combo_scroll: gpui_kit::ScrollHandle::new(),
+            exclude_popover: None,
+            reveal_again: false,
+            popover_above: false,
+            footer_note: None,
             has_register: false,
             read_follows_own_write: false,
             removed: None,
             marks: BTreeMap::new(),
             mark_phase: MarkPhase::Shown,
             marks_set: 0,
+            register_width: None,
+            #[cfg(test)]
+            inspector_pinned: false,
             _subscriptions: subscriptions,
         };
         match &view.source {
@@ -809,9 +839,22 @@ impl TransactionsView {
         Some(canvas.into_any_element())
     }
 
-    /// Clears the selection, so the inspector shows the selected account.
+    /// Puts the rows down, the keyboard row too, so the side pane shows
+    /// the selected account (Accounts → Inspect…; SLI-153 draws the pane
+    /// only with no row in hand).
     pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.selection.release();
+        self.after_clearing(cx);
+    }
+
+    /// Clears the selection and keeps the keyboard row: esc, and the
+    /// selection bar's "Clear selection".
+    fn clear_selected(&mut self, cx: &mut Context<Self>) {
         self.selection.clear();
+        self.after_clearing(cx);
+    }
+
+    fn after_clearing(&mut self, cx: &mut Context<Self>) {
         // Selecting an account shows it in the inspector, over a removed
         // row's note.
         self.removed = None;
@@ -1090,7 +1133,6 @@ impl TransactionsView {
         }
         let item = match *self.items.get(top.item_ix)? {
             TableItem::Row(row) => ScrolledTo::Row(self.register.rows()[row].id),
-            TableItem::Day { day, .. } => ScrolledTo::Day(self.listing.days[day].date),
         };
         Some(ScrollAnchor {
             item,
@@ -1111,10 +1153,6 @@ impl TransactionsView {
             .iter()
             .position(|item| match (*item, anchor.item) {
                 (TableItem::Row(row), ScrolledTo::Row(id)) => self.register.rows()[row].id == id,
-                (TableItem::Day { day, .. }, ScrolledTo::Day(date)) => {
-                    self.listing.days[day].date == date
-                }
-                _ => false,
             });
         self.list.scroll_to(match found {
             Some(item_ix) => ListOffset {
@@ -1213,7 +1251,7 @@ impl TransactionsView {
             Some(BarText::Failed(message))
         } else if let Some(undo) = &self.undo {
             Some(BarText::Undo(undo.message.clone()))
-        } else if self.selection.len() > 1 {
+        } else if self.selection.is_picked() {
             Some(BarText::Bulk(self.selection.len().to_string()))
         } else {
             None
@@ -1403,15 +1441,35 @@ impl TransactionsView {
             Menu::Row(_) | Menu::Inspector | Menu::Bulk | Menu::SplitLine(_) => {
                 present::category_groups(&self.register)
             }
-            Menu::Tags => present::tag_groups(&self.register, self.row_tags(), ""),
+            Menu::Tags => self.tag_menu(""),
             Menu::Person => links::person_groups(self, ""),
             Menu::ManualAccount => manual_edit::account_groups(&self.register),
         }
     }
 
     /// The tags of the inspector's transaction.
-    fn row_tags(&self) -> &[orre_core::id::TagId] {
-        self.single_row().map_or(&[], |row| row.tags.as_slice())
+    /// The tags the tag menu ticks: the opened row's draft, or the
+    /// selected row's.
+    fn row_tags(&self) -> Vec<orre_core::id::TagId> {
+        match &self.opened {
+            Some(opened) => opened.tags(),
+            None => self.single_row().map_or(Vec::new(), |row| row.tags.clone()),
+        }
+    }
+
+    /// The tag menu's groups for `query`; the opened row's offers no new
+    /// tag, since Save is its only write.
+    fn tag_menu(&self, query: &str) -> Vec<MenuGroup> {
+        let mut groups = present::tag_groups(&self.register, &self.row_tags(), query);
+        if self.opened.is_some() {
+            for group in &mut groups {
+                group.options.retain(|option| {
+                    option.key != present::NEW_TAG && option.key != present::NEW_PRIVATE_TAG
+                });
+            }
+            groups.retain(|group| !group.options.is_empty());
+        }
+        groups
     }
 
     /// The state of `menu`: its select field's, or the popup menus'.
@@ -1432,7 +1490,7 @@ impl TransactionsView {
         };
         if menu == Menu::Tags {
             let query = self.menu_filter.read(cx).value();
-            return present::tag_groups(&self.register, self.row_tags(), &query);
+            return self.tag_menu(&query);
         }
         if menu == Menu::Person {
             let query = self.menu_filter.read(cx).value();
@@ -1631,6 +1689,8 @@ impl TransactionsView {
         }
         self.menu = Some(menu);
         let placeholder = match menu {
+            // The opened row adds existing tags only: Save is its one write.
+            Menu::Tags if self.opened.is_some() => "Find a tag",
             Menu::Tags => "Find or create a tag",
             Menu::Person => "Find or add a person",
             _ => "Find a category",
@@ -1645,9 +1705,19 @@ impl TransactionsView {
             return;
         };
         state.set_open(true, chosen.as_ref(), window, cx);
+        // The combobox opens with a choice active: the row's category, or
+        // the first (Pablo, point 7), so ↵ assigns at once.
+        if chosen.is_none() && matches!(menu, Menu::Row(_) | Menu::Bulk) {
+            let groups = self.visible_groups(cx);
+            self.menu_state.highlight_first(&groups);
+        }
         if menu.has_filter() {
             self.menu_filter
                 .update(cx, |filter, cx| filter.focus(window, cx));
+        }
+        if matches!(menu, Menu::Row(_) | Menu::Bulk) {
+            self.popover_above = false;
+            self.keep_whole = self.editing_row();
         }
         cx.notify();
     }
@@ -1657,6 +1727,10 @@ impl TransactionsView {
         let Some(menu) = self.menu.take() else {
             return;
         };
+        // The cell editor's typing goes with it, and so does its failure.
+        if self.unsaved == Some(ledger::Unsaved::Category) {
+            self.unsaved = None;
+        }
         if menu.is_field_select() {
             if let Some(state) = self.select_state(menu) {
                 state.set_open(false, None, window, cx);
@@ -1667,7 +1741,10 @@ impl TransactionsView {
                 Menu::Account => &self.chip_focus[0],
                 Menu::Category => &self.chip_focus[1],
                 Menu::Date => &self.chip_focus[2],
-                Menu::Tags => &self.editor.tag_focus,
+                Menu::Tags => self
+                    .opened
+                    .as_ref()
+                    .map_or(&self.editor.tag_focus, |opened| &opened.tag_focus),
                 _ => &self.focus,
             };
             back.focus(window, cx);
@@ -1683,6 +1760,9 @@ impl TransactionsView {
         if let Some(state) = self.select_state(menu) {
             state.move_highlight(&groups, step);
         }
+        if matches!(menu, Menu::Row(_) | Menu::Bulk) {
+            self.reveal_combo_option(cx);
+        }
         cx.notify();
     }
 
@@ -1690,6 +1770,10 @@ impl TransactionsView {
         let Some(menu) = self.menu else {
             return;
         };
+        if matches!(menu, Menu::Row(_) | Menu::Bulk) {
+            self.assign_category(menu, key, window, cx);
+            return;
+        }
         // What was typed into the tag menu names a new tag.
         let typed = self.menu_filter.read(cx).value().to_string();
         self.close(window, cx);
@@ -1715,15 +1799,12 @@ impl TransactionsView {
                     self.refilter(cx);
                 }
             }
-            Menu::Row(id) => {
-                if let Ok(category) = key.parse() {
-                    self.categorise(vec![id], category, cx);
-                }
-            }
-            Menu::Inspector | Menu::Bulk => {
+            // The Ledger's cell editor, above.
+            Menu::Row(_) | Menu::Bulk => {}
+            Menu::Inspector => {
                 if let Ok(category) = key.parse() {
                     let ids = self.selection.in_order(&self.order).collect();
-                    self.categorise(ids, category, cx);
+                    self.categorise(ids, category, false, cx);
                 }
             }
             Menu::SplitLine(line) => {
@@ -1743,6 +1824,12 @@ impl TransactionsView {
             Menu::ManualAccount => {
                 if let Ok(id) = key.parse::<i64>() {
                     self.set_manual_account(AccountId::new(id), cx);
+                }
+            }
+            Menu::Tags if self.opened.is_some() => {
+                if let (Some(tag), Some(opened)) = (present::tag_from_key(key), &mut self.opened) {
+                    opened.toggle(tag);
+                    cx.notify();
                 }
             }
             Menu::Tags => match key.as_ref() {
@@ -1807,11 +1894,18 @@ impl TransactionsView {
     // Changes -------------------------------------------------------------
 
     /// Sets `category` on each of `ids` that can take it, through core: one
-    /// undoable change batch. After a change to several rows, the undo bar
-    /// shows.
-    fn categorise(&mut self, ids: Vec<TransactionId>, category: i64, cx: &mut Context<Self>) {
+    /// undoable change batch. After a change to several rows, or to one
+    /// when `undo_one` (the Ledger's policy, SLI-153), Undo is offered.
+    /// Whether it saved: nothing to change is no failure.
+    fn categorise(
+        &mut self,
+        ids: Vec<TransactionId>,
+        category: i64,
+        undo_one: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(target) = self.register.category(category) else {
-            return;
+            return false;
         };
         let (key, label) = (target.key.clone(), target.label.clone());
         let items: Vec<_> = ids
@@ -1824,26 +1918,27 @@ impl TransactionsView {
             .map(|id| (id, key.clone()))
             .collect();
         if items.is_empty() {
-            return;
+            return true;
         }
         let count = items.len();
         let message = present::categorised_message(count, &label);
+        let least = if undo_one { 1 } else { 2 };
         let policy = Policy::new(Said::Category)
             .log("couldn't change the category")
             .undo(
-                move |batch: &Option<ChangeBatchId>| match batch.filter(|_| count > 1) {
+                move |batch: &Option<ChangeBatchId>| match batch.filter(|_| count >= least) {
                     Some(batch) => Offer::Show(UndoAction::Batch(batch), message),
                     None => Offer::Clear,
                 },
             );
-        if self
+        let saved = self
             .write(policy, cx, |db| own::recategorize(db, &items))
-            .is_ok()
-            // One row's category set by hand may become a rule (D6.3).
-            && let [(id, _)] = items.as_slice()
-        {
+            .is_ok();
+        // One row's category set by hand may become a rule (D6.3).
+        if saved && let [(id, _)] = items.as_slice() {
             self.propose_rule(*id, cx);
         }
+        saved
     }
 
     fn undo_change(&mut self, cx: &mut Context<Self>) {
@@ -1997,15 +2092,35 @@ impl TransactionsView {
         } else {
             ClickKind::Replace
         };
+        // A click elsewhere leaves the cell editor, writing nothing.
+        if matches!(self.menu, Some(Menu::Row(_) | Menu::Bulk)) {
+            self.close(window, cx);
+        }
         self.selection.click(id, kind, &self.order);
+        self.footer_note = None;
+        self.exclude_popover = None;
+        // So does a click on another row for the opened one; a double-click
+        // opens the row.
+        self.drop_opened_unless_current(cx);
+        if kind == ClickKind::Replace && event.click_count() >= 2 {
+            self.open_row(id, window, cx);
+            return;
+        }
         self.undo = None;
         self.edit_failure = None;
         self.focus.clone().focus(window, cx);
         cx.notify();
     }
 
+    /// ↑↓, J/K, Home and End move the focus; ⇧ extends the picks.
     fn move_selection(&mut self, to: Move, cx: &mut Context<Self>) {
-        self.selection.move_by(to, &self.order);
+        match to {
+            Move::Extend(step) => self.selection.extend_focus(step, &self.order),
+            to => self.selection.move_focus(to, &self.order),
+        }
+        self.footer_note = None;
+        self.exclude_popover = None;
+        self.drop_opened_unless_current(cx);
         self.undo = None;
         self.edit_failure = None;
         self.reveal_current();
@@ -2019,10 +2134,11 @@ impl TransactionsView {
         cx.notify();
     }
 
-    /// Space: adds the keyboard row to the selection or removes it, as
-    /// ⌘-click on it does.
+    /// X: picks the focused row, or unpicks it.
     fn toggle_row(&mut self, cx: &mut Context<Self>) {
-        if self.selection.toggle_current(&self.order) {
+        self.footer_note = None;
+        self.exclude_popover = None;
+        if self.selection.pick_current(&self.order) {
             self.undo = None;
             self.edit_failure = None;
             cx.notify();
@@ -2038,21 +2154,29 @@ impl TransactionsView {
         })
     }
 
-    /// Opens the category menu on the keyboard row, if it can take one.
+    /// Enter: opens the category editor on the focused row, if it can
+    /// take one, or with rows picked, on them all.
     fn edit_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.editable_current() {
+        if self.selection.is_picked() {
+            self.open(Menu::Bulk, window, cx);
+        } else if let Some(id) = self.editable_current() {
             self.open(Menu::Row(id), window, cx);
         }
     }
 
-    /// Escape: clears the selection, or with nothing selected, the filters.
+    /// Escape: steps back one level: closes the opened row, else clears
+    /// the selection, or with nothing selected, the filters.
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selection.is_empty() {
+        if self.exclude_popover.is_some() {
+            self.dismiss_exclude(window, cx);
+        } else if self.opened.is_some() {
+            self.close_opened(window, cx);
+        } else if self.selection.is_empty() {
             if self.has_filters() {
                 self.clear_filters(window, cx);
             }
         } else {
-            self.clear_selection(cx);
+            self.clear_selected(cx);
         }
     }
 
@@ -2063,7 +2187,6 @@ impl TransactionsView {
         };
         let index = self.items.iter().position(|item| match item {
             TableItem::Row(row) => self.register.rows()[*row].id == current,
-            TableItem::Day { .. } => false,
         });
         if let Some(index) = index {
             self.list.reveal(index);
@@ -2078,32 +2201,16 @@ impl TransactionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // A list item is laid out on its own, at the list's width, and
-        // ignores the list's padding: the wrapper fills the width and
-        // carries the table body's 8px inline padding.
-        let item = match self.items[index] {
-            TableItem::Day { day, first } => {
-                let day = &self.listing.days[day];
-                DayHeader::new(
-                    present::day_heading(day.date, self.today),
-                    present::net(&day.net),
-                )
-                .divided(!first)
-                .into_any_element()
-            }
-            TableItem::Row(row) => self.render_row(row, window, cx),
-        };
-        let mark = match self.items[index] {
-            TableItem::Row(row) => self.row_mark(self.register.rows()[row].id),
-            TableItem::Day { .. } => None,
-        };
+        // A list item is laid out on its own, at the list's width; the row
+        // carries its own 24px side padding.
+        let TableItem::Row(row) = self.items[index];
+        let mark = self.row_mark(self.register.rows()[row].id);
         div()
             .relative()
             .flex()
             .flex_col()
             .w_full()
-            .px(spacing::S2)
-            .child(item)
+            .child(self.render_ledger_row(row, window, cx))
             .children(mark)
             .into_any_element()
     }
@@ -2118,45 +2225,6 @@ impl TransactionsView {
         };
         let animation = SharedString::from(format!("row-mark-{id}-{generation}"));
         Some(crate::ui::transaction_row::row_mark(animation, fade))
-    }
-
-    fn render_row(&self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let row = &self.register.rows()[index];
-        let id = row.id;
-        let focus_visible = self.selection.current() == Some(id)
-            && self.focus.is_focused(window)
-            && window.last_input_was_keyboard();
-        let RowText {
-            merchant,
-            cell,
-            account,
-            amount,
-            original,
-            editable,
-            suggested_transfer,
-        } = RowText::of(self, row);
-        TransactionRow::new(format!("txn-{id}"), merchant, cell.cell(), amount)
-            .when(self.listing.flat, |this| {
-                this.date(format::list_date(row.date, self.today))
-            })
-            .suggested_transfer(suggested_transfer)
-            .when_some(account, |this, account| this.account(account))
-            .when_some(original, |this, original| this.original_amount(original))
-            .selected(self.selection.contains(id))
-            .focus_visible(focus_visible)
-            .on_click(
-                cx.listener(move |this, event, window, cx| this.click_row(id, event, window, cx)),
-            )
-            .when(editable, |this| {
-                this.on_edit_category(cx.listener(move |this, _, window, cx| {
-                    this.selection.set([id]);
-                    this.open(Menu::Row(id), window, cx);
-                }))
-            })
-            .when(self.menu == Some(Menu::Row(id)), |this| {
-                this.category_menu(self.menu_list(Menu::Row(id), cx))
-            })
-            .into_any_element()
     }
 
     /// `trigger` as the opener of `menu`: a press toggles it, judged by
@@ -2305,31 +2373,6 @@ impl TransactionsView {
             })
     }
 
-    fn render_header(&self, cx: &mut Context<Self>) -> TransactionHeader {
-        let view = cx.entity().downgrade();
-        let header = TransactionHeader::new()
-            .full_bleed(true)
-            .show_account(self.filter.account.is_none())
-            .date_column(self.listing.flat)
-            .on_sort(move |column, by, window, cx| {
-                view.update(cx, |this, cx| {
-                    this.sort_by(column, cx);
-                    // A click leaves the keys with the table, as before the
-                    // titles could take focus; only Tab focuses a title.
-                    if by == SortedBy::Click {
-                        this.focus.clone().focus(window, cx);
-                    }
-                })
-                .ok();
-            })
-            .focus(self.column_focus.clone());
-        match self.sort {
-            Sort::Default => header,
-            Sort::Ascending(column) => header.sorted(table_column(column), false),
-            Sort::Descending(column) => header.sorted(table_column(column), true),
-        }
-    }
-
     /// What the table area shows when it has no rows.
     fn render_empty(&self) -> Option<AnyElement> {
         let EmptyText {
@@ -2357,119 +2400,34 @@ impl TransactionsView {
         )
     }
 
-    fn render_table(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = match self.render_empty() {
-            Some(empty) => empty,
-            None => list(self.list.clone(), cx.processor(Self::render_item))
-                .flex_1()
-                .into_any_element(),
-        };
+    /// The register with the rows' keys and focus.
+    fn render_rows(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .key_context(ROWS_CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &CursorUp, _, cx| this.move_cursor(Move::UP, cx)))
             .on_action(cx.listener(|this, _: &CursorDown, _, cx| this.move_cursor(Move::DOWN, cx)))
             .on_action(cx.listener(|this, _: &ToggleRow, _, cx| this.toggle_row(cx)))
+            .on_action(cx.listener(|this, _: &OpenRow, window, cx| this.toggle_opened(window, cx)))
+            .on_action(cx.listener(|this, _: &ExcludeRow, window, cx| this.exclude_key(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &MarkTransfer, window, cx| this.transfer_key(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &FocusDown, _, cx| this.move_selection(Move::DOWN, cx)),
+            )
+            .on_action(cx.listener(|this, _: &FocusUp, _, cx| this.move_selection(Move::UP, cx)))
+            .on_action(
+                cx.listener(|this, _: &ExtendDown, _, cx| this.move_selection(Move::Extend(1), cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &ExtendUp, _, cx| this.move_selection(Move::Extend(-1), cx)),
+            )
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
-            .child(self.render_header(cx))
-            .child(body)
-    }
-
-    /// The bulk-action bar for `count` selected rows, in two lanes, with
-    /// Categorise's menu above Categorise while open.
-    fn render_bulk_bar(&self, count: String, cx: &mut Context<Self>) -> AnyElement {
-        let categorise = div()
-            .relative()
-            .flex()
-            .flex_none()
-            .child(
-                self.menu_trigger(
-                    Menu::Bulk,
-                    Button::new("bulk-categorise", CATEGORISE)
-                        .with_variant(ButtonVariant::Toolbar)
-                        .on_click(cx.listener(Self::keyboard_toggle(Menu::Bulk))),
-                    cx,
-                ),
-            )
-            .when(self.menu == Some(Menu::Bulk), |this| {
-                // 4px above the bar, as from the bar's own top: Categorise
-                // sits 4px inside it.
-                this.child(menu::above(spacing::S2, self.menu_list(Menu::Bulk, cx)))
-            });
-        BulkActionBar::new(count)
-            .two_lanes()
-            .action(categorise)
-            .action(
-                Button::new("bulk-transfer", MARK_AS_TRANSFER)
-                    .with_variant(ButtonVariant::Toolbar)
-                    .disabled(self.markable_selection().is_none())
-                    .on_click(cx.listener(|this, _, _, cx| this.mark_selected_as_transfer(cx))),
-            )
-            .action(
-                Button::new("bulk-rule", CREATE_RULE)
-                    .with_variant(ButtonVariant::Toolbar)
-                    .on_click(cx.listener(|this, _, _, cx| this.create_rule_from_selection(cx))),
-            )
-            .on_clear(cx.listener(|this, _, _, cx| this.clear_selection(cx)))
-            .into_any_element()
-    }
-
-    fn render_floating(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // The bulk-action and undo bars span the table, 24px in from each
-        // edge, in two lanes that never swap (SLI-145): what just happened,
-        // with Undo, at the left; what to do next at the right. The failure
-        // bar stays centred, as before, without the inset.
-        let (bar, two_lanes) = match self.bar_text()? {
-            BarText::Failed(message) => (
-                NotificationBar::new(message)
-                    .failed(true)
-                    .action(
-                        Button::new("edit-failure-show", SHOW)
-                            .with_variant(ButtonVariant::Outline)
-                            .on_click(cx.listener(|this, _, _, cx| this.show_failed_edit(cx))),
-                    )
-                    .on_dismiss(cx.listener(|this, _, _, cx| {
-                        this.edit_failure = None;
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-                false,
-            ),
-            BarText::Undo(message) => {
-                // A categorise's message keeps its count whole and cuts only
-                // the category short.
-                let split = present::categorised_message_parts(&message);
-                let mut bar = UndoBar::new(message).two_lanes();
-                if let Some((count, category)) = split {
-                    bar = bar.message_split(count, category);
-                }
-                (
-                    bar.on_undo(cx.listener(|this, _, _, cx| this.undo_change(cx)))
-                        .on_dismiss(cx.listener(|this, _, _, cx| {
-                            this.undo = None;
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                    true,
-                )
-            }
-            BarText::Bulk(count) => (self.render_bulk_bar(count, cx), true),
-        };
-        Some(
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom(spacing::S6)
-                .when(two_lanes, |this| this.px(spacing::S6))
-                .flex()
-                .justify_center()
-                .child(bar)
-                .into_any_element(),
-        )
+            .child(self.render_register(cx))
     }
 
     fn render_canvas(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2483,16 +2441,21 @@ impl TransactionsView {
                 cx.listener(|this, _: &EditCategory, window, cx| this.edit_current(window, cx)),
             )
             .on_action(cx.listener(|this, _: &Cancel, window, cx| this.cancel(window, cx)))
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                this.search
+                    .update(cx, |search, cx| search.focus(window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &UndoLast, _, cx| this.undo_change(cx)))
             .relative()
             .flex()
             .flex_col()
             .flex_1()
             .min_w_0()
             .overflow_hidden()
-            .bg(color::CANVAS)
+            .bg(crate::theme::tokens::v0_2::color::GROUND)
             .child(self.render_toolbar(cx))
-            .child(self.render_table(cx))
-            .children(self.render_floating(cx))
+            .child(self.render_rows(cx))
+            .child(self.render_footer(cx))
     }
 }
 
@@ -2515,13 +2478,16 @@ impl Render for TransactionsView {
         div()
             .flex()
             .flex_1()
+            .size_full()
             .min_w_0()
             .min_h_0()
             .map(|this| match self.valuations_canvas(cx) {
                 Some(canvas) => this.child(canvas),
                 None => this.child(self.render_canvas(cx)),
             })
-            .child(inspector::render(self, window, cx))
+            .when(self.draws_inspector(cx), |this| {
+                this.child(inspector::render(self, window, cx))
+            })
     }
 }
 
@@ -2529,6 +2495,8 @@ impl Render for TransactionsView {
 mod arrival_tests;
 #[cfg(test)]
 mod bulk_tests;
+#[cfg(test)]
+mod ledger_tests;
 #[cfg(test)]
 mod link_tests;
 #[cfg(test)]

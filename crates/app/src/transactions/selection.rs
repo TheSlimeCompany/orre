@@ -1,6 +1,11 @@
 //! The table's selection: which transactions are selected, which row the
-//! keyboard is on, and where a ⇧ range starts. Held by id, not by row
-//! position, so it survives the list changing around it.
+//! keyboard is on (the focused row), and where a ⇧ range starts. Held by
+//! id, not by row position, so it survives the list changing around it.
+//!
+//! Rows are *picked* (SLI-153) by X, ⌘-click, ⇧ or setting several at
+//! once: they're checked and the footer becomes the selection bar, and the
+//! focus then moves alone. With nothing picked, one row is selected under
+//! the focus and goes where it goes: the row a click or J/K lands on.
 
 use std::collections::BTreeSet;
 
@@ -23,6 +28,7 @@ pub struct Selection<Id: Copy + Ord> {
     selected: BTreeSet<Id>,
     current: Option<Id>,
     anchor: Option<Id>,
+    picked: bool,
 }
 
 impl<Id: Copy + Ord> Default for Selection<Id> {
@@ -31,13 +37,14 @@ impl<Id: Copy + Ord> Default for Selection<Id> {
             selected: BTreeSet::new(),
             current: None,
             anchor: None,
+            picked: false,
         }
     }
 }
 
 impl<Id: Copy + Ord> Selection<Id> {
     /// Selects exactly `ids`; the last one becomes the keyboard row and the
-    /// anchor.
+    /// anchor. Several are picked; one is the row under the focus.
     pub fn set(&mut self, ids: impl IntoIterator<Item = Id>) {
         self.selected = BTreeSet::new();
         for id in ids {
@@ -45,6 +52,7 @@ impl<Id: Copy + Ord> Selection<Id> {
             self.current = Some(id);
         }
         self.anchor = self.current;
+        self.picked = self.selected.len() > 1;
     }
 
     /// A click on `id`. `order` is the rows' display order, for ranges.
@@ -57,12 +65,14 @@ impl<Id: Copy + Ord> Selection<Id> {
                 }
                 self.current = Some(id);
                 self.anchor = Some(id);
+                self.picked = true;
             }
             ClickKind::Extend => {
                 let anchor = self.anchor.unwrap_or(id);
                 self.selected = range(order, anchor, id).into_iter().collect();
                 self.current = Some(id);
                 self.anchor = Some(anchor);
+                self.picked = true;
             }
         }
     }
@@ -85,10 +95,12 @@ impl<Id: Copy + Ord> Selection<Id> {
 
     /// Moves the keyboard row through `order` as [`Self::move_by`] does,
     /// but leaves the selection and the anchor as they are (⌘↑/⌘↓): the
-    /// keyboard's way to reach a row that ⌘-click would add.
+    /// keyboard's way to reach a row that ⌘-click would add. A selection
+    /// the focus leaves behind is picked.
     pub fn move_cursor(&mut self, to: Move, order: &[Id]) {
         if let Some(target) = list::step(order, self.current.as_ref(), to) {
             self.current = Some(target);
+            self.picked |= !self.selected.is_empty();
         }
     }
 
@@ -107,6 +119,56 @@ impl<Id: Copy + Ord> Selection<Id> {
     pub fn clear(&mut self) {
         self.selected.clear();
         self.anchor = self.current;
+        self.picked = false;
+    }
+
+    /// Selects nothing and puts the keyboard row down: no row in hand.
+    pub fn release(&mut self) {
+        self.selected.clear();
+        self.current = None;
+        self.anchor = None;
+        self.picked = false;
+    }
+
+    /// Whether rows are picked (X, ⌘-click, ⇧, or several set), rather
+    /// than one row selected under the focus.
+    pub fn is_picked(&self) -> bool {
+        self.picked && !self.selected.is_empty()
+    }
+
+    /// J/K, ↑↓, Home and End: moves the focus through `order`. Picked rows
+    /// stay as they are; with none, the selected row goes with the focus.
+    pub fn move_focus(&mut self, to: Move, order: &[Id]) {
+        if self.is_picked() {
+            self.move_cursor(to, order);
+        } else if let Some(target) = list::step(order, self.current.as_ref(), to) {
+            self.set([target]);
+        }
+    }
+
+    /// X: picks the focused row, or unpicks it once rows are picked. Does
+    /// nothing, and says so, when there's no focused row in `order`.
+    pub fn pick_current(&mut self, order: &[Id]) -> bool {
+        let Some(id) = self.current.filter(|id| order.contains(id)) else {
+            return false;
+        };
+        if self.is_picked() {
+            self.click(id, ClickKind::Toggle, order);
+        } else {
+            self.selected = BTreeSet::from([id]);
+            self.anchor = Some(id);
+            self.picked = true;
+        }
+        true
+    }
+
+    /// ⇧J/⇧K, ⇧↑⇧↓: picks the range from the anchor (the focused row when
+    /// nothing is picked) to the row `step` rows from the focus.
+    pub fn extend_focus(&mut self, step: isize, order: &[Id]) {
+        if !self.is_picked() {
+            self.anchor = self.current;
+        }
+        self.move_by(Move::Extend(step), order);
     }
 
     pub fn contains(&self, id: Id) -> bool {
@@ -157,6 +219,121 @@ mod tests {
 
     fn selected(selection: &Selection<u8>) -> Vec<u8> {
         selection.in_order(&ORDER).collect()
+    }
+
+    // Picked rows (SLI-153): X, ⌘-click, ⇧ and a set of several pick rows;
+    // a plain click, or a focus move with nothing picked, keeps one row
+    // selected under the focus without picking it.
+
+    #[test]
+    fn a_click_or_a_set_of_one_selects_without_picking() {
+        let mut selection = Selection::default();
+        selection.click(20, ClickKind::Replace, &ORDER);
+        assert!(!selection.is_picked());
+        selection.set([30]);
+        assert!(!selection.is_picked());
+        selection.set([30, 40]);
+        assert!(selection.is_picked(), "several rows set are picked");
+    }
+
+    #[test]
+    fn toggle_and_extend_clicks_pick() {
+        let mut selection = Selection::default();
+        selection.click(20, ClickKind::Toggle, &ORDER);
+        assert!(selection.is_picked());
+        let mut selection = Selection::default();
+        selection.click(20, ClickKind::Replace, &ORDER);
+        selection.click(30, ClickKind::Extend, &ORDER);
+        assert!(selection.is_picked());
+        assert_eq!(selected(&selection), [20, 30]);
+    }
+
+    #[test]
+    fn with_nothing_picked_the_focus_takes_the_selection_along() {
+        let mut selection = Selection::default();
+        selection.click(20, ClickKind::Replace, &ORDER);
+        selection.move_focus(Move::DOWN, &ORDER);
+        assert_eq!(selection.current(), Some(30));
+        assert_eq!(selected(&selection), [30]);
+        assert!(!selection.is_picked());
+    }
+
+    #[test]
+    fn with_rows_picked_the_focus_moves_alone() {
+        let mut selection = Selection::default();
+        selection.click(20, ClickKind::Replace, &ORDER);
+        assert!(selection.pick_current(&ORDER));
+        selection.move_focus(Move::DOWN, &ORDER);
+        selection.move_focus(Move::DOWN, &ORDER);
+        assert_eq!(selection.current(), Some(40));
+        assert_eq!(selected(&selection), [20], "the pick stays");
+        selection.move_focus(Move::Last, &ORDER);
+        assert_eq!(selection.current(), Some(50));
+        assert_eq!(selected(&selection), [20]);
+    }
+
+    #[test]
+    fn x_picks_the_focused_row_then_unpicks_it() {
+        let mut selection = Selection::default();
+        selection.click(20, ClickKind::Replace, &ORDER);
+        assert!(selection.pick_current(&ORDER));
+        assert_eq!(
+            selected(&selection),
+            [20],
+            "the focused row is picked, not dropped"
+        );
+        assert!(selection.is_picked());
+        selection.move_focus(Move::DOWN, &ORDER);
+        assert!(selection.pick_current(&ORDER));
+        assert_eq!(selected(&selection), [20, 30]);
+        assert!(selection.pick_current(&ORDER));
+        assert_eq!(selected(&selection), [20]);
+        selection.move_focus(Move::UP, &ORDER);
+        assert!(selection.pick_current(&ORDER));
+        assert!(selection.is_empty() && !selection.is_picked());
+        assert_eq!(selection.current(), Some(20), "the focus stays");
+    }
+
+    #[test]
+    fn a_selection_the_command_arrows_leave_behind_is_picked() {
+        let mut selection = Selection::default();
+        selection.click(20, ClickKind::Replace, &ORDER);
+        selection.move_cursor(Move::DOWN, &ORDER);
+        assert!(selection.is_picked());
+        assert!(selection.pick_current(&ORDER));
+        assert_eq!(selected(&selection), [20, 30]);
+    }
+
+    #[test]
+    fn x_with_no_focus_does_nothing() {
+        let mut selection = Selection::<u8>::default();
+        assert!(!selection.pick_current(&ORDER));
+        assert!(selection.is_empty());
+    }
+
+    #[test]
+    fn extending_from_the_focus_picks_the_range() {
+        let mut selection = Selection::default();
+        selection.click(20, ClickKind::Replace, &ORDER);
+        selection.move_focus(Move::DOWN, &ORDER);
+        selection.extend_focus(1, &ORDER);
+        assert_eq!(selected(&selection), [30, 40], "from the focused row");
+        assert!(selection.is_picked());
+        selection.extend_focus(1, &ORDER);
+        assert_eq!(selected(&selection), [30, 40, 50]);
+        selection.extend_focus(-1, &ORDER);
+        assert_eq!(selected(&selection), [30, 40]);
+    }
+
+    #[test]
+    fn clearing_unpicks() {
+        let mut selection = Selection::default();
+        selection.set([20, 30]);
+        selection.clear();
+        assert!(!selection.is_picked());
+        selection.set([20, 30]);
+        selection.release();
+        assert!(!selection.is_picked());
     }
 
     #[test]
@@ -241,6 +418,21 @@ mod tests {
         assert_eq!(selection.current(), Some(30));
         selection.move_by(Move::DOWN, &ORDER);
         assert_eq!(selected(&selection), [40]);
+    }
+
+    #[test]
+    fn release_puts_the_keyboard_row_down_too() {
+        let mut selection = Selection::default();
+        selection.set([20, 30]);
+        selection.release();
+        assert!(selection.is_empty());
+        assert_eq!(selection.current(), None);
+        selection.move_by(Move::DOWN, &ORDER);
+        assert_eq!(
+            selected(&selection),
+            [10],
+            "the keys start again at the top"
+        );
     }
 
     #[test]

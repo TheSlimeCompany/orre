@@ -538,13 +538,14 @@ pub fn error_caption_v0_2(text: impl Into<SharedString>) -> Div {
         .items_center()
         .min_w_0()
         .error_caption_v0_2_style()
-        .child(Glyph::Alert.render())
+        .child(Glyph::Alert.render().text_color(v0_2::color::BROKEN))
         .child(div().min_w_0().child(text.into()))
 }
 
 trait ErrorCaptionStyle: Styled + Sized {
     /// What both 0.2 error captions share: 12/16 `broken` with a 6px gap
-    /// after the 12px alert, which takes the text colour as its own.
+    /// after the 12px alert, which is given `broken` too (an svg doesn't take the
+    /// text colour from its parent).
     fn error_caption_v0_2_style(self) -> Self {
         self.flex()
             .items_center()
@@ -637,10 +638,11 @@ impl RenderOnce for FooterErrorCaption {
             .items_center()
             .min_w_0()
             .gap(ERROR_GAP_V0_2)
-            // The alert takes the text colour as its own.
+            // The alert is given `broken` itself: an svg takes no colour from its
+            // parent.
             .text_role(v0_2::typography::META)
             .text_color(v0_2::color::BROKEN)
-            .child(Glyph::Alert.render())
+            .child(Glyph::Alert.render().text_color(v0_2::color::BROKEN))
             .child(line)
             .map(|this| match self.id {
                 Some(id) => this.id(id).test_support().into_any_element(),

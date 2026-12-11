@@ -68,6 +68,13 @@ fn press(keys: &str, cx: &mut VisualTestContext) {
     redraw(cx);
 }
 
+/// Draws the side pane whatever the Ledger's state, for tests of its
+/// sections (SLI-153 draws it only to inspect an account).
+fn pin(view: &Entity<TransactionsView>, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| view.update(cx, |view, cx| view.pin_inspector(cx)));
+    redraw(cx);
+}
+
 fn row_id(id: TransactionId) -> String {
     format!("txn-{id}")
 }
@@ -221,20 +228,18 @@ fn uncategorised_toggles_and_a_column_sort_lists_one_flat_order(cx: &mut TestApp
                 .collect::<Vec<_>>()
         })
     };
-    let grouped = describe(&view, cx);
-    assert!(!grouped.days.is_empty() && grouped.flat.is_empty());
     click("sort-amount", cx);
     let ascending = amounts(&view, cx);
     assert!(ascending.is_sorted(), "{ascending:?}");
-    let flat = describe(&view, cx);
-    assert!(flat.days.is_empty(), "no day headers while sorted");
-    assert_eq!(flat.flat.len(), fixture::TRANSACTIONS.len());
+    assert_eq!(describe(&view, cx).rows.len(), fixture::TRANSACTIONS.len());
     click("sort-amount", cx);
     let descending = amounts(&view, cx);
     assert!(descending.is_sorted_by(|a, b| a >= b), "{descending:?}");
     click("sort-amount", cx);
-    let back = describe(&view, cx);
-    assert!(back.flat.is_empty(), "back to the days");
+    assert_eq!(
+        describe(&view, cx).sort,
+        orre_core::reporting::register::Sort::Default
+    );
     assert_eq!(
         listed(&view, cx)[0],
         fixture::id("txn-pret-09"),
@@ -243,18 +248,21 @@ fn uncategorised_toggles_and_a_column_sort_lists_one_flat_order(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
-fn a_flat_list_has_a_date_column_whose_title_goes_back_to_days(cx: &mut TestAppContext) {
+fn the_date_title_goes_back_to_newest_first(cx: &mut TestAppContext) {
     let (view, cx) = open_fixture(cx);
-    assert!(!shows("sort-date", cx), "days carry the date");
+    // Every row carries its date (SLI-153), so the Date title always shows.
+    assert!(shows("sort-date", cx));
     click("sort-merchant", cx);
-    assert!(shows("sort-date", cx), "the flat list's first column");
-    assert!(describe(&view, cx).days.is_empty());
+    assert!(shows("sort-date", cx));
+    assert_ne!(
+        describe(&view, cx).sort,
+        orre_core::reporting::register::Sort::Default
+    );
 
     click("sort-date", cx);
     let back = describe(&view, cx);
     assert_eq!(back.sort, orre_core::reporting::register::Sort::Default);
-    assert!(back.flat.is_empty() && !back.days.is_empty());
-    assert!(!shows("sort-date", cx));
+    assert_eq!(back.listed()[0], fixture::id("txn-pret-09"), "newest first");
 }
 
 #[gpui_kit::test]
@@ -285,7 +293,7 @@ fn the_fixture_cant_be_changed(cx: &mut TestAppContext) {
         open_menu(&view, cx),
         Some(Menu::Row(fixture::id("txn-bluebottle-09")))
     );
-    // Nothing is highlighted until the user moves or types.
+    // The first choice is active (Pablo, point 7); move to the next.
     press("down", cx);
     press("enter", cx);
     let description = describe(&view, cx);
@@ -293,7 +301,15 @@ fn the_fixture_cant_be_changed(cx: &mut TestAppContext) {
         description.one().unwrap().category_error.as_deref(),
         Some(super::write::SAMPLE_DATA)
     );
-    assert_eq!(description.menu, None);
+    // The cell editor stays open as it was (SLI-153): a failed save keeps
+    // what the user did, and the footer says it didn't save.
+    assert_eq!(
+        description.menu.map(|menu| menu.menu),
+        Some(Menu::Row(fixture::id("txn-bluebottle-09")))
+    );
+    // The footer says so, with no Try again: ↵ in the editor is the retry.
+    assert!(shows("ledger-footer-failed-text", cx));
+    assert!(!shows("ledger-footer-failed-action", cx));
 }
 
 // The database ---------------------------------------------------------------
@@ -414,7 +430,8 @@ fn a_category_set_in_place_is_saved_through_core(cx: &mut TestAppContext) {
     assert_eq!(row.category, "Eating out");
     assert!(row.selected);
     assert_eq!(description.selected(), [coffee]);
-    assert_eq!(description.bar, None, "one row: no undo bar");
+    // The Ledger offers Undo for one row too (SLI-153).
+    assert_eq!(description.undo_message(), Some("1 set to Eating out"));
 }
 
 #[gpui_kit::test]
@@ -436,13 +453,13 @@ fn a_bulk_categorise_can_be_undone(cx: &mut TestAppContext) {
         describe(&view, cx).undo_message(),
         Some("3 set to Clothing")
     );
-    assert!(shows("undo-change", cx));
+    assert!(shows("ledger-footer-undo", cx));
 
-    click("undo-change", cx);
+    click("ledger-footer-undo", cx);
     for id in &ids {
         assert_eq!(scratch.category(*id), None);
     }
-    assert!(!shows("undo-change", cx));
+    assert!(!shows("ledger-footer-undo", cx));
     assert!(
         bulk_bar(&view, cx),
         "the three are still selected: the bulk-action bar is back"
@@ -582,6 +599,7 @@ fn draft_status(
 fn a_two_way_split_is_one_edit_and_add_line(cx: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (view, cx) = open_database(cx, &scratch);
+    pin(&view, cx);
     let amazon = scratch.rows[3];
     click(row_id(amazon), cx);
     assert!(shows("split", cx), "an unsplit row offers Split");
@@ -655,6 +673,7 @@ fn an_unbalanced_split_isnt_saved_and_leaving_the_row_drops_it(cx: &mut TestAppC
         .unwrap();
     }
     let (view, cx) = open_database(cx, &scratch);
+    pin(&view, cx);
     click(row_id(amazon), cx);
     assert_eq!(
         cx.update(|_, cx| view.read(cx).editor.split.as_ref().unwrap().lines.len()),
@@ -697,6 +716,7 @@ fn an_unbalanced_split_isnt_saved_and_leaving_the_row_drops_it(cx: &mut TestAppC
 fn tags_are_created_from_the_menu_and_toggled(cx: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (view, cx) = open_database(cx, &scratch);
+    pin(&view, cx);
     let amazon = scratch.rows[3];
     click(row_id(amazon), cx);
 
@@ -808,15 +828,15 @@ fn the_note_and_the_name_are_kept_when_the_row_is_left(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn only_a_suggested_pairs_legs_are_marked(cx: &mut TestAppContext) {
+fn only_a_confirmed_pairs_legs_look_like_transfers(cx: &mut TestAppContext) {
+    // A suggested pair's legs count by their own category until the pair
+    // is confirmed, and wear the suggested-transfer marker (SLI-153, Pablo
+    // point 8).
     use orre_core::transfer::TransferStatus;
 
     let (view, cx) = open_fixture(cx);
     let (out, inn) = fixture::transfer_ids();
-    let glyphs = |cx: &mut VisualTestContext| {
-        cx.update(|window, _| window.find_all("suggested-transfer").len())
-    };
-    let marked = |status: TransferStatus, cx: &mut VisualTestContext| {
+    let transfers = |status: TransferStatus, cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
                 view.show_fixture(fixture::transfer_register(status), cx)
@@ -826,53 +846,27 @@ fn only_a_suggested_pairs_legs_are_marked(cx: &mut TestAppContext) {
         let description = describe(&view, cx);
         let leg = |id| {
             let row = description.row(id).expect("the pair's leg is listed");
-            (row.suggested_transfer, row.transfer)
+            (row.transfer, row.suggested_transfer)
         };
         (leg(out), leg(inn))
     };
-
+    let (transfer, suggested) = ((true, false), (false, true));
+    let neither = (false, false);
     assert_eq!(
-        marked(TransferStatus::Suggested, cx),
-        ((true, false), (true, false)),
-        "a suggested pair counts, so its legs are marked and not dimmed as transfers"
+        transfers(TransferStatus::Suggested, cx),
+        (suggested, suggested)
     );
-    assert_eq!(glyphs(cx), 2, "each leg draws the ⇄ in `warning`");
     assert_eq!(
-        marked(TransferStatus::Confirmed, cx),
-        ((false, true), (false, true)),
-        "a confirmed pair's legs look like transfers"
+        transfers(TransferStatus::Confirmed, cx),
+        (transfer, transfer)
     );
-    assert_eq!(glyphs(cx), 0);
-    assert_eq!(
-        marked(TransferStatus::Rejected, cx),
-        ((false, false), (false, false)),
-        "a rejected pair shows nothing"
-    );
-    let plain = describe(&view, cx);
-    assert!(
-        plain.rows().all(|row| !row.suggested_transfer),
-        "no other row is marked"
-    );
-
-    cx.update(|_, cx| {
-        view.update(cx, |view, cx| {
-            view.show_fixture(fixture::suggested_transfer_with_an_excluded_leg(), cx);
-            view.set_excluded(true, cx);
-        })
-    });
-    redraw(cx);
-    let excluded = describe(&view, cx);
-    let suggested = |id| excluded.row(id).expect("listed").suggested_transfer;
-    assert_eq!(
-        (suggested(out), suggested(inn)),
-        (false, true),
-        "an excluded leg doesn't count, so it isn't marked as counted until confirmed"
-    );
+    assert_eq!(transfers(TransferStatus::Rejected, cx), (neither, neither));
 }
 
 #[gpui_kit::test]
 fn a_transfer_has_no_split_section_and_the_fixture_cant_split(cx: &mut TestAppContext) {
     let (view, cx) = open_fixture(cx);
+    pin(&view, cx);
     click(row_id(fixture::id("txn-rainy-day-09")), cx);
     assert!(!shows("split", cx));
     assert!(
@@ -923,6 +917,7 @@ fn a_note_the_field_cant_hold_isnt_rewritten_unless_edited(cx: &mut TestAppConte
 fn a_balanced_split_typed_but_not_left_is_saved_when_the_row_is(cx: &mut TestAppContext) {
     let scratch = Scratch::new();
     let (view, cx) = open_database(cx, &scratch);
+    pin(&view, cx);
     let amazon = scratch.rows[3];
     click(row_id(amazon), cx);
     click("split", cx);
@@ -952,8 +947,8 @@ fn a_balanced_split_typed_but_not_left_is_saved_when_the_row_is(cx: &mut TestApp
 #[gpui_kit::test]
 fn the_description_reads_the_screen_in_full(cx: &mut TestAppContext) {
     use super::describe::{
-        Action, ChipDescription, DayDescription, FieldDescription, InspectorDescription,
-        OneDescription, RowDescription, ToolbarDescription,
+        Action, ChipDescription, FieldDescription, InspectorDescription, OneDescription,
+        RowDescription, ToolbarDescription,
     };
 
     let (view, cx) = open_fixture(cx);
@@ -973,18 +968,13 @@ fn the_description_reads_the_screen_in_full(cx: &mut TestAppContext) {
         counts_as: None,
         transfer: false,
         suggested_transfer: false,
-        excluded: false,
+        original: None,
+        excluded: None,
         account: Some("Current account".to_owned()),
         amount: amount.to_owned(),
-        original: None,
         selected,
         keyboard: selected,
         marked: false,
-    };
-    let day = |heading: &str, row: RowDescription| DayDescription {
-        heading: heading.to_owned(),
-        net: row.amount.clone(),
-        rows: vec![row],
     };
     let field = |label, value: &str, locked| FieldDescription {
         label,
@@ -1009,13 +999,13 @@ fn the_description_reads_the_screen_in_full(cx: &mut TestAppContext) {
             sort: orre_core::reporting::register::Sort::Default,
             focused_column: None,
             empty: None,
-            flat: Vec::new(),
-            days: vec![
-                day("Mon 9 Nov", pret("txn-pret-09", "−£6.45", true)),
-                day("Thu 5 Nov", pret("txn-pret-05", "−£7.15", false)),
-                day("Wed 4 Nov", pret("txn-pret-04", "−£5.15", false)),
+            rows: vec![
+                pret("txn-pret-09", "−£6.45", true),
+                pret("txn-pret-05", "−£7.15", false),
+                pret("txn-pret-04", "−£5.15", false),
             ],
             menu: None,
+            side_pane: false,
             inspector: InspectorDescription::One(Box::new(OneDescription {
                 title: "Pret A Manger".to_owned(),
                 figure: "−£6.45".to_owned(),
@@ -1042,7 +1032,7 @@ fn the_description_reads_the_screen_in_full(cx: &mut TestAppContext) {
                 Action::keyed("Move to the last row", "end", true),
                 Action::keyed("Move the keyboard row up", "secondary-up", true),
                 Action::keyed("Move the keyboard row down", "secondary-down", true),
-                Action::keyed("Add or remove the keyboard row", "space", true),
+                Action::keyed("Select or deselect the focused row", "x", true),
                 Action::keyed("Set the category", "enter", true),
                 Action::keyed("Clear the selection", "escape", true),
                 Action::keyed("Clear the filters", "escape", false),
@@ -1085,7 +1075,7 @@ fn the_keys_follow_the_selection_and_the_filters(cx: &mut TestAppContext) {
         Some(BarDescription::Bulk {
             count: "2".to_owned(),
             actions: vec![
-                describe::Action::button("Categorise", true),
+                describe::Action::button("Set category for 2", true),
                 describe::Action::button("Mark as transfer", false),
                 describe::Action::button("Create rule", true),
                 describe::Action::button("Clear selection", true),
@@ -1287,141 +1277,11 @@ fn no_mouse_button_leaves_focus_on_a_column_title(cx: &mut TestAppContext) {
     assert_eq!(open_menu(&view, cx), Some(Menu::Row(pret)));
 }
 
-/// SLI-58: the bulk-action bar floats over the rows, and a pointer click on
-/// one of its actions mustn't reach the row beneath it too. In the shell,
-/// whose table runs down to the bar, the last row lies under Categorise.
-#[gpui_kit::test]
-fn a_click_on_the_bulk_bar_does_not_reach_the_row_beneath(cx: &mut TestAppContext) {
-    setup(cx);
-    cx.update(crate::shell::init);
-    let (shell, cx) = cx.add_window_view(|window, cx| {
-        crate::shell::ShellView::new(crate::shell::View::Ledger, window, cx)
-    });
-    redraw(cx);
-    let view = cx.update(|_, cx| shell.read(cx).transactions().clone());
-    let rows = listed(&view, cx);
-    let ids = rows[..2].to_vec();
-    click(row_id(ids[0]), cx);
-    press("shift-down", cx);
-    assert_eq!(selected(&view, cx), ids);
-    let beneath = cx.update(|window, _| {
-        let at = window.find("bulk-categorise").bounds().center();
-        rows.into_iter().find(|id| {
-            window
-                .try_find(row_id(*id))
-                .is_some_and(|row| row.bounds().contains(&at))
-        })
-    });
-    assert!(beneath.is_some(), "a row lies under Categorise");
-
-    click("bulk-categorise", cx);
-
-    assert_eq!(selected(&view, cx), ids, "the selection is kept");
-    assert_eq!(open_menu(&view, cx), Some(Menu::Bulk));
-}
-
-/// The undo bar floats in the bulk-action bar's slot over the rows: a click
-/// on it mustn't reach the row beneath and replace the selection (SLI-80).
-#[gpui_kit::test]
-fn a_click_on_the_undo_bar_does_not_reach_the_row_beneath(cx: &mut TestAppContext) {
-    setup(cx);
-    cx.update(crate::shell::init);
-    let (shell, cx) = cx.add_window_view(|window, cx| {
-        crate::shell::ShellView::new(crate::shell::View::Ledger, window, cx)
-    });
-    redraw(cx);
-    let view = cx.update(|_, cx| shell.read(cx).transactions().clone());
-    let rows = listed(&view, cx);
-    let keep = rows[0];
-    click(row_id(keep), cx);
-    assert_eq!(selected(&view, cx), [keep]);
-
-    cx.update(|_, cx| {
-        view.update(cx, |view, _| {
-            view.undo = Some(Undo {
-                action: UndoAction::Include(keep),
-                message: "3 set to Clothing".into(),
-            });
-        });
-    });
-    redraw(cx);
-    assert!(shows("undo-dismiss", cx), "the undo bar is showing");
-
-    let beneath = cx.update(|window, _| {
-        let at = window.find("undo-dismiss").bounds().center();
-        rows.iter().copied().find(|id| {
-            window
-                .try_find(row_id(*id))
-                .is_some_and(|row| row.bounds().contains(&at))
-        })
-    });
-    assert!(beneath.is_some(), "a row lies under the undo bar");
-    assert_ne!(
-        beneath,
-        Some(keep),
-        "the selected row is not the one under the bar"
-    );
-
-    click("undo-dismiss", cx);
-
-    assert_eq!(selected(&view, cx), [keep], "the selection is kept");
-}
-
-/// The notification bar floats in the bulk-action bar's slot over the rows: a
-/// click on it mustn't reach the row beneath and replace the selection (SLI-80).
-#[gpui_kit::test]
-fn a_click_on_the_notification_bar_does_not_reach_the_row_beneath(cx: &mut TestAppContext) {
-    setup(cx);
-    cx.update(crate::shell::init);
-    let (shell, cx) = cx.add_window_view(|window, cx| {
-        crate::shell::ShellView::new(crate::shell::View::Ledger, window, cx)
-    });
-    redraw(cx);
-    let view = cx.update(|_, cx| shell.read(cx).transactions().clone());
-    let rows = listed(&view, cx);
-    let keep = rows[0];
-    click(row_id(keep), cx);
-    assert_eq!(selected(&view, cx), [keep]);
-
-    cx.update(|_, cx| {
-        view.update(cx, |view, _| {
-            view.edit_failure = Some(EditFailure {
-                row: keep,
-                place: EditPlace::Details,
-                reason: "Couldn't parse the date".into(),
-            });
-        });
-    });
-    redraw(cx);
-    assert!(
-        shows("notification-dismiss", cx),
-        "the notification bar is showing"
-    );
-
-    let beneath = cx.update(|window, _| {
-        let at = window.find("notification-dismiss").bounds().center();
-        rows.iter().copied().find(|id| {
-            window
-                .try_find(row_id(*id))
-                .is_some_and(|row| row.bounds().contains(&at))
-        })
-    });
-    assert!(beneath.is_some(), "a row lies under the notification bar");
-    assert_ne!(
-        beneath,
-        Some(keep),
-        "the selected row is not the one under the bar"
-    );
-
-    click("notification-dismiss", cx);
-
-    assert_eq!(selected(&view, cx), [keep], "the selection is kept");
-}
-
 #[gpui_kit::test]
 fn tab_reaches_add_tag_in_the_inspector(cx: &mut TestAppContext) {
     let (view, mut cx) = open_rooted(cx);
     let cx = &mut cx;
+    pin(&view, cx);
     click(row_id(fixture::id("txn-pret-09")), cx);
     let tag_focus = view.read_with(cx, |view, _| view.editor.tag_focus.clone());
     let reached = (0..60).any(|_| {
@@ -1480,7 +1340,7 @@ fn enter_and_space_on_a_focused_title_sort_and_cycle(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_command_arrows_move_the_keyboard_row_and_space_adds_it(cx: &mut TestAppContext) {
+fn the_command_arrows_move_the_keyboard_row_and_x_adds_it(cx: &mut TestAppContext) {
     let (view, cx) = open_fixture(cx);
     let order = listed(&view, cx);
     click(row_id(order[0]), cx);
@@ -1496,8 +1356,9 @@ fn the_command_arrows_move_the_keyboard_row_and_space_adds_it(cx: &mut TestAppCo
     );
     assert_eq!(description.keyboard_row(), Some(order[2]));
 
-    // Space adds the keyboard row without the one between.
-    press("space", cx);
+    // X adds the keyboard row without the one between (Space before
+    // SLI-153, which opens the row).
+    press("x", cx);
     assert_eq!(selected(&view, cx), [order[0], order[2]]);
     assert!(bulk_bar(&view, cx));
 
@@ -1506,16 +1367,16 @@ fn the_command_arrows_move_the_keyboard_row_and_space_adds_it(cx: &mut TestAppCo
     assert_eq!(description.selected(), [order[0], order[2]], "⌘↑ too");
     assert_eq!(description.keyboard_row(), Some(order[1]));
 
-    // Space again on a selected row removes it.
+    // X again on a selected row removes it.
     press(&down, cx);
-    press("space", cx);
+    press("x", cx);
     let description = describe(&view, cx);
     assert_eq!(description.selected(), [order[0]]);
     assert!(
         description
             .actions
             .iter()
-            .any(|action| action.label == "Add or remove the keyboard row" && action.enabled)
+            .any(|action| action.label == "Select or deselect the focused row" && action.enabled)
     );
 }
 
@@ -1618,7 +1479,7 @@ fn bulk_categorise_three(
     for id in &ids {
         assert_eq!(scratch.category(*id).as_deref(), Some("shopping.clothing"));
     }
-    assert!(shows("undo-change", cx), "the undo bar shows");
+    assert!(shows("ledger-footer-undo", cx), "the undo bar shows");
     (ids, rule)
 }
 
@@ -1638,7 +1499,7 @@ fn a_click_where_create_rule_was_after_a_bulk_categorise_does_not_undo(cx: &mut 
     let cx = &mut cx;
     let (ids, rule) = bulk_categorise_three(&view, &scratch, cx);
     let at = rule.center();
-    let undo = cx.update(|window, _| window.find("undo-change").bounds());
+    let undo = cx.update(|window, _| window.find("ledger-footer-undo").bounds());
     eprintln!("bulk-rule before: {rule:?}; undo-change after: {undo:?}; click at {at:?}");
     assert!(
         !undo.contains(&at),
@@ -1653,7 +1514,7 @@ fn a_click_where_create_rule_was_after_a_bulk_categorise_does_not_undo(cx: &mut 
         still_categorised(&scratch, &ids),
         "the click undid the change"
     );
-    assert!(shows("undo-change", cx), "the undo bar still shows");
+    assert!(shows("ledger-footer-undo", cx), "the undo bar still shows");
 }
 
 #[gpui_kit::test]
@@ -1667,7 +1528,7 @@ fn enter_and_space_right_after_a_bulk_categorise_do_not_undo_and_focus_is_on_the
     let (rows, undo) = cx.update(|window, cx| {
         (
             view.read(cx).focus.is_focused(window),
-            window.find("undo-change").focused(),
+            window.find("ledger-footer-undo").focused(),
         )
     });
     assert!(rows, "focus is back on the rows");
@@ -1687,228 +1548,9 @@ fn a_deliberate_undo_click_restores_the_transactions(cx: &mut TestAppContext) {
     let (view, mut cx) = open_shell_database(cx, &scratch, 1440.);
     let cx = &mut cx;
     let (ids, _) = bulk_categorise_three(&view, &scratch, cx);
-    click("undo-change", cx);
+    click("ledger-footer-undo", cx);
     for id in &ids {
         assert_eq!(scratch.category(*id), None);
     }
-    assert!(!shows("undo-change", cx));
-}
-
-#[gpui_kit::test]
-fn dismissing_the_undo_bar_keeps_the_categorisation(cx: &mut TestAppContext) {
-    let scratch = Scratch::new();
-    let (view, mut cx) = open_shell_database(cx, &scratch, 1440.);
-    let cx = &mut cx;
-    let (ids, _) = bulk_categorise_three(&view, &scratch, cx);
-    click("undo-dismiss", cx);
-    assert!(!shows("undo-change", cx), "the bar is gone");
-    assert!(still_categorised(&scratch, &ids));
-}
-
-/// At `width`, with a long message, Undo (the left lane's last item) still
-/// ends before the bulk-action bar's right lane begins, and that lane fits
-/// the slot the undo bar keeps clear for it ([`ACTIONS_LANE`]).
-///
-/// [`ACTIONS_LANE`]: crate::ui::bulk_action_bar::ACTIONS_LANE
-fn undo_stays_out_of_the_actions_lane(width: f32, cx: &mut TestAppContext) {
-    use crate::theme::tokens::{size, spacing};
-    use crate::ui::bulk_action_bar::ACTIONS_LANE;
-
-    let scratch = Scratch::new();
-    let (view, mut cx) = open_shell_database(cx, &scratch, width);
-    let cx = &mut cx;
-    let ids = scratch.rows[..3].to_vec();
-    cx.update(|_, cx| view.update(cx, |view, cx| view.select(ids.clone(), cx)));
-    redraw(cx);
-    let actions = cx.update(|window, _| {
-        [
-            "bulk-categorise",
-            "bulk-transfer",
-            "bulk-rule",
-            "bulk-clear",
-        ]
-        .map(|id| window.find(id).bounds())
-    });
-    // The pill around them: 4px padding and a 1px border each side.
-    let edge = spacing::S1 + size::HAIRLINE;
-    let lane_left = actions[0].left() - edge;
-    let lane = actions[3].right() + edge - lane_left;
-    assert!(
-        lane <= ACTIONS_LANE,
-        "the actions lane is {lane:?}, wider than the {ACTIONS_LANE:?} the undo bar keeps clear"
-    );
-
-    cx.update(|_, cx| {
-        view.update(cx, |view, cx| {
-            view.undo = Some(Undo {
-                action: UndoAction::Include(ids[0]),
-                message: "Marked as transfer: Joint household account → Rainy day savings pot"
-                    .into(),
-            });
-            cx.notify();
-        });
-    });
-    redraw(cx);
-    let undo = cx.update(|window, _| window.find("undo-change").bounds());
-    eprintln!("at {width}: bulk actions {actions:?}, lane {lane:?}; undo-change {undo:?}");
-    assert!(
-        undo.right() < lane_left,
-        "Undo {undo:?} reaches the actions lane, from {lane_left:?}"
-    );
-    for action in actions {
-        assert!(
-            !undo.intersects(&action),
-            "Undo {undo:?} overlaps an action that was at {action:?}"
-        );
-    }
-}
-
-#[gpui_kit::test]
-fn at_the_minimum_width_undo_stays_out_of_the_actions_lane(cx: &mut TestAppContext) {
-    undo_stays_out_of_the_actions_lane(f32::from(crate::theme::tokens::size::WINDOW_MIN_WIDTH), cx);
-}
-
-#[gpui_kit::test]
-fn at_1440_a_long_message_keeps_undo_out_of_the_actions_lane(cx: &mut TestAppContext) {
-    undo_stays_out_of_the_actions_lane(1440., cx);
-}
-
-/// The bounds of the element tagged `selector` with a test-only
-/// `debug_selector`.
-fn tagged(
-    selector: &'static str,
-    cx: &mut VisualTestContext,
-) -> gpui_kit::Bounds<gpui_kit::Pixels> {
-    cx.debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} is drawn"))
-}
-
-/// The width `text` takes set in the BODY role, unclipped.
-fn natural_body_width(text: &str, cx: &mut VisualTestContext) -> gpui_kit::Pixels {
-    use crate::theme::tokens::typography;
-    use gpui_kit::{Font, SharedString, TextRun};
-    let text = SharedString::from(text.to_owned());
-    cx.update(move |window, _| {
-        let role = typography::BODY;
-        let font = Font {
-            family: role.family.into(),
-            weight: role.weight,
-            ..window.text_style().font()
-        };
-        let run = TextRun {
-            len: text.len(),
-            font,
-            color: window.text_style().color,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        window
-            .text_system()
-            .shape_line(text, role.size, &[run], None)
-            .width
-    })
-}
-
-/// Shows `message` in the undo bar at the minimum width, and returns the
-/// bounds of the message row, its prefix, its category, Undo and the right
-/// slot.
-fn undo_message_at_1280(
-    message: &'static str,
-    cx: &mut TestAppContext,
-) -> (VisualTestContext, [gpui_kit::Bounds<gpui_kit::Pixels>; 5]) {
-    let scratch = Scratch::new();
-    let (view, mut cx) = open_shell_database(
-        cx,
-        &scratch,
-        f32::from(crate::theme::tokens::size::WINDOW_MIN_WIDTH),
-    );
-    let id = scratch.rows[0];
-    cx.update(|_, cx| {
-        view.update(cx, |view, cx| {
-            view.undo = Some(Undo {
-                action: UndoAction::Include(id),
-                message: message.into(),
-            });
-            cx.notify();
-        });
-    });
-    redraw(&mut cx);
-    let row = tagged("undo-message", &mut cx);
-    let prefix = tagged("undo-message-prefix", &mut cx);
-    let category = tagged("undo-message-category", &mut cx);
-    let right = tagged("undo-right-lane", &mut cx);
-    let undo = cx.update(|window, _| window.find("undo-change").bounds());
-    let w = |b: gpui_kit::Bounds<gpui_kit::Pixels>| f32::from(b.size.width);
-    eprintln!(
-        "{message:?} at 1280: message row {}, prefix {}, category {}, Undo {} (x {}..{}), right slot from x {}",
-        w(row),
-        w(prefix),
-        w(category),
-        w(undo),
-        f32::from(undo.left()),
-        f32::from(undo.right()),
-        f32::from(right.left()),
-    );
-    (cx, [row, prefix, category, undo, right])
-}
-
-/// SLI-166 round 4: at the narrowest window the message takes what's left;
-/// "12 set to" always shows in full and only the category is cut short.
-#[gpui_kit::test]
-fn at_1280_a_long_category_keeps_the_count_and_set_to_visible(cx: &mut TestAppContext) {
-    let (mut cx, [_, prefix, category, undo, right]) =
-        undo_message_at_1280("12 set to Repairs and maintenance", cx);
-    let cx = &mut cx;
-    let prefix_natural = natural_body_width("12 set to ", cx);
-    let category_natural = natural_body_width("Repairs and maintenance", cx);
-    eprintln!("natural: prefix {prefix_natural:?}, category {category_natural:?}");
-    assert!(
-        (f32::from(prefix.size.width) - f32::from(prefix_natural)).abs() <= 1.,
-        "the prefix is {:?}, not its natural {prefix_natural:?}",
-        prefix.size.width
-    );
-    assert!(
-        category.size.width < category_natural,
-        "the category is cut short"
-    );
-    assert!(
-        category.right() <= undo.left(),
-        "the category ends before Undo"
-    );
-    assert!(
-        undo.right() < right.left(),
-        "Undo ends before the right slot"
-    );
-}
-
-/// The short message, for the record: nothing is cut.
-#[gpui_kit::test]
-fn at_1280_a_short_category_shows_in_full(cx: &mut TestAppContext) {
-    let (mut cx, [_, prefix, category, undo, right]) =
-        undo_message_at_1280("3 set to Clothing", cx);
-    let cx = &mut cx;
-    let prefix_natural = natural_body_width("3 set to ", cx);
-    let category_natural = natural_body_width("Clothing", cx);
-    eprintln!("natural: prefix {prefix_natural:?}, category {category_natural:?}");
-    assert!((f32::from(prefix.size.width) - f32::from(prefix_natural)).abs() <= 1.);
-    assert!((f32::from(category.size.width) - f32::from(category_natural)).abs() <= 1.);
-    assert!(undo.right() < right.left());
-}
-
-/// Hovering the message shows it in full, category and all.
-#[gpui_kit::test]
-fn hovering_the_undo_message_shows_it_in_full(cx: &mut TestAppContext) {
-    let (mut cx, [row, ..]) = undo_message_at_1280("12 set to Repairs and maintenance", cx);
-    let cx = &mut cx;
-    let shown = || crate::ui::undo_bar::SHOWN_TIP.with(|tip| tip.borrow().clone());
-    assert_eq!(shown(), None, "no tip yet");
-    cx.simulate_mouse_move(row.center(), None, Modifiers::none());
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(1));
-    redraw(cx);
-    assert_eq!(
-        shown().as_deref(),
-        Some("12 set to Repairs and maintenance")
-    );
+    assert!(!shows("ledger-footer-undo", cx));
 }

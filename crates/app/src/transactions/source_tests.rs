@@ -156,7 +156,7 @@ pub(super) fn open_database<'a>(
     setup(cx);
     let store = TransactionStore::new(scratch.path.clone());
     let (view, cx) = cx.add_window_view(move |window, cx| {
-        TransactionsView::new(Source::Database(store), window, cx)
+        TransactionsView::new(Source::Database(store), window, cx).pinned()
     });
     redraw(cx);
     (view, cx)
@@ -202,8 +202,8 @@ pub(super) fn open_dialog<D: 'static + gpui_kit::Render>(
 #[gpui_kit::test]
 fn the_excluded_chip_shows_excluded_rows_in_their_days(cx: &mut TestAppContext) {
     setup(cx);
-    let (view, cx) =
-        cx.add_window_view(|window, cx| TransactionsView::new(Source::Fixture, window, cx));
+    let (view, cx) = cx
+        .add_window_view(|window, cx| TransactionsView::new(Source::Fixture, window, cx).pinned());
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.show_fixture(fixture::excluded_register(), cx)
@@ -211,13 +211,18 @@ fn the_excluded_chip_shows_excluded_rows_in_their_days(cx: &mut TestAppContext) 
     });
     redraw(cx);
     let odeon = fixture::id("txn-odeon-07");
+    // The day's net as the listing counts it (the register draws no day
+    // headers since SLI-153; the rule holds in the data).
     let saturday_net = |cx: &mut VisualTestContext| {
-        describe(&view, cx)
-            .days
-            .into_iter()
-            .find(|day| day.heading == "Sat 7 Nov")
-            .map(|day| day.net)
-            .unwrap()
+        cx.update(|_, cx| {
+            let view = view.read(cx);
+            view.listing
+                .days
+                .iter()
+                .find(|day| day.date == chrono::NaiveDate::from_ymd_opt(2026, 11, 7).unwrap())
+                .map(|day| present::net(&day.net))
+                .unwrap()
+        })
     };
     assert!(!listed(&view, cx).contains(&odeon), "hidden by default");
     let net = saturday_net(cx);
@@ -234,10 +239,7 @@ fn the_excluded_chip_shows_excluded_rows_in_their_days(cx: &mut TestAppContext) 
     click("filter-excluded", cx);
     let description = describe(&view, cx);
     let row = description.row(odeon).unwrap();
-    assert_eq!(
-        (row.category.as_str(), row.excluded),
-        ("Excluded · Bank error", true)
-    );
+    assert_eq!(row.excluded.as_deref(), Some("Excluded · Bank error"));
     assert!(description.toolbar.chips[4].active);
     assert_eq!(
         saturday_net(cx),
@@ -342,7 +344,7 @@ fn excluding_hides_the_row_and_undo_includes_it_again(cx: &mut TestAppContext) {
     );
     assert_eq!(cx.update(|_, cx| view.read(cx).counts().excluded), 1);
 
-    click("undo-change", cx);
+    click("ledger-footer-undo", cx);
     assert_eq!(scratch.excluded(odeon), None);
     assert!(listed(&view, cx).contains(&odeon));
     assert_eq!(selected(&view, cx), [odeon], "back where the user left it");
@@ -633,12 +635,12 @@ fn an_edit_that_fails_as_the_row_is_left_is_said_in_the_failure_bar(cx: &mut Tes
         failure(cx).as_deref(),
         Some("Couldn't save the change to Corner shop")
     );
-    assert!(shows("edit-failure-show", cx));
+    assert!(shows("ledger-footer-failed-action", cx));
     assert_eq!(manual::get(&scratch.db(), shop).unwrap().date, day(8));
     assert_eq!(selected(&view, cx), [scratch.imported[2]]);
 
     // Show goes back to the row and says why under its fields.
-    click("edit-failure-show", cx);
+    click("ledger-footer-failed-action", cx);
     assert_eq!(selected(&view, cx), [shop]);
     assert_eq!(failure(cx), None);
     let (place, error) = inspector_error(&view, cx).unwrap();
@@ -650,13 +652,7 @@ fn an_edit_that_fails_as_the_row_is_left_is_said_in_the_failure_bar(cx: &mut Tes
     click(row_id(scratch.imported[2]), cx);
     assert_eq!(failure(cx), None);
 
-    // The bar can be dismissed, and goes when the selection moves.
-    click(row_id(shop), cx);
-    bad_date(cx);
-    click(row_id(scratch.imported[2]), cx);
-    assert!(failure(cx).is_some());
-    click("notification-dismiss", cx);
-    assert_eq!(failure(cx), None);
+    // The failure goes when the selection moves.
     click(row_id(shop), cx);
     bad_date(cx);
     click(row_id(scratch.imported[2]), cx);
@@ -770,7 +766,7 @@ fn a_superseded_row_is_labelled_and_has_nothing_to_change(cx: &mut TestAppContex
     setup(cx);
     let store = TransactionStore::new(path);
     let (view, cx) = cx.add_window_view(move |window, cx| {
-        TransactionsView::new(Source::Database(store), window, cx)
+        TransactionsView::new(Source::Database(store), window, cx).pinned()
     });
     redraw(cx);
     let old = TransactionId::new(1);
@@ -779,8 +775,8 @@ fn a_superseded_row_is_labelled_and_has_nothing_to_change(cx: &mut TestAppContex
     click("filter-excluded", cx);
     let row = describe(&view, cx).row(old).unwrap().clone();
     assert_eq!(
-        (row.category.as_str(), row.excluded),
-        ("Excluded · Replaced by correction", true)
+        row.excluded.as_deref(),
+        Some("Excluded · Replaced by correction")
     );
     click(row_id(old), cx);
     assert!(!shows("include-again", cx));
