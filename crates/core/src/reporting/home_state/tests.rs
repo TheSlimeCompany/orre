@@ -1,9 +1,12 @@
 use crate::budget::{self, BudgetGroup, NewBudget};
 use crate::category::assign;
+use crate::checks;
 use crate::db::Database;
+use crate::duplicate::{self, DuplicateWindow, MergeRequest};
 use crate::exclusion::ExclusionReason;
-use crate::id::TransactionId;
-use crate::inbox::{self, NewSuggestion, SuggestionKind};
+use crate::id::{AccountId, DuplicateCandidateId, TransactionId};
+use crate::inbox::{self, ApproveOptions, NewSuggestion, Payload, SuggestionId, SuggestionKind};
+use crate::link;
 use crate::mcp_client::ClientName;
 use crate::money::Currency;
 use crate::reporting::budget_status::budget_status;
@@ -776,4 +779,887 @@ fn the_read_writes_nothing() {
     assert_eq!(snapshot(&ledger.db), before, "home_overview");
     opening_home_overview(&reader, &query).unwrap();
     assert_eq!(snapshot(&ledger.db), before, "opening_home_overview");
+}
+
+// The review count -------------------------------------------------------------
+
+fn review(ledger: &TestLedger, month: &str) -> ReviewCount {
+    review_count(&ledger.reader(), period(month)).unwrap()
+}
+
+/// A pending suggestion from an AI client.
+fn ai(ledger: &mut TestLedger, kind: SuggestionKind, payload: serde_json::Value) -> SuggestionId {
+    inbox::file_suggestion(
+        &mut ledger.db,
+        &ClientName::new("claude-code").unwrap(),
+        &NewSuggestion {
+            kind,
+            payload,
+            rationale: None,
+        },
+    )
+    .unwrap()
+    .id
+}
+
+fn categorisation(row: TransactionId, category: &str) -> serde_json::Value {
+    serde_json::json!({"items": [{"transaction_id": row, "category": category}]})
+}
+
+/// An AI client's pending suggestion to give `row` `category`.
+fn ai_category(ledger: &mut TestLedger, row: TransactionId, category: &str) -> SuggestionId {
+    ai(
+        ledger,
+        SuggestionKind::Categorization,
+        categorisation(row, category),
+    )
+}
+
+/// The same, filed by Orre itself.
+fn own_category(ledger: &TestLedger, row: TransactionId, category: &str) -> SuggestionId {
+    own(
+        ledger,
+        SuggestionKind::Categorization,
+        categorisation(row, category),
+    )
+}
+
+/// A pending suggestion filed by Orre itself.
+fn own(ledger: &TestLedger, kind: SuggestionKind, payload: serde_json::Value) -> SuggestionId {
+    let payload = Payload::parse(kind, &payload).unwrap();
+    inbox::file_in(ledger.db.conn(), inbox::ORRE_SOURCE, &payload, None)
+        .unwrap()
+        .id
+}
+
+/// A manual row and an imported one alike on `day`, recorded as an open
+/// pair by a scan: (the pair, the manual row, the imported row).
+fn pair(
+    ledger: &mut TestLedger,
+    account: AccountId,
+    day: &str,
+    minor: i64,
+    categories: (Option<&str>, Option<&str>),
+) -> (DuplicateCandidateId, TransactionId, TransactionId) {
+    let manual = ledger.row(account, day, minor, categories.0);
+    ledger.start_importing();
+    let imported = ledger.row(account, day, minor, categories.1);
+    ledger.stop_importing();
+    let found = duplicate::scan(&mut ledger.db, None, DuplicateWindow::default()).unwrap();
+    assert_eq!(found.len(), 1);
+    (found[0].id, manual, imported)
+}
+
+/// A categorised purchase claimed back.
+fn claim(ledger: &mut TestLedger, account: AccountId, day: &str, minor: i64) -> TransactionId {
+    let row = ledger.row_at(
+        account,
+        day,
+        minor,
+        Some("shopping"),
+        Some("Trainline"),
+        "TRAIN",
+    );
+    ledger.claim_back(row);
+    row
+}
+
+/// Money in from an employer: never the refund of a claim (another
+/// merchant), so `link::suggest` matches it to claims.
+fn payment(
+    ledger: &mut TestLedger,
+    account: AccountId,
+    day: &str,
+    minor: i64,
+    category: Option<&str>,
+) -> TransactionId {
+    ledger.row_at(
+        account,
+        day,
+        minor,
+        category,
+        Some("Acme Ltd"),
+        "ACME EXPENSES",
+    )
+}
+
+fn sum(count: ReviewCount) -> usize {
+    count.suggestions
+        + count.uncategorised
+        + count.duplicates
+        + count.balance_checks
+        + count.reimbursement_matches
+}
+
+/// One of each kind in November, no row counted twice: an AI client's
+/// category for an uncategorised row (a suggestion, not a row), a plain
+/// uncategorised row, an open pair of categorised rows, a failing balance
+/// check, and a payment suggested against a claim (a match, and a row).
+fn busy() -> TestLedger {
+    let mut ledger = TestLedger::new();
+    let current = ledger.account("Current", Currency::GBP);
+    let savings = ledger.account("Savings", Currency::GBP);
+    let suggested = ledger.row(current, "2026-11-02", -1_250, None);
+    ai_category(&mut ledger, suggested, "food");
+    ledger.row(current, "2026-11-05", -750, None);
+    pair(
+        &mut ledger,
+        current,
+        "2026-11-08",
+        -2_345,
+        (Some("food"), Some("food")),
+    );
+    ledger.balance(savings, "2026-11-01", 0);
+    ledger.balance(savings, "2026-11-20", 1);
+    claim(&mut ledger, current, "2026-11-10", -3_860);
+    payment(&mut ledger, current, "2026-11-12", 3_860, None);
+    link::suggest(&mut ledger.db).unwrap();
+    ledger
+}
+
+#[test]
+fn review_count_is_zero_for_empty_books() {
+    let mut ledger = TestLedger::new();
+    assert_eq!(review(&ledger, "2026-11"), ReviewCount::default());
+    ledger.account("Current", Currency::GBP);
+    let count = review(&ledger, "2026-11");
+    assert_eq!(count, ReviewCount::default());
+    assert_eq!(count.total(), 0);
+}
+
+#[test]
+fn each_kind_alone_adds_its_own_count() {
+    let none = ReviewCount::default();
+
+    let mut ledger = TestLedger::new();
+    let account = ledger.account("Current", Currency::GBP);
+    let row = ledger.row(account, "2026-11-02", -1_000, Some("food"));
+    ai_category(&mut ledger, row, "shopping");
+    let count = review(&ledger, "2026-11");
+    assert_eq!(
+        count,
+        ReviewCount {
+            suggestions: 1,
+            ..none
+        }
+    );
+    assert_eq!(count.total(), 1);
+
+    let mut ledger = TestLedger::new();
+    let account = ledger.account("Current", Currency::GBP);
+    ledger.row(account, "2026-11-02", -1_000, None);
+    let count = review(&ledger, "2026-11");
+    assert_eq!(
+        count,
+        ReviewCount {
+            uncategorised: 1,
+            ..none
+        }
+    );
+    assert_eq!(count.total(), 1);
+
+    let mut ledger = TestLedger::new();
+    let account = ledger.account("Current", Currency::GBP);
+    pair(
+        &mut ledger,
+        account,
+        "2026-11-02",
+        -1_000,
+        (Some("food"), Some("food")),
+    );
+    let count = review(&ledger, "2026-11");
+    assert_eq!(
+        count,
+        ReviewCount {
+            duplicates: 1,
+            ..none
+        }
+    );
+    assert_eq!(count.total(), 1);
+
+    let mut ledger = TestLedger::new();
+    let account = ledger.account("Current", Currency::GBP);
+    ledger.balance(account, "2026-11-01", 0);
+    ledger.balance(account, "2026-11-20", 1);
+    let count = review(&ledger, "2026-11");
+    assert_eq!(
+        count,
+        ReviewCount {
+            balance_checks: 1,
+            ..none
+        }
+    );
+    assert_eq!(count.total(), 1);
+
+    let mut ledger = TestLedger::new();
+    let account = ledger.account("Current", Currency::GBP);
+    claim(&mut ledger, account, "2026-11-02", -3_860);
+    payment(&mut ledger, account, "2026-11-09", 3_860, Some("income"));
+    link::suggest(&mut ledger.db).unwrap();
+    let count = review(&ledger, "2026-11");
+    assert_eq!(
+        count,
+        ReviewCount {
+            reimbursement_matches: 1,
+            ..none
+        }
+    );
+    assert_eq!(count.total(), 1);
+}
+
+#[test]
+fn all_five_together_add_up() {
+    let ledger = busy();
+    let count = review(&ledger, "2026-11");
+    assert_eq!(
+        count,
+        ReviewCount {
+            suggestions: 1,
+            uncategorised: 2,
+            duplicates: 1,
+            balance_checks: 1,
+            reimbursement_matches: 1,
+        }
+    );
+    assert_eq!(count.total(), 6);
+    assert_eq!(count.total(), sum(count));
+}
+
+#[test]
+fn only_pending_suggestions_from_ai_clients_count() {
+    let mut ledger = TestLedger::new();
+    let account = ledger.account("Current", Currency::GBP);
+    let a = ledger.row(account, "2026-11-02", -1_000, Some("food"));
+    let b = ledger.row(account, "2026-11-03", -2_000, Some("food"));
+    own_category(&ledger, a, "food.groceries");
+    assert_eq!(review(&ledger, "2026-11"), ReviewCount::default());
+
+    let first = ai_category(&mut ledger, a, "shopping");
+    let second = ai_category(&mut ledger, b, "shopping");
+    assert_eq!(review(&ledger, "2026-11").total(), 2);
+    inbox::approve(&mut ledger.db, first, ApproveOptions::default()).unwrap();
+    assert_eq!(review(&ledger, "2026-11").total(), 1);
+    inbox::reject(&mut ledger.db, second, None).unwrap();
+    assert_eq!(review(&ledger, "2026-11").total(), 0);
+    // Undoing the approval leaves it approved.
+    inbox::undo_approval(&mut ledger.db, first).unwrap();
+    assert_eq!(review(&ledger, "2026-11"), ReviewCount::default());
+}
+
+#[test]
+fn closed_pairs_add_nothing_and_a_reopened_one_adds_one() {
+    let mut ledger = TestLedger::new();
+    let account = ledger.account("Current", Currency::GBP);
+    let both = (Some("food"), Some("food"));
+    let (merged, ..) = pair(&mut ledger, account, "2026-11-03", -1_000, both);
+    let (dismissed, ..) = pair(&mut ledger, account, "2026-11-10", -2_000, both);
+    assert_eq!(review(&ledger, "2026-11").duplicates, 2);
+    let preview = duplicate::merge_preview(&ledger.db, &[MergeRequest::new(merged)]).unwrap();
+    duplicate::merge(&mut ledger.db, &preview).unwrap();
+    assert_eq!(review(&ledger, "2026-11").duplicates, 1);
+    duplicate::dismiss(&mut ledger.db, dismissed).unwrap();
+    assert_eq!(review(&ledger, "2026-11"), ReviewCount::default());
+    duplicate::reopen(&mut ledger.db, dismissed).unwrap();
+    assert_eq!(
+        review(&ledger, "2026-11"),
+        ReviewCount {
+            duplicates: 1,
+            ..ReviewCount::default()
+        }
+    );
+}
+
+#[test]
+fn passing_checks_add_nothing_and_two_failing_add_two() {
+    let mut ledger = TestLedger::new();
+    let account = ledger.account("Current", Currency::GBP);
+    ledger.row(account, "2026-11-02", -100, Some("food"));
+    ledger.balance(account, "2026-11-01", 0);
+    ledger.balance(account, "2026-11-03", -100);
+    assert_eq!(review(&ledger, "2026-11"), ReviewCount::default());
+    ledger.balance(account, "2026-11-10", 5_000);
+    ledger.balance(account, "2026-11-12", 7_000);
+    let count = review(&ledger, "2026-11");
+    assert_eq!(
+        count,
+        ReviewCount {
+            balance_checks: 2,
+            ..ReviewCount::default()
+        }
+    );
+    assert_eq!(count.balance_checks, checks::failing(&ledger.db).unwrap());
+}
+
+#[test]
+fn owed_counts_one_per_suggested_payment() {
+    let mut ledger = TestLedger::new();
+    let account = ledger.account("Current", Currency::GBP);
+    // An outstanding claim, and someone who owes: nothing to match.
+    claim(&mut ledger, account, "2026-11-01", -999);
+    let shared = ledger.row(account, "2026-11-02", -2_000, Some("food"));
+    ledger.share(shared, -1_000);
+    link::suggest(&mut ledger.db).unwrap();
+    let queue = link::owed::queue(&ledger.db).unwrap();
+    assert_eq!((queue.claims.len(), queue.people.len()), (1, 1));
+    assert_eq!(review(&ledger, "2026-11"), ReviewCount::default());
+
+    // One payment suggested against two claims.
+    claim(&mut ledger, account, "2026-11-03", -3_860);
+    claim(&mut ledger, account, "2026-11-04", -11_200);
+    payment(&mut ledger, account, "2026-11-09", 15_060, Some("income"));
+    link::suggest(&mut ledger.db).unwrap();
+    let queue = link::owed::queue(&ledger.db).unwrap();
+    assert_eq!(queue.matches.len(), 1);
+    assert_eq!(queue.matches[0].links.len(), 2);
+    assert_eq!(
+        review(&ledger, "2026-11"),
+        ReviewCount {
+            reimbursement_matches: 1,
+            ..ReviewCount::default()
+        }
+    );
+}
+
+#[test]
+fn the_rows_part_is_the_periods_rows_to_review() {
+    let mut ledger = TestLedger::new();
+    let current = ledger.account("Current", Currency::GBP);
+    let savings = ledger.account("Savings", Currency::GBP);
+    let split = ledger.row(current, "2026-11-03", -1_000, None);
+    ledger.split(split, &[(-600, None), (-400, None)]);
+    let out = ledger.row(current, "2026-11-04", -5_000, None);
+    let into = ledger.row(savings, "2026-11-04", 5_000, None);
+    ledger.transfer(out, into);
+    let purchase = ledger.row(current, "2026-11-05", -4_000, Some("shopping"));
+    let inflow = ledger.row(current, "2026-11-10", 4_000, None);
+    ledger.refund(inflow, purchase, 4_000);
+    for day in ["2026-10-20", "2026-11-20", "2026-12-01"] {
+        ledger.row(current, day, -300, None);
+    }
+    assert_eq!(review(&ledger, "2026-11").uncategorised, 1);
+    let months = ["2026-10", "2026-11", "2026-12", "2027-01"];
+    for month in months {
+        assert_eq!(
+            review(&ledger, month).uncategorised,
+            to_review_in(&ledger, month)
+        );
+    }
+    setting::set_month_start(&mut ledger.db, on(15)).unwrap();
+    for month in months {
+        assert_eq!(
+            review(&ledger, month).uncategorised,
+            to_review_in(&ledger, month)
+        );
+    }
+}
+
+#[test]
+fn the_other_kinds_cover_all_time() {
+    let mut ledger = TestLedger::new();
+    let current = ledger.account("Current", Currency::GBP);
+    let savings = ledger.account("Savings", Currency::GBP);
+    let old = ledger.row(current, "2026-08-02", -1_000, Some("food"));
+    ai_category(&mut ledger, old, "shopping");
+    pair(
+        &mut ledger,
+        current,
+        "2026-08-08",
+        -2_345,
+        (Some("food"), Some("food")),
+    );
+    ledger.balance(savings, "2026-08-01", 0);
+    ledger.balance(savings, "2026-08-20", 1);
+    claim(&mut ledger, current, "2026-08-10", -3_860);
+    payment(&mut ledger, current, "2026-08-12", 3_860, Some("income"));
+    link::suggest(&mut ledger.db).unwrap();
+    let all_time = ReviewCount {
+        suggestions: 1,
+        duplicates: 1,
+        balance_checks: 1,
+        reimbursement_matches: 1,
+        ..ReviewCount::default()
+    };
+    for month in ["2026-07", "2026-08", "2026-11", "2027-01"] {
+        assert_eq!(review(&ledger, month), all_time, "{month}");
+    }
+}
+
+#[test]
+fn to_review_and_home_stay_rows_only() {
+    let ledger = busy();
+    let reader = ledger.reader();
+    // The row with an AI category is still one of Home's Uncategorised.
+    assert_eq!(to_review_in(&ledger, "2026-11"), 3);
+    let count = review_count(&reader, period("2026-11")).unwrap();
+    assert_eq!(count.uncategorised, 2);
+
+    let read = home_overview(&reader, &query("2026-11", "2026-11-18")).unwrap();
+    assert_eq!(read.home.to_review, 3);
+    assert_eq!(read.home.review, count);
+    let read = home_overview(&reader, &query("2026-10", "2026-11-18")).unwrap();
+    assert_eq!(read.home.to_review, 0);
+    assert_eq!(
+        read.home.review,
+        review_count(&reader, period("2026-10")).unwrap()
+    );
+    // December has no rows yet: the opening read lands on November.
+    let read = opening_home_overview(&reader, &query("2026-12", "2026-12-03")).unwrap();
+    assert_eq!(read.home.period, period("2026-11"));
+    assert_eq!(read.home.to_review, 3);
+    assert_eq!(read.home.review, count);
+}
+
+/// Every schema object, as stored.
+fn schema(db: &Database) -> Vec<Vec<String>> {
+    db.conn()
+        .prepare("SELECT type, name, tbl_name, coalesce(sql, '') FROM sqlite_master ORDER BY name")
+        .unwrap()
+        .query_map([], |row| (0..4).map(|i| row.get(i)).collect())
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+#[test]
+fn the_review_count_writes_nothing() {
+    let ledger = busy();
+    let reader = ledger.reader();
+    let before = (snapshot(&ledger.db), schema(&ledger.db));
+    assert!(
+        before
+            .0
+            .iter()
+            .any(|(table, rows)| table == "suggestion" && !rows.is_empty())
+    );
+    let query = query("2026-11", "2026-11-18");
+    review_count(&reader, period("2026-11")).unwrap();
+    assert_eq!(
+        (snapshot(&ledger.db), schema(&ledger.db)),
+        before,
+        "review_count"
+    );
+    home_overview(&reader, &query).unwrap();
+    assert_eq!(
+        (snapshot(&ledger.db), schema(&ledger.db)),
+        before,
+        "home_overview"
+    );
+    opening_home_overview(&reader, &query).unwrap();
+    assert_eq!(
+        (snapshot(&ledger.db), schema(&ledger.db)),
+        before,
+        "opening_home_overview"
+    );
+}
+
+// The review count: one item, counted once ----------------------------------------
+
+#[test]
+fn a_row_in_an_open_pair_is_counted_once() {
+    let mut ledger = TestLedger::new();
+    let account = ledger.account("Current", Currency::GBP);
+    let (both, ..) = pair(&mut ledger, account, "2026-11-03", -1_000, (None, None));
+    let pair_only = ReviewCount {
+        duplicates: 1,
+        ..ReviewCount::default()
+    };
+    assert_eq!(review(&ledger, "2026-11"), pair_only);
+    // Either side.
+    pair(
+        &mut ledger,
+        account,
+        "2026-11-10",
+        -2_000,
+        (None, Some("food")),
+    );
+    pair(
+        &mut ledger,
+        account,
+        "2026-11-17",
+        -3_000,
+        (Some("food"), None),
+    );
+    assert_eq!(
+        review(&ledger, "2026-11"),
+        ReviewCount {
+            duplicates: 3,
+            ..ReviewCount::default()
+        }
+    );
+    assert_eq!(to_review_in(&ledger, "2026-11"), 4);
+    // Dismissed, the two rows are rows to review again.
+    duplicate::dismiss(&mut ledger.db, both).unwrap();
+    assert_eq!(
+        review(&ledger, "2026-11"),
+        ReviewCount {
+            uncategorised: 2,
+            duplicates: 2,
+            ..ReviewCount::default()
+        }
+    );
+}
+
+#[test]
+fn a_row_with_a_pending_ai_category_is_counted_once() {
+    let mut ledger = TestLedger::new();
+    let current = ledger.account("Current", Currency::GBP);
+    let row = ledger.row(current, "2026-11-03", -1_000, None);
+    ai_category(&mut ledger, row, "food");
+    assert_eq!(
+        review(&ledger, "2026-11"),
+        ReviewCount {
+            suggestions: 1,
+            ..ReviewCount::default()
+        }
+    );
+    assert_eq!(to_review_in(&ledger, "2026-11"), 1);
+
+    // A name or a rule leaves the rows it matches counted.
+    ledger.row(current, "2026-11-05", -5_000, None);
+    ai(
+        &mut ledger,
+        SuggestionKind::MerchantAlias,
+        serde_json::json!({"pattern": "TEST ROW", "display_name": "Test"}),
+    );
+    ai(
+        &mut ledger,
+        SuggestionKind::Rule,
+        serde_json::json!({"match_field": "description", "match_kind": "contains",
+                           "pattern": "TEST", "actions": [{"kind": "set_category", "value": "food"}]}),
+    );
+    assert_eq!(
+        review(&ledger, "2026-11"),
+        ReviewCount {
+            suggestions: 3,
+            uncategorised: 1,
+            ..ReviewCount::default()
+        }
+    );
+}
+
+fn transfer_pair(out: TransactionId, into: TransactionId) -> serde_json::Value {
+    serde_json::json!({"outflow_id": out, "inflow_id": into})
+}
+
+fn refund_link(inflow: TransactionId, purchase: TransactionId, kind: &str) -> serde_json::Value {
+    serde_json::json!({"refund_id": inflow, "purchase_id": purchase, "link_kind": kind})
+}
+
+#[test]
+fn a_pending_ai_transfer_covers_both_legs() {
+    let mut ledger = TestLedger::new();
+    let current = ledger.account("Current", Currency::GBP);
+    let savings = ledger.account("Savings", Currency::GBP);
+    let out = ledger.row(current, "2026-11-05", -5_000, None);
+    let into = ledger.row(savings, "2026-11-05", 5_000, None);
+    ledger.row(current, "2026-11-20", -50, None);
+    assert_eq!(review(&ledger, "2026-11").uncategorised, 3);
+    let id = ai(
+        &mut ledger,
+        SuggestionKind::TransferPair,
+        transfer_pair(out, into),
+    );
+    let pending = review(&ledger, "2026-11");
+    assert_eq!(
+        pending,
+        ReviewCount {
+            suggestions: 1,
+            uncategorised: 1,
+            ..ReviewCount::default()
+        }
+    );
+    // Approving it confirms the transfer: only the suggestion goes.
+    inbox::approve(&mut ledger.db, id, ApproveOptions::default()).unwrap();
+    assert_eq!(
+        review(&ledger, "2026-11"),
+        ReviewCount {
+            suggestions: 0,
+            ..pending
+        }
+    );
+    assert_eq!(to_review_in(&ledger, "2026-11"), 1);
+}
+
+#[test]
+fn a_pending_ai_refund_covers_its_money_in_only() {
+    let mut ledger = TestLedger::new();
+    let account = ledger.account("Current", Currency::GBP);
+    // The purchase in October, the refund in November: each month shows
+    // which row is covered.
+    let purchase = ledger.row(account, "2026-10-28", -4_000, None);
+    let inflow = ledger.row(account, "2026-11-10", 4_000, None);
+    // A partial refund: less than the money in.
+    let mut payload = refund_link(inflow, purchase, "refund");
+    payload["amount_minor"] = 1_500.into();
+    let id = ai(&mut ledger, SuggestionKind::RefundLink, payload);
+    let pending = review(&ledger, "2026-11");
+    assert_eq!(
+        pending,
+        ReviewCount {
+            suggestions: 1,
+            ..ReviewCount::default()
+        }
+    );
+    assert_eq!(review(&ledger, "2026-10").uncategorised, 1);
+    inbox::approve(&mut ledger.db, id, ApproveOptions::default()).unwrap();
+    assert_eq!(review(&ledger, "2026-11"), ReviewCount::default());
+    assert_eq!(to_review_in(&ledger, "2026-11"), 0);
+    assert_eq!(review(&ledger, "2026-10").uncategorised, 1);
+}
+
+#[test]
+fn a_pending_ai_reimbursement_leaves_its_money_in_counted() {
+    let mut ledger = TestLedger::new();
+    let account = ledger.account("Current", Currency::GBP);
+    let claimed = claim(&mut ledger, account, "2026-11-03", -2_000);
+    let inflow = payment(&mut ledger, account, "2026-11-10", 2_000, None);
+    let id = ai(
+        &mut ledger,
+        SuggestionKind::RefundLink,
+        refund_link(inflow, claimed, "reimbursement"),
+    );
+    let pending = review(&ledger, "2026-11");
+    assert_eq!(
+        pending,
+        ReviewCount {
+            suggestions: 1,
+            uncategorised: 1,
+            ..ReviewCount::default()
+        }
+    );
+    // Approved, a reimbursement leaves its money in to review.
+    inbox::approve(&mut ledger.db, id, ApproveOptions::default()).unwrap();
+    assert_eq!(
+        review(&ledger, "2026-11"),
+        ReviewCount {
+            suggestions: 0,
+            ..pending
+        }
+    );
+    assert_eq!(to_review_in(&ledger, "2026-11"), 1);
+}
+
+#[test]
+fn own_or_decided_transfers_and_refunds_leave_rows_counted() {
+    let mut ledger = TestLedger::new();
+    let current = ledger.account("Current", Currency::GBP);
+    let savings = ledger.account("Savings", Currency::GBP);
+    // Each case: two transfer legs, and a purchase with its refund.
+    let rows = |ledger: &mut TestLedger, day: &str, minor: i64| {
+        let pair = transfer_pair(
+            ledger.row(current, day, -minor, None),
+            ledger.row(savings, day, minor, None),
+        );
+        let purchase = ledger.row(current, day, -minor - 1, None);
+        let refund = refund_link(
+            ledger.row(current, day, minor + 1, None),
+            purchase,
+            "refund",
+        );
+        (pair, refund)
+    };
+    // Orre's own.
+    let (pair, refund) = rows(&mut ledger, "2026-11-02", 1_000);
+    own(&ledger, SuggestionKind::TransferPair, pair);
+    own(&ledger, SuggestionKind::RefundLink, refund);
+    // Rejected.
+    let (pair, refund) = rows(&mut ledger, "2026-11-03", 2_000);
+    for (kind, payload) in [
+        (SuggestionKind::TransferPair, pair),
+        (SuggestionKind::RefundLink, refund),
+    ] {
+        let id = ai(&mut ledger, kind, payload);
+        inbox::reject(&mut ledger.db, id, None).unwrap();
+    }
+    // Approved, then undone: the rows are back, the suggestions approved.
+    let (pair, refund) = rows(&mut ledger, "2026-11-04", 3_000);
+    for (kind, payload) in [
+        (SuggestionKind::TransferPair, pair),
+        (SuggestionKind::RefundLink, refund),
+    ] {
+        let id = ai(&mut ledger, kind, payload);
+        inbox::approve(&mut ledger.db, id, ApproveOptions::default()).unwrap();
+        inbox::undo_approval(&mut ledger.db, id).unwrap();
+    }
+    assert_eq!(
+        review(&ledger, "2026-11"),
+        ReviewCount {
+            uncategorised: 12,
+            ..ReviewCount::default()
+        }
+    );
+}
+
+/// A pending suggestion from an AI client, stored as given, past filing's
+/// checks: what a file Orre didn't write can hold.
+fn stored(ledger: &TestLedger, kind: SuggestionKind, payload_json: &str) {
+    ledger
+        .db
+        .conn()
+        .execute(
+            "INSERT INTO suggestion (kind, payload_json, source_client) \
+             VALUES (?1, ?2, 'claude-code')",
+            rusqlite::params![kind.as_str(), payload_json],
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_malformed_ai_category_leaves_the_row_counted() {
+    let mut ledger = TestLedger::new();
+    let account = ledger.account("Current", Currency::GBP);
+    let row = ledger.row(account, "2026-11-03", -1_000, None);
+    // Valid JSON (the schema checks that), but no category.
+    stored(
+        &ledger,
+        SuggestionKind::Categorization,
+        &format!(r#"{{"items": [{{"transaction_id": {row}}}]}}"#),
+    );
+    assert_eq!(
+        review(&ledger, "2026-11"),
+        ReviewCount {
+            suggestions: 1,
+            uncategorised: 1,
+            ..ReviewCount::default()
+        }
+    );
+}
+
+#[test]
+fn an_oversize_ai_payload_leaves_its_rows_counted() {
+    let mut ledger = TestLedger::new();
+    let current = ledger.account("Current", Currency::GBP);
+    let savings = ledger.account("Savings", Currency::GBP);
+    let row = ledger.row(current, "2026-11-03", -1_000, None);
+    let out = ledger.row(current, "2026-11-05", -5_000, None);
+    let into = ledger.row(savings, "2026-11-05", 5_000, None);
+    // Payloads that would parse, padded past the cap with whitespace.
+    let padded = |json: serde_json::Value| {
+        format!("{json}{}", " ".repeat(crate::change_log::MAX_VALUE_BYTES))
+    };
+    stored(
+        &ledger,
+        SuggestionKind::Categorization,
+        &padded(categorisation(row, "food")),
+    );
+    stored(
+        &ledger,
+        SuggestionKind::TransferPair,
+        &padded(transfer_pair(out, into)),
+    );
+    assert_eq!(
+        review(&ledger, "2026-11"),
+        ReviewCount {
+            suggestions: 2,
+            uncategorised: 3,
+            ..ReviewCount::default()
+        }
+    );
+}
+
+#[test]
+fn one_categorisation_of_several_rows_is_one_suggestion() {
+    let mut ledger = TestLedger::new();
+    let account = ledger.account("Current", Currency::GBP);
+    let rows: Vec<TransactionId> = [-1_000, -2_000, -3_000]
+        .into_iter()
+        .map(|minor| ledger.row(account, "2026-11-03", minor, None))
+        .collect();
+    ledger.row(account, "2026-11-20", -50, None);
+    ai(
+        &mut ledger,
+        SuggestionKind::Categorization,
+        serde_json::json!({"items": rows
+            .iter()
+            .map(|row| serde_json::json!({"transaction_id": row, "category": "food"}))
+            .collect::<Vec<_>>()}),
+    );
+    assert_eq!(
+        review(&ledger, "2026-11"),
+        ReviewCount {
+            suggestions: 1,
+            uncategorised: 1,
+            ..ReviewCount::default()
+        }
+    );
+}
+
+#[test]
+fn orres_own_category_leaves_the_row_counted() {
+    let mut ledger = TestLedger::new();
+    let account = ledger.account("Current", Currency::GBP);
+    let row = ledger.row(account, "2026-11-03", -1_000, None);
+    own_category(&ledger, row, "food");
+    assert_eq!(
+        review(&ledger, "2026-11"),
+        ReviewCount {
+            uncategorised: 1,
+            ..ReviewCount::default()
+        }
+    );
+}
+
+#[test]
+fn a_decided_ai_category_leaves_the_row_counted() {
+    let mut ledger = TestLedger::new();
+    let account = ledger.account("Current", Currency::GBP);
+    let rejected = ledger.row(account, "2026-11-03", -1_000, None);
+    let id = ai_category(&mut ledger, rejected, "food");
+    inbox::reject(&mut ledger.db, id, None).unwrap();
+    let approved = ledger.row(account, "2026-11-04", -2_000, None);
+    let id = ai_category(&mut ledger, approved, "food");
+    inbox::approve(&mut ledger.db, id, ApproveOptions::default()).unwrap();
+    assert_eq!(
+        review(&ledger, "2026-11"),
+        ReviewCount {
+            uncategorised: 1,
+            ..ReviewCount::default()
+        }
+    );
+    // Undone, the approved one is uncategorised again.
+    inbox::undo_approval(&mut ledger.db, id).unwrap();
+    assert_eq!(
+        review(&ledger, "2026-11"),
+        ReviewCount {
+            uncategorised: 2,
+            ..ReviewCount::default()
+        }
+    );
+}
+
+#[test]
+fn a_row_in_a_pair_with_an_ai_category_is_left_out_once() {
+    let mut ledger = TestLedger::new();
+    let account = ledger.account("Current", Currency::GBP);
+    let (_, manual, _) = pair(&mut ledger, account, "2026-11-03", -1_000, (None, None));
+    ai_category(&mut ledger, manual, "food");
+    ledger.row(account, "2026-11-20", -50, None);
+    assert_eq!(
+        review(&ledger, "2026-11"),
+        ReviewCount {
+            suggestions: 1,
+            uncategorised: 1,
+            duplicates: 1,
+            ..ReviewCount::default()
+        }
+    );
+}
+
+#[test]
+fn an_owed_payment_counts_as_a_match_and_a_row() {
+    let mut ledger = TestLedger::new();
+    let account = ledger.account("Current", Currency::GBP);
+    claim(&mut ledger, account, "2026-11-02", -3_860);
+    payment(&mut ledger, account, "2026-11-09", 3_860, None);
+    link::suggest(&mut ledger.db).unwrap();
+    let count = review(&ledger, "2026-11");
+    assert_eq!(
+        count,
+        ReviewCount {
+            uncategorised: 1,
+            reimbursement_matches: 1,
+            ..ReviewCount::default()
+        }
+    );
+    assert_eq!(count.total(), 2);
 }

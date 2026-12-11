@@ -203,7 +203,7 @@ pub fn queue_in(conn: &Connection) -> Result<OwedQueue, Error> {
 }
 
 /// Suggested reimbursements, one per payment, oldest payment first.
-fn matches_in(conn: &Connection) -> Result<Vec<ClaimMatch>, Error> {
+pub(crate) fn matches_in(conn: &Connection) -> rusqlite::Result<Vec<ClaimMatch>> {
     let mut statement = conn.prepare(&format!(
         "SELECT l.id, l.inflow_id, l.target_id, l.amount_minor, t.currency, t.date, {NAME} \
          FROM transaction_link l \

@@ -729,15 +729,22 @@ pub fn get(db: &Database, id: DuplicateCandidateId) -> Result<Candidate, Error> 
 
 /// The pending candidates, on `account` or on every account, oldest first.
 pub fn pending(db: &Database, account: Option<AccountId>) -> Result<Vec<Candidate>, Error> {
-    let mut statement = db.conn().prepare(&format!(
+    Ok(pending_in(db.conn(), account)?)
+}
+
+/// [`pending`] on any connection.
+pub(crate) fn pending_in(
+    conn: &Connection,
+    account: Option<AccountId>,
+) -> rusqlite::Result<Vec<Candidate>> {
+    let mut statement = conn.prepare(&format!(
         "SELECT {CANDIDATE_COLUMNS} FROM duplicate_candidate c \
          JOIN \"transaction\" t ON t.id = c.transaction_a \
          WHERE c.status = 'pending' AND (?1 IS NULL OR t.account_id = ?1) ORDER BY c.id"
     ))?;
-    let candidates = statement
+    statement
         .query_map([account], candidate_from_row)?
-        .collect::<Result<_, _>>()?;
-    Ok(candidates)
+        .collect()
 }
 
 /// The candidates naming `transaction`, in any status, oldest first.

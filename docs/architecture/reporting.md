@@ -127,12 +127,22 @@ in the same read transaction (`home_overview`, `opening_home_overview`):
   month, the same rule as `budget_status` (`budget::applying`): the month's own over the
   standing one, by the month's name. Read as stored, in the budget's currency; a group's
   target is its own, not its children's sum; no budget is `None`, a zero is a target.
-- **N to review** counts the period's rows with no category that can take one: not
-  split, not a confirmed transfer leg, not a confirmed refund's money in, not excluded.
-  Suggested transfers and refunds still count; flags and Inbox suggestions don't change
-  it. It leaves out every split, so it differs on purpose from `needs_category` (the
-  v0.1 Uncategorised chip and the import summary), which counts a split with an
-  uncategorised line.
+- **Rows to review** (`to_review`, `Home.to_review`: Home's Uncategorised row) counts
+  the period's rows with no category that can take one: not split, not a confirmed
+  transfer leg, not a confirmed refund's money in, not excluded. Suggested transfers and
+  refunds still count; flags and Inbox suggestions don't change it. It leaves out every
+  split, so it differs on purpose from `needs_category` (the v0.1 Uncategorised chip and
+  the import summary), which counts a split with an uncategorised line.
+- **N to review** (`review_count`, `Home.review`, SLI-223) is the sum of five kinds
+  (`ReviewCount`): pending AI-client suggestions (not Orre's own), the rows to review
+  for the period, open duplicate pairs, failing balance checks, and suggested
+  reimbursement payments (one per payment). Only the rows are per period; the rest are
+  all time. An item is counted once: a row leaves the rows part (once) when it is in an
+  open pair, or when approving a pending AI-client suggestion would take it out of
+  `to_review`: a categorisation's transactions, both legs of a transfer pair, a refund's
+  money in (not a reimbursement's). So that part can be lower than `to_review`. An owed
+  payment counts as a match and, uncategorised, as a row. A payload that doesn't parse,
+  or is over `change_log::MAX_VALUE_BYTES` (never loaded), covers no row.
 
 ### Schedules and the forecast
 
