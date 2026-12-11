@@ -388,9 +388,14 @@ pub fn account_checks(db: &Database, account: AccountId) -> Result<AccountChecks
 /// Every account's balances, checked, in the order the accounts were
 /// created.
 pub fn all_checks(db: &Database) -> Result<Vec<AccountChecks>, Error> {
-    account::list(db)?
+    Ok(all_checks_in(db.conn())?)
+}
+
+/// [`all_checks`] on any connection.
+pub(crate) fn all_checks_in(conn: &Connection) -> rusqlite::Result<Vec<AccountChecks>> {
+    account::list_in(conn)?
         .iter()
-        .map(|account| Ok(load(db.conn(), account)?))
+        .map(|account| load(conn, account))
         .collect()
 }
 

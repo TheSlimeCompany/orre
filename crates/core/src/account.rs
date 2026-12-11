@@ -588,13 +588,13 @@ pub fn get(db: &Database, id: AccountId) -> Result<Account, Error> {
 
 /// Every account, in the order they were created.
 pub fn list(db: &Database) -> Result<Vec<Account>, Error> {
-    let mut statement = db
-        .conn()
-        .prepare(&format!("SELECT {COLUMNS} FROM account ORDER BY id"))?;
-    let accounts = statement
-        .query_map([], from_row)?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(accounts)
+    Ok(list_in(db.conn())?)
+}
+
+/// [`list`] on any connection.
+pub(crate) fn list_in(conn: &Connection) -> rusqlite::Result<Vec<Account>> {
+    let mut statement = conn.prepare(&format!("SELECT {COLUMNS} FROM account ORDER BY id"))?;
+    statement.query_map([], from_row)?.collect()
 }
 
 /// Records a balance the user entered: the anchor for an account whose
