@@ -395,3 +395,51 @@ fn the_category_cell_box_reaches_9px_left_so_its_text_stays_in_the_lane(cx: &mut
     assert_eq!(cell.right(), lane.right());
     assert_eq!(cell.size.height, size::CELL_EDITOR);
 }
+
+/// Pablo, point 8: a foreign amount draws its original-currency line under
+/// the amount, inside the 32px row.
+#[gpui_kit::test]
+fn a_foreign_amount_draws_its_original_under_it(cx: &mut TestAppContext) {
+    let cx = open(cx, || {
+        vec![
+            LedgerRow::new(
+                "abroad",
+                LedgerCells {
+                    original: Some("€48.00".into()),
+                    ..cells()
+                },
+            ),
+            LedgerRow::new("home", cells()),
+        ]
+    });
+    let row = bounds(cx, "abroad");
+    assert_eq!(row.size.height, size::ROW, "still one 32px line");
+    let amount = bounds(cx, "abroad-amount");
+    let original = bounds(cx, "abroad-original");
+    assert!(original.top() >= amount.top(), "under the amount");
+    assert!(original.bottom() <= row.bottom(), "inside the row");
+    assert_eq!(original.right(), amount.right(), "right-aligned with it");
+    assert!(!shows(cx, "home-original"));
+}
+
+/// Pablo, point 8: a suggested pair's leg wears the ⇄ marker after its
+/// description; a confirmed transfer doesn't (its ⇄ is the swatch).
+#[gpui_kit::test]
+fn a_suggested_pairs_leg_wears_the_marker(cx: &mut TestAppContext) {
+    let cx = open(cx, || {
+        vec![
+            LedgerRow::new(
+                "leg",
+                LedgerCells {
+                    suggested_transfer: true,
+                    ..cells()
+                },
+            ),
+            LedgerRow::new("plain", cells()),
+        ]
+    });
+    let marker = bounds(cx, "leg-suggested");
+    let description = bounds(cx, "leg-description");
+    assert!(marker.left() >= description.left() && marker.right() <= description.right());
+    assert!(!shows(cx, "plain-suggested"));
+}

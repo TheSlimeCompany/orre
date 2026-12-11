@@ -176,6 +176,19 @@ pub(super) fn cells(view: &TransactionsView, row: &RegisterRow) -> LedgerCells {
             .into(),
         amount: amount.into(),
         money_in: row.amount.minor() > 0,
+        // What it cost in the currency spent, unsigned: the line under
+        // the amount says the same money (Pablo, point 8).
+        original: row.original.map(|money| {
+            let unsigned = orre_core::money::Money::new(money.minor().abs(), money.currency());
+            format::money(unsigned, format::Sign::Negative).into()
+        }),
+        // A suggested pair's leg that counts: an excluded leg doesn't.
+        suggested_transfer: !row.is_transfer()
+            && row.excluded.is_none()
+            && row
+                .pair
+                .as_ref()
+                .is_some_and(|pair| pair.status == orre_core::transfer::TransferStatus::Suggested),
         excluded: excluded_tag(row).map(SharedString::from),
     }
 }

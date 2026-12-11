@@ -117,6 +117,10 @@ pub struct RowDescription {
     pub counts_as: Option<String>,
     /// A transfer: ⇄ instead of the swatch, category and amount muted.
     pub transfer: bool,
+    /// A leg of a suggested pair: the ⇄ marker after the description.
+    pub suggested_transfer: bool,
+    /// The amount in the currency spent, under the amount ("€48.00").
+    pub original: Option<String>,
     /// Excluded: its tag after the text ("Excluded · Bank error"); the row
     /// is muted and its amount struck through.
     pub excluded: Option<String>,
@@ -282,6 +286,8 @@ fn row(
         category: category.name,
         counts_as: category.suffix,
         transfer: category.look == CategoryLook::Transfer,
+        suggested_transfer: cells.suggested_transfer,
+        original: cells.original.as_ref().map(ToString::to_string),
         excluded: cells.excluded.map(|tag| tag.to_string()),
         account: view.account_column().then(|| cells.account.to_string()),
         amount: cells.amount.to_string(),

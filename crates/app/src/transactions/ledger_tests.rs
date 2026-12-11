@@ -954,6 +954,36 @@ fn a_disabled_mark_as_transfer_says_pick_two_rows(cx: &mut TestAppContext) {
     assert_eq!(tip.as_deref(), Some("Pick two rows"));
 }
 
+/// Pablo, point 8: a row bought in another currency says what it cost
+/// there, as the cell's second line; a suggested pair's legs say they are.
+#[gpui_kit::test]
+fn the_register_says_the_original_amount_and_a_suggested_pair(cx: &mut TestAppContext) {
+    let (view, mut cx) = fixture_sized(cx, 1440., 900.);
+    let cx = &mut cx;
+    // Le Comptoir on 8 Nov was paid in euros.
+    let comptoir = fixture::id("txn-comptoir-08");
+    let rows = cx.update(|_, cx| view.read(cx).describe(cx).rows);
+    let original = |id| {
+        rows.iter()
+            .find(|row| row.id == id)
+            .unwrap()
+            .original
+            .clone()
+    };
+    assert_eq!(original(comptoir).as_deref(), Some("€48.00"));
+    let others = rows.iter().filter(|row| row.id != comptoir);
+    assert!(others.clone().all(|row| row.original.is_none()));
+    assert!(shows(format!("txn-{comptoir}-original"), cx));
+    update(&view, cx, |view, cx| {
+        view.show_fixture(
+            fixture::transfer_register(orre_core::transfer::TransferStatus::Suggested),
+            cx,
+        )
+    });
+    let (out, _) = fixture::transfer_ids();
+    assert!(shows(format!("txn-{out}-suggested"), cx));
+}
+
 #[gpui_kit::test]
 fn a_failed_category_save_keeps_the_typing_and_says_so_in_the_footer(cx: &mut TestAppContext) {
     // The sample data refuses every write.

@@ -112,6 +112,12 @@ pub struct LedgerCells {
     pub amount: SharedString,
     /// Money in: the amount at 500.
     pub money_in: bool,
+    /// The amount in the currency spent ("€48.00"), when it differs: a
+    /// second line under the amount, display only.
+    pub original: Option<SharedString>,
+    /// A leg of a suggested transfer pair: a ⇄ after the description, until
+    /// the pair is confirmed (T) and the row counts as a transfer.
+    pub suggested_transfer: bool,
     /// Excluded, with the reason tag's text ("Excluded · duplicate of 17
     /// Nov"): dates and account `faint`, text `muted`, the swatch at half
     /// opacity, the amount muted and struck through.
@@ -128,6 +134,17 @@ pub(crate) enum SelectBox {
     /// Filled `accent` with an `on-accent` check.
     Checked,
 }
+
+/// The ⇄ after a suggested pair's description: `attention`, as the pair
+/// waits on the user (T confirms it).
+pub(crate) const SUGGESTED_COLOR: Rgba = color::ATTENTION;
+
+/// What the suggested-transfer marker says, on hover and to a reader.
+pub const SUGGESTED_TRANSFER: &str =
+    "Suggested transfer: counted as income or spending until you confirm it (T)";
+
+/// The original-currency line under the amount.
+pub(crate) const ORIGINAL_COLOR: Rgba = color::MUTED;
 
 /// A selected row's fill: `iris-soft` #988EFE1C (Pablo, point 3, ruled by
 /// Aris), under the `accent` select box and focus bar.
@@ -436,6 +453,8 @@ impl RenderOnce for LedgerRow {
             account,
             amount,
             excluded,
+            original,
+            suggested_transfer,
             ..
         } = self.cells;
 
@@ -494,6 +513,24 @@ impl RenderOnce for LedgerRow {
             .items_center()
             .gap(spacing::S2_5)
             .child(text(description, cells.description).flex_shrink(1.))
+            .when(suggested_transfer, |this| {
+                this.child(
+                    div()
+                        .id(lane("suggested"))
+                        .test_support()
+                        .flex()
+                        .flex_none()
+                        .aria_label(SUGGESTED_TRANSFER)
+                        .child(
+                            Glyph::Transfer
+                                .render_at(spacing::S2_5)
+                                .text_color(SUGGESTED_COLOR),
+                        )
+                        .tooltip(crate::ui::undo_bar::full_text_tip(
+                            SUGGESTED_TRANSFER.into(),
+                        )),
+                )
+            })
             .when_some(note, |this, note| {
                 this.child(text(note, cells.note).flex_shrink(1.))
             })
@@ -549,14 +586,28 @@ impl RenderOnce for LedgerRow {
             .id(lane("amount"))
             .test_support()
             .flex()
+            .flex_col()
             .flex_none()
-            .justify_end()
+            .items_end()
             .w(size::COLUMN_AMOUNT)
             .child(
                 text(amount, cells.amount)
                     .font_weight(cells.amount_weight)
                     .when(cells.struck, |this| this.line_through()),
-            );
+            )
+            .when_some(original, |this, original| {
+                // 18 + 14: both lines inside the 32px row.
+                this.child(
+                    div()
+                        .id(lane("original"))
+                        .test_support()
+                        .whitespace_nowrap()
+                        .text_role(typography::META)
+                        .line_height(spacing::S3_5)
+                        .text_color(ORIGINAL_COLOR)
+                        .child(original),
+                )
+            });
 
         div()
             .id(id.clone())

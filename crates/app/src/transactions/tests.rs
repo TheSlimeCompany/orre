@@ -829,8 +829,9 @@ fn the_note_and_the_name_are_kept_when_the_row_is_left(cx: &mut TestAppContext) 
 
 #[gpui_kit::test]
 fn only_a_confirmed_pairs_legs_look_like_transfers(cx: &mut TestAppContext) {
-    // The 0.2 register draws no mark on a suggested pair's legs (SLI-153):
-    // they count by their own category until the pair is confirmed.
+    // A suggested pair's legs count by their own category until the pair
+    // is confirmed, and wear the suggested-transfer marker (SLI-153, Pablo
+    // point 8).
     use orre_core::transfer::TransferStatus;
 
     let (view, cx) = open_fixture(cx);
@@ -844,16 +845,22 @@ fn only_a_confirmed_pairs_legs_look_like_transfers(cx: &mut TestAppContext) {
         redraw(cx);
         let description = describe(&view, cx);
         let leg = |id| {
-            description
-                .row(id)
-                .expect("the pair's leg is listed")
-                .transfer
+            let row = description.row(id).expect("the pair's leg is listed");
+            (row.transfer, row.suggested_transfer)
         };
         (leg(out), leg(inn))
     };
-    assert_eq!(transfers(TransferStatus::Suggested, cx), (false, false));
-    assert_eq!(transfers(TransferStatus::Confirmed, cx), (true, true));
-    assert_eq!(transfers(TransferStatus::Rejected, cx), (false, false));
+    let (transfer, suggested) = ((true, false), (false, true));
+    let neither = (false, false);
+    assert_eq!(
+        transfers(TransferStatus::Suggested, cx),
+        (suggested, suggested)
+    );
+    assert_eq!(
+        transfers(TransferStatus::Confirmed, cx),
+        (transfer, transfer)
+    );
+    assert_eq!(transfers(TransferStatus::Rejected, cx), (neither, neither));
 }
 
 #[gpui_kit::test]
@@ -960,6 +967,8 @@ fn the_description_reads_the_screen_in_full(cx: &mut TestAppContext) {
         category: "Eating out".to_owned(),
         counts_as: None,
         transfer: false,
+        suggested_transfer: false,
+        original: None,
         excluded: None,
         account: Some("Current account".to_owned()),
         amount: amount.to_owned(),
