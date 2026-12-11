@@ -350,7 +350,14 @@ impl TransactionsView {
                 } else {
                     None
                 };
-                edit::save_details(db, row, &DetailsEdit { name, note, tags })
+                // The opened row changes no Entry field (SLI-204's Details).
+                let edit = DetailsEdit {
+                    name,
+                    note,
+                    tags,
+                    entry: None,
+                };
+                edit::save_details(db, row, &edit)
             })();
             if let Err(error) = &saved {
                 *which = Refused::of(error);
